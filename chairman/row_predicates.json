@@ -9,7 +9,7 @@
     "GR-10": {"kind": "test", "paths": ["tests/test_gr10_phantom_overrides.py"]},
     "GR-29": {"kind": "test", "paths": ["tests/test_gr29_fly_bus_plane.py"]},
     "GR-18": {"kind": "measured", "measured_on": "2026-11-28",
-              "where": "relander drain re-measured: 47 autonomous-build PRs auto-merged unattended 2026-11-26T17:00Z..2026-11-28T16:12Z (#16274-#16339, ~hourly), pr-relander.yml success run 46126534070 (2026-11-28T08:35Z); open-builder backlog grown to ~1688 (known emission>drain starvation, LOCO_CHAIRMAN.md s13)"},
+              "where": "relander re-measured 2026-11-28: C3 claim (auto-merge-on-arrival unattended) GREEN -- 48/49 recent autonomous-build merges landed <=45m of creation (median 7m, #16274-#16339), pr-relander.yml success run 46126534070. The C3->C4 gap (drain the STALE backlog) is NOT keeping up: open-builder backlog 293->~1688, sampled median age ~213h, mergeStateStatus mostly DIRTY/UNKNOWN -- known emission>drain starvation, LOCO_CHAIRMAN.md s13; grade stays C3"},
     "GR-24": {"kind": "measured", "measured_on": "2026-11-28",
               "where": "tower re-measure (events_store.py, zo-fleet-tools): --self-test PASS rc0; ledger baseline tick seen 4170 captured 1994 rc0; idempotent re-tick captured 0 rc0; check --sources ledger rc0 (bus feed unreachable: Tailscale logged out on tower, external dep; store mechanism green)"},
     "GR-14": {"kind": "sibling", "measured_on": "2026-11-27",

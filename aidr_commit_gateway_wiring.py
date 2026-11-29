@@ -271,10 +271,22 @@ def evaluate_commit_guardrails(
     NEVER auto-commit CAUTION_LIMITED or HIGH_RISK_ISOLATED without explicit override flag.
     """
     blocked_verdicts = [VERDICT_RISK_THRESHOLD, VERDICT_BLOCKED]
-    
-    if risk_tier in blocked_verdicts and not override_flag:
-        return False, f"BLOCKED: risk_tier={risk_tier} requires explicit override_flag"
-    
+    verdict_norm = (verdict or "").strip().upper()
+    degenerate_verdicts = {"", "UNKNOWN", "INSUFFICIENT"}
+
+    # Control-(a): a degenerate / missing / unknown verdict is NOT evidence of safety and
+    # must never fall through to APPROVED. Fail CLOSED -- require an explicit override to
+    # auto-commit a server whose trust verdict is unknown.
+    if verdict_norm in degenerate_verdicts and not override_flag:
+        return False, f"BLOCKED: degenerate/unknown verdict={verdict!r} requires explicit override_flag"
+
+    # The Phase-9 invariant gates on the VERDICT, not the risk_tier. blocked_verdicts holds
+    # verdict names (CAUTION_LIMITED / HIGH_RISK_ISOLATED); the prior `risk_tier in
+    # blocked_verdicts` compared a tier value (CRITICAL/HIGH/MEDIUM/LOW) against verdict names,
+    # so it never matched and the documented block was fail-open. Gate on the normalized verdict.
+    if verdict_norm in {v.strip().upper() for v in blocked_verdicts} and not override_flag:
+        return False, f"BLOCKED: verdict={verdict} requires explicit override_flag"
+
     if injection_score < 0.3:
         return False, f"BLOCKED: injection_resilience_score={injection_score} below threshold (0.3)"
     

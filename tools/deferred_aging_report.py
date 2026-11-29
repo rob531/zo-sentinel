@@ -39,6 +39,12 @@ sys.path.insert(0, HERE)
 import reachability_ratchet as rr  # noqa: E402
 
 DATE_RE = re.compile(r"\b(20\d\d-[01]\d-[0-3]\d)")
+# A deferral whose reason carries this sentinel is PARKED by a chairman ruling:
+# a real orphan that STILL buys ratchet headroom (it stays a key in the deferred
+# map, so reachability_ratchet counts it) but is excluded from the nightly aging
+# ESCALATION while the promoter valve is frozen. Non-deletion; restore by removing
+# the sentinel. The entry is still reported (truthful census). See issue #16324.
+DORMANT_RE = re.compile(r"\[DORMANT\b")
 OK, UNKNOWN = 0, 2
 
 
@@ -67,6 +73,7 @@ def build(deferred: dict, orphan_stems: set, today: dt.date,
     rows = []
     for mod in sorted(deferred):
         reason = deferred[mod] or ""
+        is_dormant = bool(DORMANT_RE.search(reason))
         d = declared_on(reason)
         age = (today - d).days if d else None
         rows.append({
@@ -75,16 +82,18 @@ def build(deferred: dict, orphan_stems: set, today: dt.date,
             "age_days": age,
             "status": "ACTIVE" if mod in orphan_stems else "STALE",
             "reasonless": not reason.strip(),
-            "aged": age is None or age > max_age,
+            "aged": (not is_dormant) and (age is None or age > max_age),
+            "dormant": is_dormant,
         })
-    active = [r for r in rows if r["status"] == "ACTIVE"]
-    ages = [r["age_days"] for r in rows if r["age_days"] is not None]
+    active = [r for r in rows if r["status"] == "ACTIVE" and not r["dormant"]]
+    ages = [r["age_days"] for r in rows if r["age_days"] is not None and not r["dormant"]]
     totals = {
         "declared": len(rows),
         "active": len(active),
-        "stale": sum(r["status"] == "STALE" for r in rows),
-        "reasonless": sum(r["reasonless"] for r in rows),
-        "undated": sum(r["declared"] is None for r in rows),
+        "dormant": sum(r["dormant"] for r in rows),
+        "stale": sum(r["status"] == "STALE" and not r["dormant"] for r in rows),
+        "reasonless": sum(r["reasonless"] and not r["dormant"] for r in rows),
+        "undated": sum(r["declared"] is None and not r["dormant"] for r in rows),
         "aged": sum(r["aged"] for r in rows),
         "oldest_days": max(ages) if ages else None,
         "max_age_days": max_age,
@@ -115,14 +124,16 @@ def markdown(rep: dict) -> str:
         f"{t['active']} active deferrals against a review cap of {t['cap']}"
         f" ({'OVER CAP' if t['over_cap'] else 'under cap'}); {t['aged']} older than"
         f" {t['max_age_days']} days, oldest {t['oldest_days']} days;"
-        f" {t['stale']} stale, {t['reasonless']} reasonless, {t['undated']} undated.",
+        f" {t['stale']} stale, {t['reasonless']} reasonless, {t['undated']} undated,"
+        f" {t.get('dormant', 0)} dormant (parked by chairman ruling #16324, excluded from escalation).",
         "",
         "| module | declared | age (days) | status | aged |",
         "|---|---|---|---|---|",
     ]
     for r in sorted(rep["entries"], key=lambda r: -(r["age_days"] if r["age_days"] is not None else 10**6)):
         lines.append(f"| `{r['module']}` | {r['declared'] or 'undated'} | "
-                     f"{r['age_days'] if r['age_days'] is not None else '?'} | {r['status']} | "
+                     f"{r['age_days'] if r['age_days'] is not None else '?'} | "
+                     f"{'DORMANT' if r.get('dormant') else r['status']} | "
                      f"{'yes' if r['aged'] else 'no'} |")
     lines += ["", "Mount each router, retire it, or take it off the list. The hatch is for a",
               "build that structurally cannot mount, not storage."]
@@ -157,6 +168,14 @@ def self_test() -> int:
     expect("aged entries escalate", rep["escalate"])
     clean = build({"fresh": deferred["fresh"]}, {"fresh"}, today, max_age=14, cap=40)
     expect("one fresh active entry does not escalate", not clean["escalate"])
+    dorm = build({"parked": "x 2026-07-01 [DORMANT 2026-11-28 #16324]",
+                  "live": "y 2026-07-01"}, {"parked", "live"}, today, max_age=14, cap=40)
+    parked = [e for e in dorm["entries"] if e["module"] == "parked"][0]
+    expect("a DORMANT entry is still reported, not dropped",
+           dorm["totals"]["declared"] == 2 and dorm["totals"]["dormant"] == 1)
+    expect("a DORMANT entry neither ages nor escalates by itself", not parked["aged"])
+    expect("a non-dormant aged sibling still escalates (control)",
+           dorm["escalate"] and dorm["totals"]["aged"] == 1)
     big = build({f"m{i}": "x 2026-11-26" for i in range(41)}, {f"m{i}" for i in range(41)},
                 today, max_age=14, cap=40)
     expect("41 fresh active entries are over a cap of 40 and escalate",

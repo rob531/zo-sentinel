@@ -144,7 +144,30 @@ def ph_preflight(run: Run, args) -> None:
     if live:
         raise SystemExit(f"ABORT: live zo-sentinel-score instance(s) already exist: "
                          f"{[i.get('id') for i in live]} -- collect/destroy first")
-    run.mark("preflight", baseline_freshness=base, scored_before=scored_before)
+    # mrsla_consumer: SLA digest from moat_rescore_sla_bridge chain -- READ-ONLY, fail-graceful.
+    # Surfaces the backstop's weekly SLA verdict (breach/nominal) into the preflight log so the
+    # operator has the independent signal before the rescore wave fires. Never raises, never
+    # changes mode; a failed read just logs "unavailable" and the run continues unchanged.
+    _sla_digest_verdict = "unavailable"
+    try:
+        import sys as _sys
+        _sla_r = subprocess.run(
+            [_sys.executable,
+             "D:/zo/Zocomputer Agents/_tools/mesh_kl.py",
+             "--query", "moat rescore sla bridge backstop",
+             "--filter", "kind='moat_rescore_sla_digest'",
+             "-k", "1"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if _sla_r.returncode == 0 and _sla_r.stdout.strip():
+            _sla_hits = json.loads(_sla_r.stdout).get("hits", [])
+            if _sla_hits:
+                _sla_digest_verdict = _sla_hits[0].get("text", "")[:200]
+        log("sla_digest: " + _sla_digest_verdict)
+    except Exception as _sla_exc:                                # noqa: BLE001
+        log("sla_digest unavailable: " + str(_sla_exc))
+    run.mark("preflight", baseline_freshness=base, scored_before=scored_before,
+             sla_digest_verdict=_sla_digest_verdict)
     log(f"preflight OK: scored_before={scored_before} newest={base.get('newest_scored_at')}")
 
 

@@ -73,6 +73,12 @@ def _pidfile_holder_is_live_instance(old_pid: str) -> bool:
         pid_int = int(old_pid)
     except (TypeError, ValueError):
         return False
+    if pid_int == os.getpid():
+        # The stale pidfile names OUR OWN pid. With pid_max=65536 on this box a
+        # restart can be assigned the exact PID a prior crashed instance wrote,
+        # and /proc/self/cmdline is of course this service -- which would read as
+        # a live rival and suppress our own start. We are not our own rival.
+        return False
     try:
         os.kill(pid_int, 0)
     except OSError:

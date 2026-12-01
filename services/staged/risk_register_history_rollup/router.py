@@ -1,9 +1,42 @@
-"""Placeholder router co-emitted with this service's manifest so its
-declared import_path (services.active.risk_register_history_rollup.router) resolves to a real, importable module in the
-SAME change (FU-447). A manifest that names a module the change does not
-ship is an orphan the promoter cannot read and a guaranteed
-ModuleNotFoundError at mount. The build lane's router.py pass replaces
-this stand-in with the data-layer-backed surface."""
-from fastapi import APIRouter
+"""HTTP surface for the risk-register history rollup service."""
+from __future__ import annotations
 
-router = APIRouter()
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.db import get_session
+
+from .logic import compute_history
+
+router = APIRouter(prefix="/api/risk-register", tags=["risk-register"])
+
+
+class HistorySeriesPoint(BaseModel):
+    date: str
+    tier: str
+    count: int
+
+
+class HistoryTotals(BaseModel):
+    tier: str
+    count: int
+
+
+class HistoryResponse(BaseModel):
+    days: int
+    series: list[HistorySeriesPoint]
+    totals: dict[str, int]
+
+
+@router.get("/history", response_model=HistoryResponse)
+def get_history(
+    days: int = Query(30, ge=1, le=365),
+    db: Session = Depends(get_session),
+) -> HistoryResponse:
+    result = compute_history(db, days)
+    return HistoryResponse(
+        days=result["days"],
+        series=[HistorySeriesPoint(**point) for point in result["series"]],
+        totals=result["totals"],
+    )

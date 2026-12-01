@@ -12,10 +12,12 @@ learned.
 """
 from __future__ import annotations
 
+import operator
 import re
+from functools import reduce
 from typing import Dict, List, Tuple
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import AskCorpusDoc
@@ -122,8 +124,19 @@ def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     bound: previously `select(...).limit(CANDIDATE_LIMIT)` scored an arbitrary
     physical-order slice, so once the corpus outgrew CANDIDATE_LIMIT the golden
     targets fell outside the slice and recall_at_10 collapsed to 0.0 (P6
-    tripwire). The bound is retained as a safety cap, now over relevant docs and
-    ORDER BY server_id so the capped slice is deterministic, not scan-order."""
+    tripwire). The bound is retained as a safety cap.
+
+    Ubiquitous-term saturation (recall fix, part 2): a flat OR over needles plus
+    an arbitrary ORDER BY still drops multi-term targets -- the golden queries
+    all contain ubiquitous words ('mcp', 'server') that OR-match a large
+    fraction of this MCP-server corpus, so a position-ordered LIMIT truncates to
+    the wrong rows before the real target. The candidates are therefore ordered
+    by needle-MATCH-COUNT descending (then server_id for determinism): a doc
+    matching more of the query's needles -- which, by score_doc's weighted
+    overlap, is what actually scores high -- is preferred into the capped slice,
+    so a specific multi-term target survives above the generic single-term
+    crowd. (A pg_trgm/tsvector index on snippet is the eventual throughput fix;
+    this ordering is the correct index-free candidate selection.)"""
     idents, stripped = extract_identifiers(query)
     q_terms = expand_query(stripped)
     if not q_terms and not idents:
@@ -131,8 +144,11 @@ def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     needles = sorted(set(q_terms) | set(idents))
     clauses = [AskCorpusDoc.snippet.ilike(f"%{_like_escape(n)}%", escape="\\")
                for n in needles]
+    match_count = reduce(operator.add,
+                         (case((c, 1), else_=0) for c in clauses))
     stmt = (select(AskCorpusDoc).where(or_(*clauses))
-            .order_by(AskCorpusDoc.server_id).limit(CANDIDATE_LIMIT))
+            .order_by(match_count.desc(), AskCorpusDoc.server_id)
+            .limit(CANDIDATE_LIMIT))
     hits: List[dict] = []
     for doc in db.execute(stmt).scalars():
         snippet_l = (doc.snippet or "").lower()

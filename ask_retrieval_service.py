@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import AskCorpusDoc
@@ -99,6 +99,12 @@ def score_doc(query_terms: List[str], terms: Dict[str, List[str]]) -> tuple:
                    "matched_terms": sorted(set(matched_terms))}
 
 
+def _like_escape(tok: str) -> str:
+    """Escape LIKE metacharacters so a corpus term with a literal '_' (e.g.
+    auth_strength, network_egress) matches literally, not as a wildcard."""
+    return tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     """Top-k [{server_id, score, snippet, provenance}] for a query. Bounded:
     scores at most CANDIDATE_LIMIT docs in-process.
@@ -106,13 +112,29 @@ def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     Identifier semantics: identifier-shaped tokens (CVE-..., GHSA-...) match
     ONLY as exact snippet substrings; their fragments never enter generic term
     scoring. A pure-identifier query with no exact match returns [] -> the
-    caller answers INSUFFICIENT instead of year-fragment garbage."""
+    caller answers INSUFFICIENT instead of year-fragment garbage.
+
+    Relevance pre-filter (recall fix): a doc can only score > 0 if one of its
+    query terms, or a query identifier, appears in its snippet -- every token in
+    doc.terms is, by build_doc construction, also a token of doc.snippet, so
+    `snippet ILIKE %needle%` OR-ed over the query needles is a provable SUPERSET
+    of the scoring-positive docs. The pre-filter runs BEFORE the CANDIDATE_LIMIT
+    bound: previously `select(...).limit(CANDIDATE_LIMIT)` scored an arbitrary
+    physical-order slice, so once the corpus outgrew CANDIDATE_LIMIT the golden
+    targets fell outside the slice and recall_at_10 collapsed to 0.0 (P6
+    tripwire). The bound is retained as a safety cap, now over relevant docs and
+    ORDER BY server_id so the capped slice is deterministic, not scan-order."""
     idents, stripped = extract_identifiers(query)
     q_terms = expand_query(stripped)
     if not q_terms and not idents:
         return []
+    needles = sorted(set(q_terms) | set(idents))
+    clauses = [AskCorpusDoc.snippet.ilike(f"%{_like_escape(n)}%", escape="\\")
+               for n in needles]
+    stmt = (select(AskCorpusDoc).where(or_(*clauses))
+            .order_by(AskCorpusDoc.server_id).limit(CANDIDATE_LIMIT))
     hits: List[dict] = []
-    for doc in db.execute(select(AskCorpusDoc).limit(CANDIDATE_LIMIT)).scalars():
+    for doc in db.execute(stmt).scalars():
         snippet_l = (doc.snippet or "").lower()
         s, prov = score_doc(q_terms, doc.terms or {})
         matched_ids = [i for i in idents if i in snippet_l]

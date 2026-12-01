@@ -9,15 +9,19 @@ balance before quoting it; a number in this file only says which console to
 check. Every cloud session appends one row to Sessions before it ends, with
 `?` if it cannot see its own spend.
 
-## Balances (one row per provider; edit in place when re-measured)
+Balances are refreshed daily by `chairman/credit_ledger_refresh.py` (tower task
+ZoCreditLedgerRefresh). Each source cell starts with MEASURED (the provider's own
+balance, read by API) or ESTIMATED (the newest anchor in `chairman/credit_anchors.json`
+minus spend metered on the tower). Record a top-up or console read by adding an
+anchor there, not by editing a row: the next refresh overwrites the Balances rows.
+
+## Balances (one row per provider; written by credit_ledger_refresh.py, see above)
 | provider | balance_usd | measured_at (UTC) | expires (UTC) | source |
 |---|---|---|---|---|
-| claude-cloud-credit | ? | 2026-11-27 | 2026-11-27T22:21Z | Robin via the project chat 2026-11-26: the credit expires 2026-11-27 22:21Z (5:21 PM EST), not 11-05 as read on 10-06. Balance not visible from any session: was 50.00 est on 2026-10-06, with unmeasured sessions since. Re-read the console before quoting a number |
-| anthropic-api | 19.95 | 2026-11-27T19:25Z | - | Robin read the Anthropic console 2026-11-27 (screenshot in the project chat): purchased balance 19.95, auto-reload OFF (requests stop at 0). Covers auth_evidence E14b (reserve 6.00) |
-| anthropic-api-promo | 90.40 | 2026-11-27T19:25Z | 2026-12-15T00:00Z | Same console read: promotional "API credit (Max)" 90.40 of 100.00, granted 2026-11-12, expires 2026-12-14 7:00 PM EST. Applies to Agent SDK, API, Batch API, Playground, Managed Agents. Not a separate account: anthropic-api spend may draw on it first, so re-read the console rather than netting by hand |
-| mistral | 0.00 | 2026-09-29 | - | out |
-| vast | 10.00 | 2026-10-06 | - | Robin in-session 2026-10-06 (refill; was 5.50) |
-| glide | 5.00 | 2026-10-06 | - | Robin in-session 2026-10-06 (new LLM-gateway provider; proposer/tie-breaker only, GLIDE_DECISION_SURROGATE_POLICY.md) |
+| anthropic-api | 19.95 | 2026-12-01T15:08Z | - | ESTIMATED 2026-12-01T15:08Z: purchased balance. anchor 2026-11-27T19:25Z (Robin's Anthropic console read 2026-11-27 (#16290): purchased 19.95, auto-reload off; promo API credit 90.40, expires 2026-12-14 7 PM EST): cash 19.95 + promo 90.40, minus $1.90 spent since: tower metering at list price: autop_reflect 5 run(s) $1.90, api_jobs 0 msg(s) $0.00; calls outside these two are not seen (no Anthropic Admin key on the tower). The console is the only true balance |
+| anthropic-api-promo | 88.50 | 2026-12-01T15:08Z | 2026-12-15T00:00Z | ESTIMATED 2026-12-01T15:08Z: promotional credit, consumed before the purchased balance (same anchor and metering as anthropic-api) |
+| vast | 24.48 | 2026-12-01T11:37Z | - | MEASURED 2026-12-01T15:08Z: vast-jobs-daily-audit live read (ops_audit_state.json) |
+| glide | 4.97 | 2026-12-01T15:08Z | - | ESTIMATED 2026-12-01T15:08Z: anchor 5.00 2026-10-06T00:00Z (Robin in-session 2026-10-06) minus 31 GLiDE call(s) x $0.0010 ceiling since; Fastino has no balance API |
 
 ## Reserved (work that must stay fundable)
 | chain | provider | ceiling_usd | note |

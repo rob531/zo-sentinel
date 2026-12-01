@@ -107,6 +107,9 @@ def score_doc(query_terms: List[str], terms: Dict[str, List[str]],
                    "matched_terms": sorted(set(matched_terms))}
 
 
+WEIGHT_MIN, WEIGHT_MAX = 0.5, 2.0
+
+
 def pool_term_weights(query_terms: List[str],
                       pool_terms: List[Dict[str, List[str]]]) -> Dict[str, float]:
     """Rarity weight per query term, from the candidate pool itself (no index,
@@ -132,11 +135,19 @@ def pool_term_weights(query_terms: List[str],
         for t in qset:
             if t in present:
                 df[t] += 1
-    idf = {t: math.log(1.0 + n / (1.0 + df[t])) for t in qset}
+    # Only terms that occur in the pool can score, so only they set the scale:
+    # an absent synonym/typo (df=0) must not inflate the mean and deflate every
+    # real term (red-team finding: "github server insecure" fell below MIN_SCORE).
+    present = [t for t in qset if df[t] > 0]
+    if not present:
+        return {}
+    idf = {t: math.log(1.0 + n / (1.0 + df[t])) for t in present}
     mean = sum(idf.values()) / len(idf)
     if mean <= 0:
         return {}
-    return {t: idf[t] / mean for t in qset}
+    # Clamp to [WEIGHT_MIN, WEIGHT_MAX]: a ubiquitous term keeps at least half
+    # its flat weight, a rare one at most double -- bounded re-ranking.
+    return {t: min(WEIGHT_MAX, max(WEIGHT_MIN, idf[t] / mean)) for t in present}
 
 
 def _like_escape(tok: str) -> str:
@@ -285,6 +296,16 @@ if __name__ == "__main__":
     # homogeneous query (all terms equally common) scores exactly as before
     w = pool_term_weights(["mcp", "server"], [{"name": ["mcp", "server"]}] * 5)
     assert all(abs(v - 1.0) < 1e-9 for v in w.values()), w
+    # red-team regression: an absent synonym (df=0) must not deflate real terms
+    pool = [{"name": ["github", "server"]}] * 200
+    for extra in ("insecure", "authentication", "maintainer", "sensitive", "weak"):
+        qx = expand_query("github server " + extra)
+        sx, _ = score_doc(qx, pool[0], pool_term_weights(qx, pool))
+        assert sx == 8.0 and sx >= MIN_SCORE, (extra, sx)
+    # bounded: every weight within [WEIGHT_MIN, WEIGHT_MAX]
+    wb = pool_term_weights(["mcp", "abhiz123"],
+                           [{"name": ["mcp"]}] * 4999 + [{"name": ["mcp", "abhiz123"]}])
+    assert WEIGHT_MIN <= min(wb.values()) and max(wb.values()) <= WEIGHT_MAX, wb
     # degenerate inputs -> flat weights, never a crash or a fabricated boost
     assert pool_term_weights([], [{"name": ["x"]}]) == {}
     assert pool_term_weights(["x"], []) == {}

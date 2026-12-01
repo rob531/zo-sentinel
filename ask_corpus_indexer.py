@@ -46,6 +46,32 @@ def tokenize(text: Optional[str]) -> List[str]:
     return sorted(set(_TOKEN_RX.findall((text or "").lower())))
 
 
+def terms_not_in_snippet(snippet: Optional[str],
+                         terms: Optional[Dict[str, List[str]]]) -> List[str]:
+    """Term tokens absent (as substrings) from the snippet -- empty list == the
+    recall SUPERSET invariant holds.
+
+    retrieve()'s candidate pre-filter is `snippet ILIKE %needle%` OR-ed over the
+    query needles, and a doc only scores > 0 when a needle equals one of its
+    term tokens. So every term token MUST appear as a substring of the snippet,
+    or that doc is a row scoring WOULD reward but the pre-filter can never
+    surface -- a silent recall gap (the P6 recall_at_10-collapse class that the
+    #16497/#16498 candidate-ordering fixes addressed downstream of this premise).
+    build_doc sources the snippet and every terms field from the same registry
+    columns, so this is [] for every doc it emits; the self-test ASSERTS it, so a
+    future terms field added without mirroring its text into the snippet fails
+    the self-test (-> the evaluator pytest gate via tests/test_perspectives_ask)
+    instead of silently collapsing recall. Degenerate input (empty terms/snippet)
+    is vacuously clean -- there is no indexed token that could be missed."""
+    snip = (snippet or "").lower()
+    missing = set()
+    for toks in (terms or {}).values():
+        for t in (toks or []):
+            if t not in snip:
+                missing.add(t)
+    return sorted(missing)
+
+
 def build_doc(server: McpServerRegistry,
               axis_labels: Dict[str, str],
               cves: Optional[List[str]] = None) -> dict:
@@ -239,4 +265,23 @@ if __name__ == "__main__":
     assert hits and hits[0]["server_id"] == "s1", hits
     assert "identifier" in hits[0]["provenance"]["matched_fields"], hits
     assert retrieve(s, "CVE-2099-00001") == []
+
+    # D1-191: RECALL SUPERSET INVARIANT (metabolizes Argon XCHK-CLAUDE-D1-190
+    # Ask-E -- the premise the #16497/#16498 recall fixes all rest on). Every
+    # term token of a built doc must be a snippet substring, or retrieve()'s
+    # `snippet ILIKE %needle%` pre-filter can never surface a doc that scoring
+    # would reward -> silent recall collapse. Asserted on the LIVE reindexed rows
+    # (operator-anchored: reads the stored snippet/terms, not a re-derivation).
+    for sid in ("s1", "s2", "s3"):
+        row = s.get(AskCorpusDoc, sid)
+        miss = terms_not_in_snippet(row.snippet, row.terms)
+        assert miss == [], f"{sid} term tokens absent from snippet: {miss}"
+    # anti-vacuity: the checker FIRES on a real break (a term token that is not a
+    # snippet substring -- exactly what a future un-mirrored terms field emits).
+    assert terms_not_in_snippet(
+        "alpha beta", {"name": ["alpha"], "phantom": ["zzqphantom"]}
+    ) == ["zzqphantom"], "superset checker failed to catch an un-mirrored term"
+    # Control-a: degenerate input is vacuously clean, never a false break.
+    assert terms_not_in_snippet("", {}) == []
+    assert terms_not_in_snippet("anything", {"name": []}) == []
     print("PASS")

@@ -120,6 +120,11 @@ try:  # repo root on sys.path (pytest, `python -m tools....`)
 except ImportError:  # script-dir sys.path[0]
     from image_ship_check import would_be_shipped  # noqa: E402
 
+try:
+    from tools.bounded import sample as _sample  # noqa: E402
+except ImportError:
+    from bounded import sample as _sample  # noqa: E402
+
 # FU-236 seam 4 -- the SAME rule object the other three seams use. Imported from
 # the package (not re-implemented) so a future change to the predicate cannot
 # drift between the commit path and this, the file path.
@@ -589,7 +594,7 @@ def main(argv=None):
         if not args.quiet:
             if demoted:
                 print("  --check-active: auto-demoted %d service(s): %s"
-                      % (len(demoted), ", ".join(demoted)))
+                      % (len(demoted), _sample(demoted)))
             else:
                 print("  --check-active: no active services exceeded the "
                       "error-rate threshold (%.2f)" % args.error_rate_threshold)

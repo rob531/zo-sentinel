@@ -20,9 +20,23 @@ proves the service actually WORKS before it becomes reachable:
   4. route collision: declared routes do not clash with an ACTIVE
      service's routes                                                 [static]
   5. near-dup: name not already active                                [static]
+  6. auth floor: service.toml auth must be "public" (no per-user data) or
+     "required" (auth dependency); missing/unknown posture is a HOLD  [static]
+  7. soak: if _soak.json present, service must have soaked >= SOAK_DAYS in
+     staged/ with zero 5xx errors recorded there                      [static]
+  8. veto: if _veto.json present in the staged service dir, block     [static]
 
 A service that fails any gate stays in staged/ -- visible, counted, un-live,
 costing nothing: an explicit staging area with a defined exit, not an accident.
+
+AUTO-DEMOTE (--check-active): scans each active service for a _error_rate.json
+file; if the recorded 5xx_rate exceeds DEMOTE_THRESHOLD_5XX_RATE the service is
+moved back to staged/ and a receipt is appended to _state/demotion_receipts.jsonl.
+
+CANDIDATE ORDERING: scan() sorts by entry time (oldest _soak.json entered_staged
+or dir mtime) so long-waiting services are not blocked by alphabetically-earlier
+newcomers (the "alphabetical dam scar"; --only/--skip from PR#4835 work around it
+at call time; this fixes the base ordering).
 
 MODES (mirror the reachability ratchet: observe first, enforce later)
   observe (default): report each candidate's verdict; MOVE NOTHING.
@@ -30,13 +44,17 @@ MODES (mirror the reachability ratchet: observe first, enforce later)
                       verdicts, capped by --max-per-run (human-gated first cohort).
   --regenerate      : after an enforced promotion, run generate_spine --emit so
                       app/_spine_generated.py reflects the newly-active service.
+  --check-active    : read _error_rate.json from each active service and demote
+                      back to staged on 5xx-rate breach; writes demotion receipts.
 
     python tools/promote_staged_to_active.py                 # observe (report only)
     python tools/promote_staged_to_active.py --enforce --max-per-run 1 --regenerate
+    python tools/promote_staged_to_active.py --check-active
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -51,6 +69,19 @@ STAGED = os.path.join(ROOT, "services", "staged")
 ACTIVE = os.path.join(ROOT, "services", "active")
 ARTIFACT = os.path.join(ROOT, "artifacts", "staged_promotion_report.json")
 DOCKERFILE = os.path.join(ROOT, "Dockerfile")
+DEMOTION_RECEIPTS = os.path.join(ROOT, "_state", "demotion_receipts.jsonl")
+
+# Minimum number of days a service must soak in staged/ before promotion.
+# Only enforced when _soak.json is present (written by the publisher on staging).
+SOAK_DAYS = 1
+
+# Active services whose _error_rate.json reports a 5xx_rate above this are
+# auto-demoted to staged/ when --check-active is passed.
+DEMOTE_THRESHOLD_5XX_RATE = 0.05  # 5%
+
+# Auth postures that satisfy the auth floor. "public" = explicitly public-read
+# with no per-user data; "required" = service has an auth dependency.
+_AUTH_FLOOR_ALLOWED = frozenset({"public", "required"})
 
 # FU-607: the dated cohort baseline (cohort_<YYYYMMDD>.json) that the
 # ENTERED/LEFT/STABLE comparison grades against. It had had no writer since
@@ -297,7 +328,7 @@ def _casing_drift(sdir):
     return drift
 
 
-def evaluate(name, active_routes):
+def evaluate(name, active_routes, *, soak_days=SOAK_DAYS):
     """Full gate for one staged service dir. Returns a verdict dict."""
     sdir = os.path.join(STAGED, name)
     reasons = []
@@ -329,6 +360,56 @@ def evaluate(name, active_routes):
     # near-dup by name
     if os.path.isdir(os.path.join(ACTIVE, name)):
         reasons.append("a service named '%s' is already active" % name)
+
+    # AUTH FLOOR (G11): every service must declare its auth posture explicitly.
+    # "public" = publicly readable, no per-user data; "required" = auth dependency.
+    # A missing or unknown auth field is a HOLD: an undeclared auth posture leaks
+    # either user data (if auth is assumed) or rejects users (if added later).
+    auth_value = meta.get("auth", "")
+    if auth_value not in _AUTH_FLOOR_ALLOWED:
+        reasons.append(
+            "auth floor: service.toml auth=%r -- must be 'public' (explicitly "
+            "public-read, no per-user data) or 'required' (auth dependency); "
+            "got %r" % (auth_value, auth_value))
+
+    # SOAK (G11): if _soak.json is present (written by the publisher when it stages
+    # a service), the service must have soaked at least soak_days in staged/ with
+    # zero 5xx errors.  Absent _soak.json = not yet formally soak-tracked; skip.
+    soak_path = os.path.join(sdir, "_soak.json")
+    if soak_days > 0 and os.path.isfile(soak_path):
+        try:
+            soak = json.loads(_read(soak_path))
+        except (ValueError, TypeError):
+            soak = {}
+        entered_str = soak.get("entered_staged", "")
+        try:
+            entered_ts = datetime.datetime.strptime(entered_str, "%Y-%m-%dT%H:%M:%SZ")
+            age_days = (datetime.datetime.utcnow() - entered_ts).total_seconds() / 86400
+        except (ValueError, TypeError):
+            age_days = 0.0
+        if age_days < soak_days:
+            reasons.append(
+                "soak: %.1fd in staged, need %d (entered_staged=%r)"
+                % (age_days, soak_days, entered_str))
+        fivexx = soak.get("5xx_count", 0)
+        if isinstance(fivexx, int) and fivexx > 0:
+            reasons.append(
+                "soak: %d 5xx error(s) recorded in soak period (zero required)"
+                % fivexx)
+
+    # VETO (G11): if _veto.json is present, block promotion.  A veto is written by
+    # an operator or an automated gate that detected a specific blocker (e.g. a
+    # security hold, a data-schema conflict).
+    veto_path = os.path.join(sdir, "_veto.json")
+    if os.path.isfile(veto_path):
+        try:
+            veto = json.loads(_read(veto_path))
+        except (ValueError, TypeError):
+            veto = {}
+        if veto:
+            reasons.append(
+                "veto: %s" % (veto.get("reason") or veto.get("by") or "see _veto.json"))
+
     # FU-031 harness repair -- AUTONOMOUS, no human-led review: wrong-cased
     # app.models refs would crash the liveness contract with a raw ImportError, so
     # the gate CORRECTS them in place (deterministic, false-positive-free) and
@@ -394,6 +475,7 @@ def evaluate(name, active_routes):
         "verdict": "PROMOTE" if not reasons else "HOLD",
         "routes": cand_routes,
         "import_path": _ip,
+        "auth": meta.get("auth", ""),
         "import_ok": import_ok,
         "import_detail": import_detail,
         "contract_ok": contract_ok,
@@ -403,11 +485,79 @@ def evaluate(name, active_routes):
     }
 
 
+def _soak_entry_time(name):
+    """Return the datetime a service entered staged/, from _soak.json or dir mtime."""
+    sdir = os.path.join(STAGED, name)
+    soak_path = os.path.join(sdir, "_soak.json")
+    if os.path.isfile(soak_path):
+        try:
+            entered = json.loads(_read(soak_path)).get("entered_staged", "")
+            if entered:
+                return datetime.datetime.strptime(entered, "%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, TypeError, OSError):
+            pass
+    return datetime.datetime.utcfromtimestamp(os.path.getmtime(sdir))
+
+
 def scan():
     if not os.path.isdir(STAGED):
         return []
-    return sorted(n for n in os.listdir(STAGED)
-                  if os.path.isdir(os.path.join(STAGED, n)) and not n.startswith((".", "_")))
+    names = [n for n in os.listdir(STAGED)
+             if os.path.isdir(os.path.join(STAGED, n)) and not n.startswith((".", "_"))]
+    # Sort by entry time (oldest first) so long-waiting services are not blocked by
+    # alphabetically-earlier newcomers (the "alphabetical dam scar"). PR#4835 added
+    # --only/--skip to work around it at call time; this fixes the base ordering.
+    return sorted(names, key=_soak_entry_time)
+
+
+def _check_and_demote_active(error_rate_threshold=DEMOTE_THRESHOLD_5XX_RATE,
+                              receipts_path=DEMOTION_RECEIPTS):
+    """Read _error_rate.json from each active service; demote on breach.
+
+    Returns the list of service names that were demoted. Writes one JSON line per
+    demotion to `receipts_path` (_state/demotion_receipts.jsonl by default).
+
+    _error_rate.json format: {"5xx_rate": float, "window_hours": int,
+                              "checked_at": "ISO-UTC"}
+    """
+    if not os.path.isdir(ACTIVE):
+        return []
+    demoted = []
+    for name in sorted(os.listdir(ACTIVE)):
+        adir = os.path.join(ACTIVE, name)
+        if not os.path.isdir(adir) or name.startswith((".", "_")):
+            continue
+        err_path = os.path.join(adir, "_error_rate.json")
+        if not os.path.isfile(err_path):
+            continue
+        try:
+            err = json.loads(_read(err_path))
+        except (ValueError, TypeError):
+            continue
+        rate = err.get("5xx_rate")
+        if not isinstance(rate, (int, float)):
+            continue
+        if rate <= error_rate_threshold:
+            continue
+        # Breach: move active -> staged
+        src = os.path.join(ACTIVE, name)
+        dst = os.path.join(STAGED, name)
+        if os.path.isdir(dst):
+            continue  # already staged (concurrent run)
+        os.rename(src, dst)
+        receipt = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "service": name,
+            "action": "auto_demoted",
+            "5xx_rate": rate,
+            "threshold": error_rate_threshold,
+            "source": err_path,
+        }
+        os.makedirs(os.path.dirname(receipts_path), exist_ok=True)
+        with open(receipts_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(receipt) + "\n")
+        demoted.append(name)
+    return demoted
 
 
 def main(argv=None):
@@ -417,18 +567,36 @@ def main(argv=None):
     ap.add_argument("--regenerate", action="store_true", help="run generate_spine --emit after a promotion")
     ap.add_argument("--only", action="append", default=[], metavar="NAME",
                     help="promote ONLY these staged services (repeatable). scan() is "
-                         "sorted(), so --max-per-run alone always picks the "
-                         "alphabetically-first PROMOTE verdict; --only lets a caller "
-                         "take a known-good service without being blocked by whatever "
-                         "happens to sort first.")
+                         "ordered by entry time (oldest first), so --max-per-run picks "
+                         "the longest-waiting PROMOTE verdict; --only lets a caller "
+                         "take a specific service by name.")
     ap.add_argument("--skip", action="append", default=[], metavar="NAME",
                     help="never promote these staged services (repeatable)")
+    ap.add_argument("--soak-days", type=int, default=SOAK_DAYS,
+                    help="minimum days in staged/ before promotion (0 = skip soak check; "
+                         "only fires when _soak.json is present)")
+    ap.add_argument("--check-active", action="store_true",
+                    help="read _error_rate.json from each active service and auto-demote "
+                         "back to staged/ on 5xx-rate breach; writes demotion receipts")
+    ap.add_argument("--error-rate-threshold", type=float, default=DEMOTE_THRESHOLD_5XX_RATE,
+                    help="5xx-rate ceiling for --check-active (default %.2f)" % DEMOTE_THRESHOLD_5XX_RATE)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 
+    # Auto-demote active services that have breached the error-rate threshold.
+    if args.check_active:
+        demoted = _check_and_demote_active(error_rate_threshold=args.error_rate_threshold)
+        if not args.quiet:
+            if demoted:
+                print("  --check-active: auto-demoted %d service(s): %s"
+                      % (len(demoted), ", ".join(demoted)))
+            else:
+                print("  --check-active: no active services exceeded the "
+                      "error-rate threshold (%.2f)" % args.error_rate_threshold)
+
     active_routes = _active_taken_routes()
     candidates = scan()
-    verdicts = [evaluate(n, active_routes) for n in candidates]
+    verdicts = [evaluate(n, active_routes, soak_days=args.soak_days) for n in candidates]
 
     promoted = []
     if args.enforce:

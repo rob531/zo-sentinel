@@ -311,6 +311,46 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: App-graph gap PROMOTE queue (REPORT-ONLY -- the human-review gate reads the proposals)
+        # improvement-loop cycle-0237, 2026-11-23, FU-1123. The FINAL link of the capmap
+        # chain. FU-311 wired graph_gap_directives (the producer) into this job; the gate
+        # that reads its proposals for human review -- promote_graph_directives (stem
+        # written without its tools/ prefix on purpose, like the step above: dark_tools
+        # counts a prefixed path string as invocation-shaped and a comment is not a
+        # caller) -- stayed "consulted by NOTHING". So the producer wrote proposals to
+        # artifacts/graph_directives on every PR and nothing read them: a generated
+        # queue with no reader is exactly how schema/app_graph.sql drifted for two months
+        # in silence (FU-304). This LISTS that queue, giving it a reader.
+        #
+        # LIST MODE ONLY -- no --approve / --all. That is the air-gap. --approve is the
+        # HUMAN mutation that moves a proposal toward goose_runner, and CI must never
+        # promote graph-driven directives (they are PROPOSAL-ONLY by the tool's own
+        # contract, "they never auto-build"). List mode is read-only -- it never creates
+        # directives/proposed/ -- and exits 0 on an empty or absent --graph-dir, so it
+        # cannot dirty the tree or fail the gate. continue-on-error anyway, matching the
+        # producer step above: this is a reader, not a gate (adding a required check is
+        # what produced the losses this repo has paid for).
+        #
+        # The machine-checkable claims -- the step exists, runs LIST mode (no
+        # --approve/--all), reads artifacts/graph_directives, and the tool's read-only vs
+        # --approve-mutation contract -- live in the ALREADY-REQUIRED pytest
+        # tests/test_promote_graph_directives_wired.py, with YAML negative controls AND
+        # tmp_path behavioral controls that execute the tool against a non-empty queue
+        # (so the wire is proved, never Potemkin).
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p artifacts
+          python tools/promote_graph_directives.py --graph-dir artifacts/graph_directives 2>&1 \
+            | tee artifacts/promote_graph_directives.txt
+          {
+            echo "### app-graph gap promote queue (report-only, LIST mode -- no auto-promote)"
+            echo ""
+            echo '```'
+            cat artifacts/promote_graph_directives.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload app-graph gap directives
         if: always()
         uses: actions/upload-artifact@v7
@@ -322,12 +362,67 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Image module completeness (REPORT-ONLY -- root modules the spine mounts must ship)
+        # tools/check_image_module_completeness.py exits 1 if a root module that
+        # the mounted API surface depends on (a SPINE_MOUNTS import_path, or a
+        # module imported at module scope by one) is NOT on a Dockerfile COPY line.
+        # The Dockerfile COPYs root modules EXPLICITLY, file by file (no `COPY . .`
+        # for the repo root), so a new root module that nobody adds to the
+        # Dockerfile is simply absent from the image and every `from <module>
+        # import ...` raises ModuleNotFoundError at spine mount -- the exact failure
+        # that kept the whole unauth_access signal dark (#12256) until #12312 added
+        # its COPY line. The guard existed for that class but ran NOWHERE: the
+        # dark-tool census scored it consulted-by-NOTHING (FU-1141).
+        #
+        # Wired here in capmap-check, the lane that already parses
+        # app/_spine_generated.py + the Dockerfile, so the tool has a producer (the
+        # CI run) and a reader (the step summary) from day one. REPORT-ONLY on
+        # purpose: it is GREEN on main today (all 72 mount-required modules COPY'd),
+        # so there is no inherited debt to grandfather -- but keeping it
+        # continue-on-error matches every sibling spine step above and lets the
+        # same report-only-then-ratchet path (promote to blocking once a NEW gap
+        # appears) follow later. Rollback is deleting this step.
+        if: always()
+        continue-on-error: true
+        run: |
+          {
+            echo "### Image module completeness (report-only)"
+            echo ""
+            echo '```'
+            python tools/check_image_module_completeness.py || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   static-analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # gap-claim gate reads the register at the PR base
+
+      # QUEUE 0a (2026-11-27): a PR that claims a Gap Register fix must move the
+      # register -- "closes GR-n" below C4, a fix claim with no grade move, or a
+      # grade raised to C3/C4 with no cited evidence is red. Title/body arrive via
+      # env, never interpolated into the script. UNKNOWN (rc 2) fails too.
+      - name: Gap-claim gate (BLOCKING -- claims must move the register)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python tools/gap_claim_gate.py --base-ref "$BASE_SHA"
+
+      # QUEUE 0a per-row half: every C3/C4 row names the predicate that holds it
+      # (chairman/row_predicates.json). A C3+ row with none, a deleted or
+      # uncollected census test, an orphan predicate, or a grade RAISED on stale
+      # tower/sibling evidence is red. Stale evidence on an unmoved row is the
+      # nightly's escalation, not this PR's problem. UNKNOWN (rc 2) fails too.
+      - name: Row predicates (BLOCKING -- every C3+ grade names its check)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python tools/row_predicates.py ${BASE_SHA:+--base-ref "$BASE_SHA"}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -438,6 +533,36 @@ jobs:
           CI_FE_WS_PORT: "8772"
           CI_FE_JUNIT: "artifacts/ci_frontend_junit.xml"
         run: python -m tests.ci.run_ci_frontend
+
+      - name: Hardcoded-localhost UI scan (REPORT-ONLY -- surfaces the codemod debt per PR)
+        # tools/check_no_hardcoded_localhost.py exits 1 if any product HTML pins
+        # http://localhost:PORT / 127.0.0.1:PORT -- a pattern that breaks every UI
+        # behind the real mcprisky.app origin. Its own docstring names pr-gates as
+        # the subscriber ("run it so the build loop stops MINTING new localhost
+        # UIs"), yet nothing ran it: the dark-tool census scored it consulted-by-
+        # NOTHING, and the debt silently REGREW to 13 hits / 9 files on main
+        # (measured 2026-11-22, daily-chairman-review; FU-1103).
+        #
+        # Wired here, in the front-end lane that already owns HTML, so the tool has
+        # a producer and a reader (the step summary) from day one. REPORT-ONLY on
+        # purpose: as a blocking gate it would fail every PR on the 13 inherited
+        # hits (ports 5000/8000/8080 have no app_routes.RAW_PORT_PREFIX mapping, so
+        # the relativize codemod cannot clear them -- that drain is a routing
+        # decision tracked in FU-1103, not a $0 blind apply). Promoting it to
+        # blocking-on-the-derivative (grandfather the 13, fail NEW hits) is the
+        # follow-on once that baseline exists -- the same report-only-then-ratchet
+        # path reachability_ratchet and the app-graph steps above already took.
+        # Rollback is deleting this step.
+        if: always()
+        continue-on-error: true
+        run: |
+          {
+            echo "### Hardcoded-localhost UI scan (report-only)"
+            echo ""
+            echo '```'
+            python tools/check_no_hardcoded_localhost.py || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload frontend junit
         if: always()

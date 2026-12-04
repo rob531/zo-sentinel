@@ -1,0 +1,22 @@
+{
+  "_doc": "QUEUE 0a per-row predicates. Every Gap Register row graded C3 or C4 names the machine check that holds it there. kind 'test': repo paths that tools/ci_pytest.py collects, so the required pytest job IS the predicate (a red test is a red build). kind 'measured' / 'sibling': the evidence lives on the tower or in a sibling repo, so this repo's CI can only read it as UNKNOWN -- and UNKNOWN carries an age budget (GC-1): measured_on + budget_days. Past budget the row is STALE: the nightly escalates, and no PR may raise a row to C3+ on stale evidence. Re-measure, then bump measured_on with the citation. Checked by tools/row_predicates.py.",
+  "default_budget_days": 30,
+  "rows": {
+    "GR-2":  {"kind": "test", "paths": ["tests/test_gr2_app_main_owned.py"]},
+    "GR-4":  {"kind": "test", "paths": ["tests/test_gr4_retry_sweep.py"]},
+    "GR-6":  {"kind": "test", "paths": ["tests/test_gr_6_acceptance.py"]},
+    "GR-8":  {"kind": "test", "paths": ["tests/test_gr8_rename_preserves_strings.py"]},
+    "GR-10": {"kind": "test", "paths": ["tests/test_gr10_phantom_overrides.py"]},
+    "GR-29": {"kind": "test", "paths": ["tests/test_gr29_fly_bus_plane.py"]},
+    "GR-18": {"kind": "measured", "measured_on": "2026-11-28",
+              "where": "relander re-measured 2026-11-28: C3 claim (auto-merge-on-arrival unattended) GREEN -- 48/49 recent autonomous-build merges landed <=45m of creation (median 7m, #16274-#16339), pr-relander.yml success run 46126534070. The C3->C4 gap (drain the STALE backlog) is NOT keeping up: open-builder backlog 293->~1688, sampled median age ~213h, mergeStateStatus mostly DIRTY/UNKNOWN -- known emission>drain starvation, LOCO_CHAIRMAN.md s13; grade stays C3"},
+    "GR-24": {"kind": "measured", "measured_on": "2026-11-28",
+              "where": "tower re-measure (events_store.py, zo-fleet-tools): --self-test PASS rc0; ledger baseline tick seen 4170 captured 1994 rc0; idempotent re-tick captured 0 rc0; check --sources ledger rc0 (bus feed unreachable: Tailscale logged out on tower, external dep; store mechanism green)"},
+    "GR-14": {"kind": "sibling", "measured_on": "2026-11-27",
+              "where": "zo-fleet-tools tests/test_zo_call_tag.py (adopt / rotate / resume-from-registry poles, zo-fleet-tools#702) + the --tag census in the register row"},
+    "GR-30": {"kind": "sibling", "measured_on": "2026-11-27",
+              "where": "zo-fleet-tools fu_twin_parity.py + tests/test_gr_30_acceptance.py in fu-verify-budget.yml (checks out zo-sentinel main; 4 fu_* twins guarded), zo-fleet-tools#713 + #716, zo-sentinel #16262 + #16278"},
+    "GR-27": {"kind": "sibling", "measured_on": "2026-11-27",
+              "where": "zo-fleet-tools ring_liveness.py in ring-liveness.yml, disarm-hardened by tests/test_gr_27_ring_liveness.py (zo-fleet-tools#683)"}
+  }
+}

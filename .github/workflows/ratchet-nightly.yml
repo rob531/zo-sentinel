@@ -44,6 +44,7 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write          # bank the tighten via a PR, not a push to protected main
 
 concurrency:
   group: ratchet-nightly
@@ -69,6 +70,131 @@ jobs:
           python tools/reachability_ratchet.py | tee reach.txt
           echo "verdict=$(grep -o 'verdict: [A-Z-]*' reach.txt | head -1 | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
 
+      # GR-5 (2026-11-27): the ratchet stops the deferral list GROWING but nothing
+      # aged it -- 26 of 27 entries had waited since July for a review that never ran.
+      # This ages every entry and escalates to ONE issue, edited in place, whenever an
+      # entry is aged/stale/reasonless or the active count is over the review cap.
+      - name: Deferral aging (observe; escalates via issue)
+        id: aging
+        run: |
+          set +e
+          python tools/deferred_aging_report.py --out artifacts/deferred_aging.json
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::deferred_aging_report rc=$rc (UNKNOWN) -- deferral list unreadable"
+            echo "escalate=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python tools/deferred_aging_report.py --markdown > aging.md
+          cat aging.md >> "$GITHUB_STEP_SUMMARY"
+          esc=$(python -c "import json;print('yes' if json.load(open('artifacts/deferred_aging.json'))['escalate'] else 'no')")
+          echo "escalate=$esc" >> "$GITHUB_OUTPUT"
+
+      - name: Escalate deferral aging
+        if: ${{ steps.aging.outputs.escalate == 'yes' && !inputs.dry_run }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('aging.md', 'utf8').slice(0, 60000) +
+              '\n\nUpdated in place by `ratchet-nightly` (GR-5). It closes itself when nothing escalates.';
+            const title = 'ratchet: deferred routers aged past review';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'ratchet',
+            });
+            const hit = open.data.find(i => i.title === title);
+            if (hit) {
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: hit.number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title, body, labels: ['ratchet', 'needs-decision'],
+              });
+            }
+
+      - name: Close deferral-aging issue when clear
+        if: ${{ steps.aging.outputs.escalate == 'no' && !inputs.dry_run }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const title = 'ratchet: deferred routers aged past review';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'ratchet',
+            });
+            const hit = open.data.find(i => i.title === title);
+            if (hit) {
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: hit.number,
+                state: 'closed', state_reason: 'completed',
+              });
+            }
+
+      # QUEUE 0a per-row half: a C3/C4 row held only by tower or sibling-repo
+      # evidence reads UNKNOWN here, and UNKNOWN carries an age budget (GC-1).
+      # Past budget the grade is escalated for re-measurement, never left as a
+      # quiet green. tools/row_predicates.py; chairman/row_predicates.json.
+      - name: Row predicate aging (observe; escalates via issue)
+        id: rowpred
+        run: |
+          set +e
+          python tools/row_predicates.py --report --out artifacts/row_predicates.json > /dev/null
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::row_predicates rc=$rc (UNKNOWN) -- register or predicate file unreadable"
+            echo "escalate=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          esc=$(python -c "import json;print('yes' if json.load(open('artifacts/row_predicates.json'))['escalate'] else 'no')")
+          echo "escalate=$esc" >> "$GITHUB_OUTPUT"
+
+      - name: Escalate stale row predicates
+        if: ${{ steps.rowpred.outputs.escalate == 'yes' && !inputs.dry_run }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const rep = JSON.parse(require('fs').readFileSync('artifacts/row_predicates.json', 'utf8'));
+            const lines = rep.rows.filter(r => r.state !== 'ARMED' && r.state !== 'UNKNOWN-IN-BUDGET')
+              .map(r => `| ${r.row} | C${r.grade} | ${r.kind} | ${r.age_days ?? 'undated'} | ${r.budget_days ?? ''} | ${r.state} |`);
+            const body = `Gap Register rows graded C3/C4 whose holding evidence is past its age budget (${rep.generated_on}).\n\n` +
+              '| row | grade | kind | age (days) | budget | state |\n|---|---|---|---|---|---|\n' + lines.join('\n') +
+              (rep.violations.length ? '\n\nViolations:\n' + rep.violations.map(v => '- ' + v).join('\n') : '') +
+              '\n\nRe-measure each row and bump `measured_on` in `chairman/row_predicates.json` with the citation, ' +
+              'or lower the grade. Updated in place by `ratchet-nightly` (QUEUE 0a); closes itself when clear.';
+            const title = 'chairman: C3+ rows held by stale evidence';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'ratchet',
+            });
+            const hit = open.data.find(i => i.title === title);
+            if (hit) {
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: hit.number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title, body, labels: ['ratchet', 'needs-decision'],
+              });
+            }
+
+      - name: Close stale-row-predicate issue when clear
+        if: ${{ steps.rowpred.outputs.escalate == 'no' && !inputs.dry_run }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const title = 'chairman: C3+ rows held by stale evidence';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'ratchet',
+            });
+            const hit = open.data.find(i => i.title === title);
+            if (hit) {
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: hit.number,
+                state: 'closed', state_reason: 'completed',
+              });
+            }
+
       - name: Spine strict census (how many active services are unshippable)
         id: spine
         run: |
@@ -84,6 +210,29 @@ jobs:
 
       - name: Capmap drift (observe)
         run: python tools/pull_check.py --quiet || true
+
+      # Standing fence for the publisher-trust allow-list (CLAUDE-D1-74). A
+      # VERIFIED_HOST_SUFFIXES entry that shares a domain subtree with a public,
+      # tenant-provisionable provider namespace lets an attacker-provisioned host
+      # earn verified_publisher:host and cap its own CRITICAL->MEDIUM (the class
+      # CLAUDE-D1-73 found live: .amazonaws.com/.windows.net/.supabase.co). This
+      # re-measures that invariant nightly so a future mis-add by either party is
+      # caught. Report-only: it surfaces to the summary + warns, never gates.
+      - name: Verified-host-suffix trust fence (observe)
+        id: vhsr
+        run: |
+          set +e
+          python verified_host_suffix_ratchet.py | tee vhsr.txt
+          echo "### Verified-host-suffix trust fence" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat vhsr.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python verified_host_suffix_ratchet.py --check > vhsr_check.txt 2>&1
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -eq 1 ]; then
+            echo "::warning::a NEW verified host suffix overlaps a tenant-provisionable namespace -- see summary (verified_host_suffix_ratchet.py --check)"
+          elif [ "$rc" -eq 2 ]; then
+            echo "::warning::verified_host_suffix_ratchet UNKNOWN -- trust module unreadable/degenerate"
+          fi
 
       # ---- bank improvements; refuse regressions ------------------------
       - name: Tighten baselines (DOWN ONLY)
@@ -105,19 +254,52 @@ jobs:
             echo "changed=yes" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit tightened baseline
+      # main is a PROTECTED branch (8 required checks); a bare `git push` to it
+      # is declined by the branch-protection hook (GH006), which failed this job
+      # every night it had an improvement to bank. Open a PR instead and let it
+      # auto-merge once the required checks pass.
+      #
+      # TOKEN CHOICE (same read/write split pr-relander.yml documents): a PR
+      # opened with the default GITHUB_TOKEN does NOT fire the `pull_request`
+      # check workflows (GitHub's recursion guard), so its required checks stay
+      # "Expected" forever and auto-merge never fires. RELANDER_TOKEN (a PAT)
+      # opens the PR as a real actor, the checks run natively, and the PR lands.
+      - name: Open PR for tightened baseline (down-only)
         if: ${{ steps.tighten.outputs.changed == 'yes' }}
+        env:
+          GH_TOKEN: ${{ secrets.RELANDER_TOKEN || github.token }}
+          HAVE_PAT: ${{ secrets.RELANDER_TOKEN != '' }}
+          RUN_ID: ${{ github.run_id }}
         run: |
+          set -e
+          branch="ratchet/tighten-baseline-${RUN_ID}"
           git config user.name  "ratchet-nightly"
           git config user.email "noreply@anthropic.com"
+          git checkout -b "$branch"
           git add tools/reachability_baseline.json
           git commit -m "chore(ratchet): tighten baseline from nightly census
 
           Measured on main by .github/workflows/ratchet-nightly.yml. This job
           can only lower a baseline -- write_baseline() refuses to raise
           (_RATCHET_NO_RAISE_v1), so an improvement is banked here and a
-          regression is reported rather than absorbed."
-          git push
+          regression is reported rather than absorbed.
+
+          Opened as a PR (not a push) because main is protected: a direct push
+          is declined with GH006, which is what this job used to die on."
+          git push -u origin "$branch"
+          pr_url=$(gh pr create \
+            --base main --head "$branch" \
+            --title "chore(ratchet): tighten reachability baseline from nightly census" \
+            --body "Automated **down-only** baseline tighten measured on \`main\` by \`ratchet-nightly\`. Banks an improvement the tree already paid for; \`write_baseline()\` is mechanically unable to raise a pin (\`_RATCHET_NO_RAISE_v1\`). Opened as a PR because main is protected — a direct push is declined (GH006).")
+          echo "opened $pr_url"
+          # Land it on its own once the required checks pass. If auto-merge is
+          # disabled or checks can't be enabled, leave it for manual merge
+          # rather than fail the census.
+          gh pr merge --auto --squash "$pr_url" \
+            || echo "::warning::auto-merge not enabled on $pr_url -- merge it manually"
+          if [ "$HAVE_PAT" != "true" ]; then
+            echo "::warning::no RELANDER_TOKEN secret -> PR opened with GITHUB_TOKEN; required-check workflows will NOT fire natively, so auto-merge will stall. Merge $pr_url manually (or set RELANDER_TOKEN)."
+          fi
 
       # ---- one loud place for a main regression -------------------------
       - name: Report regression on main
@@ -167,7 +349,12 @@ jobs:
             reach.txt
             spine.txt
             tighten.txt
+            vhsr.txt
+            vhsr_check.txt
             artifacts/reachability_ratchet.json
+            artifacts/deferred_aging.json
+            artifacts/row_predicates.json
+            aging.md
           if-no-files-found: ignore
 
       # A held baseline must fail the job. A nightly that reports a regression

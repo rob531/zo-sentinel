@@ -56,15 +56,17 @@ SCHEMA = 2
 # THE BUDGET LINE, IN CODE (FU-035).
 # Chairman ruling 2026-07-17: $25 must last the MONTH; alert at >=$20 spent.
 # BASIS SELECTION (peer decision budget-basis-mtd-when-dense, CLEARED
-# 2026-10-25, clause redefining_the_metric): the rule is a MONTHLY budget, so
-# the RED/GREEN level is judged on month-to-date spend WHEN the month is DENSE
-# (complete_month AND basis_days >= MTD_DENSE_MIN_DAYS); it falls back to
-# since_funding when the month is too thin to trust, and to UNKNOWN when
-# neither is computable. since_funding is still REPORTED but is no longer the
-# RED trigger: as a prepaid LIFETIME figure it only climbs on drawdown, so once
-# crossed it latches a false RED forever (latched 2026-09-29) on a healthy
-# account -- the exact false-RED this basis selection cures. Both re-anchor
-# formulas tried before this were FALSIFIED as unsound on live data.
+# 2026-10-25, clause redefining_the_metric; thin-complete re-file 2026-12-03):
+# the rule is a MONTHLY budget, so the RED/GREEN level is judged on month-to-date
+# spend whenever MTD is TRUSTWORTHY -- the month is DENSE (complete_month AND
+# basis_days >= MTD_DENSE_MIN_DAYS) OR THIN-but-COMPLETE-and-gap-free (first
+# entry on the 1st, missing_days 0: a fully-observed early month). A thin AND
+# incomplete/gapped month -> UNKNOWN (MTD under-reports). since_funding is
+# ALWAYS report-only and is NEVER the RED trigger: as a prepaid LIFETIME figure
+# it only climbs on drawdown, so once crossed it latches a false RED forever
+# (latched 2026-09-29) on a healthy account -- the exact false-RED the old
+# thin->since_funding fallback re-latched every month's first ~7d. Both
+# re-anchor formulas tried before this were FALSIFIED as unsound on live data.
 BUDGET_USD = 25.0
 RED_AT_USD = 20.0
 MTD_DENSE_MIN_DAYS = 7
@@ -334,19 +336,25 @@ def budget_status(state: dict, budget: float = BUDGET_USD,
     reading agent applying a threshold written in prose (FU-035: a guard whose
     only failure mode is a silent all-clear is not a guard).
 
-    BASIS SELECTION (peer budget-basis-mtd-when-dense, CLEARED 2026-10-25):
-    the budget is MONTHLY, so the RED/GREEN level is judged on month-to-date
-    spend WHEN the month is DENSE -- ``complete_month`` AND
-    ``basis_days >= MTD_DENSE_MIN_DAYS``. A thin month (few samples, or history
-    that did not start on the 1st) falls back to ``since_funding``, and when
-    neither figure is computable the level is ``UNKNOWN``. ``since_funding`` is
-    still REPORTED (``since_funding_usd``) but is no longer the RED trigger:
-    being a prepaid LIFETIME figure it only climbs on drawdown and so latches a
-    false RED forever once crossed, on an otherwise healthy account.
+    BASIS SELECTION (peer budget-basis-mtd-when-dense, CLEARED 2026-10-25;
+    thin-complete re-file 2026-12-03): the budget is MONTHLY, so the RED/GREEN
+    level is judged on month-to-date spend whenever MTD is TRUSTWORTHY --
+    either the month is DENSE (``complete_month`` AND
+    ``basis_days >= MTD_DENSE_MIN_DAYS``, ``mtd__dense``) or it is THIN but
+    COMPLETE AND gap-free (first entry on the 1st, ``missing_days == 0``,
+    ``mtd__thin_complete``): a fully-observed early month cannot have crossed
+    the line unseen, so its measured MTD is a real GREEN/RED, not a guess. A
+    THIN month that is INCOMPLETE or gapped (missed the 1st, or has holes) ->
+    ``UNKNOWN``, because MTD under-reports there. ``since_funding`` is ALWAYS
+    report-only (``since_funding_usd``) and is NEVER the RED trigger: being a
+    prepaid LIFETIME figure it only climbs on drawdown and so latches a false
+    RED forever once crossed, on an otherwise healthy account -- the exact
+    false-RED that the old thin->since_funding fallback re-latched every month's
+    first ~7d.
 
-    FAILS LOUD, NOT OPEN: when neither a dense MTD nor a since_funding figure is
-    computable the burn is unknowable from local state, so ``level`` is
-    ``UNKNOWN`` -- never ``GREEN``. An UNKNOWN is a finding, not a pass.
+    FAILS LOUD, NOT OPEN: when MTD is not trustworthy the burn is unknowable
+    from local state, so ``level`` is ``UNKNOWN`` -- never ``GREEN`` and never a
+    since_funding-driven false ``RED``. An UNKNOWN is a finding, not a pass.
     """
     sf = since_funding(state)
     mtd = month_to_date(state, month)
@@ -354,6 +362,13 @@ def budget_status(state: dict, budget: float = BUDGET_USD,
     mtd_spend = mtd.get("spend_usd")
     dense = (bool(mtd.get("complete_month"))
              and (mtd.get("basis_days") or 0) >= MTD_DENSE_MIN_DAYS)
+
+    # A THIN month that is nonetheless observed from the 1st with NO gaps:
+    # every elapsed day was sampled, so the cumulative burn cannot have crossed
+    # the line unseen, and MTD is trustworthy despite the short day-count.
+    thin_but_complete = (mtd_spend is not None
+                         and bool(mtd.get("complete_month"))
+                         and (mtd.get("missing_days") or 0) == 0)
 
     if dense and mtd_spend is not None:
         spend = mtd_spend
@@ -363,21 +378,45 @@ def budget_status(state: dict, budget: float = BUDGET_USD,
                  "longer the RED trigger (FU-035 lifetime false-RED cure)"
                  % (mtd.get("basis_days"), MTD_DENSE_MIN_DAYS,
                     "n/a" if sf_spend is None else ("$%.4f" % sf_spend)))
-    elif sf_spend is not None:
-        spend = sf_spend
-        metric = "since_funding__thin_fallback"
-        basis = ("since_funding.spend_usd -- month too THIN for MTD "
-                 "(complete_month=%s, basis_days=%s); %s"
-                 % (mtd.get("complete_month"), mtd.get("basis_days"),
-                    sf.get("basis")))
+    elif thin_but_complete:
+        # The old thin path fell back to since_funding AS THE RED TRIGGER, which
+        # re-latched the exact lifetime false-RED the dense gate cures -- every
+        # month's first ~7d, on a HEALTHY account (the cure's own docstring says
+        # since_funding "is no longer the RED trigger"). The 2026-10-25 peer
+        # clearance of budget-basis-mtd-when-dense named this residual and invited
+        # a re-file to UNKNOWN; a fully-observed early month is better than
+        # UNKNOWN -- it is a MEASURED GREEN. since_funding stays report-only.
+        spend = mtd_spend
+        metric = "mtd__thin_complete"
+        basis = ("month_to_date.spend_usd -- month is THIN (basis_days %s < %d) "
+                 "but COMPLETE and gap-free (first entry on the 1st, missing_days "
+                 "0): every elapsed day observed, so MTD is trustworthy; "
+                 "since_funding %s reported but is NOT the RED trigger (FU-035)"
+                 % (mtd.get("basis_days"), MTD_DENSE_MIN_DAYS,
+                    "n/a" if sf_spend is None else ("$%.4f" % sf_spend)))
+    elif mtd_spend is not None:
+        # THIN and INCOMPLETE/gapped (missed the 1st or has holes): MTD
+        # under-reports and since_funding may NOT trigger RED (FU-035), so fail
+        # LOUD as UNKNOWN -- never a since_funding-driven false RED, never a
+        # silent GREEN.
+        return {"level": "UNKNOWN", "spend_usd": None, "budget_usd": budget,
+                "red_at_usd": red_at, "remaining_usd": None,
+                "metric": "thin_incomplete__unknown",
+                "since_funding_usd": sf_spend, "mtd_usd": mtd_spend,
+                "basis": ("month is THIN and INCOMPLETE/gapped (complete_month=%s, "
+                          "missing_days=%s, basis_days=%s) so MTD under-reports and "
+                          "since_funding cannot trigger RED (FU-035) -- burn is not "
+                          "soundly computable; treat as a finding, not a pass"
+                          % (mtd.get("complete_month"), mtd.get("missing_days"),
+                             mtd.get("basis_days")))}
     else:
         return {"level": "UNKNOWN", "spend_usd": None, "budget_usd": budget,
                 "red_at_usd": red_at, "remaining_usd": None,
                 "metric": "none_computable",
                 "since_funding_usd": sf_spend, "mtd_usd": mtd_spend,
-                "basis": "neither a dense MTD nor a since_funding figure is "
-                         "computable -- burn is not computable from local "
-                         "state; treat as a finding, not a pass"}
+                "basis": "no MTD figure is computable (no entries this month) -- "
+                         "burn is not computable from local state; treat as a "
+                         "finding, not a pass"}
 
     return {"level": "RED" if spend >= red_at else "GREEN",
             "spend_usd": spend,

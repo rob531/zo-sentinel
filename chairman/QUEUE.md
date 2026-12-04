@@ -16,7 +16,15 @@ backlog below for that session; they are the difference between an instruction
 set and an organism (chairman assessment, 2026-08-29 EOD).
 
 ## 0a. Enforcement predicates — the doctrine must be un-ignorable
-- grade C1 -> target C4 | class GC-3 (the doctrine itself is report-only today)
+- grade: both halves **C4** (2026-11-27). Per-row half: `tools/row_predicates.py` runs BLOCKING in `static-analysis` against `chairman/row_predicates.json` -- every C3/C4 row names its predicate (P1), a `test` predicate must be a pytest-collected file that exists (P2), no orphan predicates (P3), and no grade may be RAISED on tower/sibling evidence past its age budget (P4). UNKNOWN evidence (`measured`/`sibling`) carries `measured_on` + `budget_days` (default 30); past budget `ratchet-nightly` opens 'chairman: C3+ rows held by stale evidence'. First run: GR-18 (89 days) and GR-24 (54 days) are stale. Pinned by `tests/test_row_predicates.py`.
+- was: claim-gate half C4, per-row-predicate half C1 (2026-11-27) | class GC-3 — `tools/gap_claim_gate.py` runs BLOCKING in the required
+  `static-analysis` job: "closes GR-n" below C4 (R1), a fix claim whose row grade did not move (R2),
+  a grade raised to C3/C4 citing no existing path or PR link (R3), a claim on a missing row (R4) are red;
+  unreadable register is UNKNOWN and red. Acceptance met: `tests/test_gap_claim_gate.py` runs a
+  "closed at C1" claim on the real register (red) and a genuine move (green), and pins the step
+  (present, not continue-on-error, PR text via env, full-history checkout). Backtested GREEN on every
+  register-touching merge in history.
+- was: grade C1 -> target C4 | class GC-3 (the doctrine itself is report-only today)
 - shape: FU-style machine-closeable predicates for Gap Register rows + a CI
   step (pr-gates or its own workflow) that fails when a PR claims a gap fix
   but moves no register grade, and greens when the register moves with
@@ -28,6 +36,7 @@ set and an organism (chairman assessment, 2026-08-29 EOD).
 
 ## 0b. The chairman->emitter bridge — shape-changing tasks
 - grade C0 -> target C3 | the protean organ the loop is starving for
+- status (2026-11-27): **C3** -- evidence for move met: GR-6 (emitter-executed, C0->C3, #16205) and GR-30 (driven by Argon, a builder other than the emitter, consuming the bridge's DIAGNOSE/EVAL/BUILD directives; register row moved C0->C2 by the outcome, `chairman/grade_proposals/GR-30.json`). zo-fleet-tools `protean_bridge.py` (#654, #662), `PROTEAN_BRIDGE.md`. C4 owes: the builder (`zo_sentinel_builder`) consuming bridge directives from `pending/` natively + writing `.done.json` with shape/verdict, and 0a applying proposals by gate.
 - shape: queue/register entries become TYPED directives the pipeline consumes:
   DIAGNOSE (emit a probe — referent_verify/census shape), EVAL (emit an
   acceptance harness — F2 antipattern-suite shape), BUILD (emit the fix —
@@ -106,7 +115,7 @@ through them. The tools live in zo-fleet-tools, and the prompts live on the towe
 - evidence for move: failing repro of the string-literal corruption; fix; sweep of every `--fix` call site; #4000 updated.
 
 ## 2. GR-6 — 7 FU predicates query nonexistent tables; UNKNOWN never escalates
-- grade C0 -> target C4 | class GC-1
+- grade **C3** (2026-11-26) -> target C4 | class GC-1 | see register row; remaining for C4: disarm-hardening of both harnesses + the tower FU-verify task's rc 5 reaching the alert channel (GR-11)
 - first command: `sed -n '80,130p' tools/fu/fu_seed_predicates.py`
 - evidence for move: names repointed per MERGE_AUDIT B1 suggestion; an age budget on UNKNOWN in `sql_assert`; a test that a catalog error cannot rest as UNKNOWN past budget.
 

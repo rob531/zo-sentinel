@@ -1,18 +1,112 @@
 {
-  "built_at": "2026-10-20T10:55:15+00:00",
-  "built_at_commit": "0d5cddc4a",
+  "built_at": "2026-12-04T14:39:38+00:00",
+  "built_at_commit": "4e05ef848",
   "models": {
-    "ApiKey": {
+    "Org": {
       "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "name": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "created_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "created_at",
+        "id",
+        "name"
+      ],
+      "relationships": [],
+      "required_construct": [],
+      "table": "orgs"
+    },
+    "User": {
+      "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "email": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "password_hash": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "org_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "role": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
         "created_at": {
           "has_default": true,
           "nullable": false,
           "primary_key": false
         },
+        "clerk_id": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "clerk_synced_via": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "clerk_created_at": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "clerk_created_at",
+        "clerk_id",
+        "clerk_synced_via",
+        "created_at",
+        "email",
+        "id",
+        "org_id",
+        "password_hash",
+        "role"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "email",
+        "org_id",
+        "password_hash"
+      ],
+      "table": "users"
+    },
+    "ApiKey": {
+      "column_meta": {
         "id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
+        },
+        "org_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
         },
         "key_hash": {
           "has_default": false,
@@ -24,8 +118,8 @@
           "nullable": false,
           "primary_key": false
         },
-        "org_id": {
-          "has_default": false,
+        "created_at": {
+          "has_default": true,
           "nullable": false,
           "primary_key": false
         }
@@ -44,140 +138,121 @@
       ],
       "table": "api_keys"
     },
-    "AskCorpusDoc": {
+    "McpServerRegistry": {
       "column_meta": {
-        "content_hash": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "indexed_at": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
         "server_id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "snippet": {
+        "name": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
         },
-        "terms": {
+        "registry_source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "url": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "description": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "trust_score": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "verdict": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "verdict_reasoning": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "confidence": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "last_assessed": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "first_seen": {
+          "has_default": true,
+          "nullable": true,
+          "primary_key": false
+        },
+        "last_seen": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "last_scanned": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "scan_count": {
+          "has_default": true,
+          "nullable": true,
+          "primary_key": false
+        },
+        "risk_tier": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "metadata": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
         }
       },
       "columns": [
-        "content_hash",
-        "indexed_at",
+        "confidence",
+        "description",
+        "first_seen",
+        "last_assessed",
+        "last_scanned",
+        "last_seen",
+        "metadata",
+        "name",
+        "registry_source",
+        "risk_tier",
+        "scan_count",
         "server_id",
-        "snippet",
-        "terms"
+        "trust_score",
+        "url",
+        "verdict",
+        "verdict_reasoning"
       ],
       "relationships": [],
       "required_construct": [],
-      "table": "ask_corpus_index"
+      "table": "mcp_server_registry"
     },
-    "CadenceJobRun": {
+    "McpLlmAxisScore": {
       "column_meta": {
-        "detail": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "finished_at": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
         "id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "job": {
+        "server_id": {
           "has_default": false,
           "nullable": false,
-          "primary_key": false
-        },
-        "rows_affected": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "started_at": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "status": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        }
-      },
-      "columns": [
-        "detail",
-        "finished_at",
-        "id",
-        "job",
-        "rows_affected",
-        "started_at",
-        "status"
-      ],
-      "relationships": [],
-      "required_construct": [
-        "job",
-        "started_at",
-        "status"
-      ],
-      "table": "cadence_job_runs"
-    },
-    "FreshnessStat": {
-      "column_meta": {
-        "compute_seconds": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "computed_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "payload": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "surface": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        }
-      },
-      "columns": [
-        "compute_seconds",
-        "computed_at",
-        "payload",
-        "surface"
-      ],
-      "relationships": [],
-      "required_construct": [
-        "payload"
-      ],
-      "table": "freshness_stats"
-    },
-    "McpLlmAxisScore": {
-      "column_meta": {
-        "adapter_sha256": {
-          "has_default": false,
-          "nullable": true,
           "primary_key": false
         },
         "axis_name": {
@@ -185,7 +260,32 @@
           "nullable": false,
           "primary_key": false
         },
-        "decision_rule_version": {
+        "label": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "label_index": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "probs": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "p_top": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "p_critical": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "p_danger": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
@@ -200,17 +300,7 @@
           "nullable": true,
           "primary_key": false
         },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "label": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "label_index": {
+        "decision_rule_version": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
@@ -220,22 +310,7 @@
           "nullable": false,
           "primary_key": false
         },
-        "p_critical": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "p_danger": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "p_top": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "probs": {
+        "adapter_sha256": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
@@ -243,11 +318,6 @@
         "scored_at": {
           "has_default": true,
           "nullable": true,
-          "primary_key": false
-        },
-        "server_id": {
-          "has_default": false,
-          "nullable": false,
           "primary_key": false
         }
       },
@@ -278,6 +348,46 @@
     },
     "McpScoreDispute": {
       "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "submitted_by": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "proposed_overall_risk": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "proposed_axes": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "reason_category": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "explanation": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "status": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
         "admin_note": {
           "has_default": false,
           "nullable": true,
@@ -288,49 +398,9 @@
           "nullable": false,
           "primary_key": false
         },
-        "explanation": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "proposed_axes": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "proposed_overall_risk": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "reason_category": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
         "resolved_at": {
           "has_default": false,
           "nullable": true,
-          "primary_key": false
-        },
-        "server_id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "status": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "submitted_by": {
-          "has_default": false,
-          "nullable": false,
           "primary_key": false
         }
       },
@@ -357,146 +427,19 @@
       ],
       "table": "mcp_score_disputes"
     },
-    "McpServerRegistry": {
+    "Perspective": {
       "column_meta": {
-        "confidence": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "description": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "first_seen": {
-          "has_default": true,
-          "nullable": true,
-          "primary_key": false
-        },
-        "last_assessed": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "last_scanned": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "last_seen": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "meta": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "name": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "registry_source": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "risk_tier": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "scan_count": {
-          "has_default": true,
-          "nullable": true,
-          "primary_key": false
-        },
-        "server_id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "trust_score": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "url": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "verdict": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "verdict_reasoning": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        }
-      },
-      "columns": [
-        "confidence",
-        "description",
-        "first_seen",
-        "last_assessed",
-        "last_scanned",
-        "last_seen",
-        "meta",
-        "name",
-        "registry_source",
-        "risk_tier",
-        "scan_count",
-        "server_id",
-        "trust_score",
-        "url",
-        "verdict",
-        "verdict_reasoning"
-      ],
-      "relationships": [],
-      "required_construct": [],
-      "table": "mcp_server_registry"
-    },
-    "Org": {
-      "column_meta": {
-        "created_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
         "id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "name": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        }
-      },
-      "columns": [
-        "created_at",
-        "id",
-        "name"
-      ],
-      "relationships": [],
-      "required_construct": [],
-      "table": "orgs"
-    },
-    "Perspective": {
-      "column_meta": {
-        "created_at": {
-          "has_default": true,
-          "nullable": false,
+        "org_id": {
+          "has_default": false,
+          "nullable": true,
           "primary_key": false
         },
-        "created_by": {
+        "name": {
           "has_default": false,
           "nullable": false,
           "primary_key": false
@@ -511,19 +454,14 @@
           "nullable": false,
           "primary_key": false
         },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "name": {
+        "created_by": {
           "has_default": false,
           "nullable": false,
           "primary_key": false
         },
-        "org_id": {
-          "has_default": false,
-          "nullable": true,
+        "created_at": {
+          "has_default": true,
+          "nullable": false,
           "primary_key": false
         },
         "updated_at": {
@@ -550,26 +488,61 @@
       ],
       "table": "perspectives"
     },
-    "PerspectiveEvent": {
+    "PerspectiveSnapshot": {
       "column_meta": {
-        "change_type": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "created_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
         "id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "new_tier": {
+        "perspective_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "taken_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "membership": {
           "has_default": false,
           "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "id",
+        "membership",
+        "perspective_id",
+        "taken_at"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "perspective_id"
+      ],
+      "table": "perspective_snapshots"
+    },
+    "PerspectiveEvent": {
+      "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "perspective_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "change_type": {
+          "has_default": false,
+          "nullable": false,
           "primary_key": false
         },
         "old_tier": {
@@ -577,9 +550,9 @@
           "nullable": true,
           "primary_key": false
         },
-        "perspective_id": {
+        "new_tier": {
           "has_default": false,
-          "nullable": false,
+          "nullable": true,
           "primary_key": false
         },
         "seen": {
@@ -587,8 +560,8 @@
           "nullable": false,
           "primary_key": false
         },
-        "server_id": {
-          "has_default": false,
+        "created_at": {
+          "has_default": true,
           "nullable": false,
           "primary_key": false
         }
@@ -611,185 +584,77 @@
       ],
       "table": "perspective_events"
     },
-    "PerspectiveSnapshot": {
+    "AskCorpusDoc": {
       "column_meta": {
-        "id": {
+        "server_id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "membership": {
+        "snippet": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
         },
-        "perspective_id": {
+        "terms": {
           "has_default": false,
-          "nullable": false,
+          "nullable": true,
           "primary_key": false
         },
-        "taken_at": {
-          "has_default": true,
-          "nullable": false,
+        "content_hash": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "indexed_at": {
+          "has_default": false,
+          "nullable": true,
           "primary_key": false
         }
       },
       "columns": [
-        "id",
-        "membership",
-        "perspective_id",
-        "taken_at"
+        "content_hash",
+        "indexed_at",
+        "server_id",
+        "snippet",
+        "terms"
       ],
       "relationships": [],
-      "required_construct": [
-        "perspective_id"
-      ],
-      "table": "perspective_snapshots"
-    },
-    "ThreatIntelRef": {
-      "column_meta": {
-        "fetched_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "indicator_type": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "indicator_value": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "is_aggregator": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "pulse_created": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "pulse_id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "pulse_name": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "source": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "source_url": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        }
-      },
-      "columns": [
-        "fetched_at",
-        "id",
-        "indicator_type",
-        "indicator_value",
-        "is_aggregator",
-        "pulse_created",
-        "pulse_id",
-        "pulse_name",
-        "source",
-        "source_url"
-      ],
-      "relationships": [],
-      "required_construct": [
-        "indicator_type",
-        "indicator_value",
-        "pulse_id",
-        "source",
-        "source_url"
-      ],
-      "table": "threat_intel_refs"
-    },
-    "User": {
-      "column_meta": {
-        "clerk_created_at": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "clerk_id": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "clerk_synced_via": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "created_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "email": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "org_id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "password_hash": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "role": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        }
-      },
-      "columns": [
-        "clerk_created_at",
-        "clerk_id",
-        "clerk_synced_via",
-        "created_at",
-        "email",
-        "id",
-        "org_id",
-        "password_hash",
-        "role"
-      ],
-      "relationships": [],
-      "required_construct": [
-        "email",
-        "org_id",
-        "password_hash"
-      ],
-      "table": "users"
+      "required_construct": [],
+      "table": "ask_corpus_index"
     },
     "VulnAdvisory": {
       "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "feed": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "summary": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "severity": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "ecosystem": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "package": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
         "affected_ranges": {
           "has_default": false,
           "nullable": true,
@@ -800,39 +665,9 @@
           "nullable": true,
           "primary_key": false
         },
-        "content_hash": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "ecosystem": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "feed": {
+        "source_url": {
           "has_default": false,
           "nullable": false,
-          "primary_key": false
-        },
-        "fetched_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": true
-        },
-        "identities": {
-          "has_default": false,
-          "nullable": true,
-          "primary_key": false
-        },
-        "package": {
-          "has_default": false,
-          "nullable": true,
           "primary_key": false
         },
         "published_at": {
@@ -840,17 +675,17 @@
           "nullable": true,
           "primary_key": false
         },
-        "severity": {
+        "fetched_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "identities": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
         },
-        "source_url": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
-        "summary": {
+        "content_hash": {
           "has_default": false,
           "nullable": true,
           "primary_key": false
@@ -880,27 +715,22 @@
     },
     "VulnLink": {
       "column_meta": {
-        "advisory_id": {
-          "has_default": false,
-          "nullable": false,
-          "primary_key": false
-        },
         "id": {
           "has_default": false,
           "nullable": false,
           "primary_key": true
         },
-        "linked_at": {
-          "has_default": true,
-          "nullable": false,
-          "primary_key": false
-        },
-        "match_basis": {
+        "advisory_id": {
           "has_default": false,
           "nullable": false,
           "primary_key": false
         },
-        "match_confidence": {
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "match_basis": {
           "has_default": false,
           "nullable": false,
           "primary_key": false
@@ -910,8 +740,13 @@
           "nullable": false,
           "primary_key": false
         },
-        "server_id": {
+        "match_confidence": {
           "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "linked_at": {
+          "has_default": true,
           "nullable": false,
           "primary_key": false
         }
@@ -934,6 +769,210 @@
         "server_id"
       ],
       "table": "vuln_links"
+    },
+    "ThreatIntelRef": {
+      "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "indicator_type": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "indicator_value": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "pulse_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "pulse_name": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "pulse_created": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_aggregator": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "source_url": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "fetched_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "fetched_at",
+        "id",
+        "indicator_type",
+        "indicator_value",
+        "is_aggregator",
+        "pulse_created",
+        "pulse_id",
+        "pulse_name",
+        "source",
+        "source_url"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "indicator_type",
+        "indicator_value",
+        "pulse_id",
+        "source",
+        "source_url"
+      ],
+      "table": "threat_intel_refs"
+    },
+    "CadenceJobRun": {
+      "column_meta": {
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "job": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "status": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "started_at": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "finished_at": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "rows_affected": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "detail": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "detail",
+        "finished_at",
+        "id",
+        "job",
+        "rows_affected",
+        "started_at",
+        "status"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "job",
+        "started_at",
+        "status"
+      ],
+      "table": "cadence_job_runs"
+    },
+    "FreshnessStat": {
+      "column_meta": {
+        "surface": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "payload": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "computed_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "compute_seconds": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "compute_seconds",
+        "computed_at",
+        "payload",
+        "surface"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "payload"
+      ],
+      "table": "freshness_stats"
+    },
+    "McpUnauthAccess": {
+      "column_meta": {
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "url": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "unauth_access": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "updated_at": {
+          "has_default": true,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "server_id",
+        "source",
+        "unauth_access",
+        "updated_at",
+        "url"
+      ],
+      "relationships": [],
+      "required_construct": [],
+      "table": "mcp_unauth_access"
     }
   },
   "source": "app.models",

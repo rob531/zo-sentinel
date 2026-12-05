@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import OperationalError
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry
 
 router = APIRouter()
@@ -39,7 +41,22 @@ async def search_servers(
     if risk_tier:
         query = query.filter(McpServerRegistry.risk_tier == risk_tier)
 
-    results = query.limit(limit).all()
+    # Bound the filtered read. A leading-wildcard ILIKE(%name%) cannot use a btree
+    # index, so a rare/no-match term seq-scans the full 600k+ registry before the
+    # LIMIT can short-circuit it -- the WEBUI-NIGHTLY-08c2083e worker-blocking class.
+    # SET LOCAL statement_timeout -> the DB cancels a runaway query (fast honest 503,
+    # no worker pin); no-op on sqlite (dev/CI). Root cure (trigram index) is HELD.
+    arm_statement_timeout(db_session)
+    try:
+        results = query.limit(limit).all()
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("search exceeded the read budget -- this name filter is too "
+                        "slow to serve right now; narrow it and retry"),
+            ) from e
+        raise
 
     return {
         "results": [

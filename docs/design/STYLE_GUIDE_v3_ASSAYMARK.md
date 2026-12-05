@@ -26,7 +26,7 @@ Brand source of truth for code: `app/brand/brand.json`. Logo duel with Argon:
 | Token | v2 | v3 | Why |
 | --- | --- | --- | --- |
 | `--accent` | #3DD9F5 cyan | **#9DB8FF touchstone silver-blue** | Cyan was MCPRisky's "cyber" identity. 10.1:1 on `--bg`, 8.9:1 on `--surface-2`. Distinct from every risk colour. |
-| `--on-accent` | #06141A | #0B1020 | Text on the primary button |
+| `--on-accent` | #06141A | #0A0F1E | Text on the primary button |
 
 Rejected: platinum #C9D4E5 (too close to `--text` and `--risk-unknown`, links read as plain text);
 any gold or warm hallmark metal (collides with MEDIUM #FACC15 and HIGH #FB923C).

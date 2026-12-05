@@ -206,22 +206,39 @@ def _state_with(balance, credits=25.0):
     return st
 
 
+def _thin_complete(first_balance, last_balance, prior_credit=25.0):
+    # A month OBSERVED FROM THE 1ST with two consecutive gap-free days: THIN
+    # (basis_days 1 < MTD_DENSE_MIN_DAYS) but COMPLETE, so MTD is the trustworthy
+    # trigger (thin-complete re-file 2026-12-03). The credit predates the month,
+    # so in-month credits are 0 and the balance drop is pure spend.
+    st = oas.empty_state()
+    st["entries"] = [{"date": "2026-07-01", "at": "x", "balance": first_balance},
+                     {"date": "2026-07-02", "at": "x", "balance": last_balance}]
+    st["credits"] = [{"date": "2026-06-15", "at": "x", "amount": prior_credit,
+                      "id": 1}]
+    return st
+
+
 def test_budget_green_below_the_red_line():
-    b = oas.budget_status(_state_with(15.44))
+    # Thin-but-complete month: $9.56 spent in-month -> GREEN on MTD, not the old
+    # since_funding false-RED.
+    b = oas.budget_status(_thin_complete(25.0, 15.44), month="2026-07")
     assert b["level"] == "GREEN"
-    assert b["spend_usd"] == 9.56
-    assert b["remaining_usd"] == 15.44
+    assert b["metric"] == "mtd__thin_complete"
+    assert b["spend_usd"] == pytest.approx(9.56)
+    assert b["remaining_usd"] == pytest.approx(15.44)
 
 
 def test_budget_red_exactly_at_the_line_is_red_not_green():
-    # ">=$20 spent" -- the boundary belongs to RED.
-    b = oas.budget_status(_state_with(5.0))
-    assert b["spend_usd"] == 20.0
+    # ">=$20 spent" -- the boundary belongs to RED. $25 -> $5 = $20 in-month.
+    b = oas.budget_status(_thin_complete(25.0, 5.0), month="2026-07")
+    assert b["spend_usd"] == pytest.approx(20.0)
     assert b["level"] == "RED"
 
 
 def test_budget_red_above_the_line():
-    assert oas.budget_status(_state_with(1.0))["level"] == "RED"
+    b = oas.budget_status(_thin_complete(25.0, 1.0), month="2026-07")
+    assert b["level"] == "RED"
 
 
 def test_no_credit_history_is_UNKNOWN_never_a_confident_green():
@@ -232,24 +249,34 @@ def test_no_credit_history_is_UNKNOWN_never_a_confident_green():
     assert b["spend_usd"] is None
 
 
-def test_budget_is_judged_on_since_funding_not_the_thin_mtd_delta():
-    # Two same-month entries: the MTD delta sees $2, since_funding sees $20.
+def test_thin_incomplete_month_is_unknown_not_a_since_funding_false_red():
+    # thin-complete re-file 2026-12-03: two same-month entries that do NOT start
+    # on the 1st -> the month is thin AND incomplete, so MTD under-reports and
+    # since_funding is NOT a RED trigger (it only climbs on drawdown and latches
+    # a false RED forever on a healthy account). The honest verdict is UNKNOWN --
+    # a finding, never a since_funding-driven false RED and never a silent GREEN.
     st = oas.empty_state()
     st["entries"] = [{"date": "2026-07-28", "at": "x", "balance": 7.0},
                      {"date": "2026-07-29", "at": "x", "balance": 5.0}]
     st["credits"] = [{"date": "2026-07-17", "at": "x", "amount": 25.0, "id": 1}]
-    assert oas.month_to_date(st, month="2026-07")["spend_usd"] == 2.0  # GREEN
-    assert oas.budget_status(st)["level"] == "RED"          # the honest verdict
+    b = oas.budget_status(st, month="2026-07")
+    assert b["level"] == "UNKNOWN"
+    assert b["metric"] == "thin_incomplete__unknown"
+    assert b["since_funding_usd"] == pytest.approx(20.0)  # reported, not the trigger
 
 
 def test_show_actually_emits_the_budget_block(statefile, capsys):
     # An uncalled helper is a placebo -- assert the CLI surfaces the verdict.
-    oas.record_credit(25.0, "2026-07-17", 1, path=statefile)
-    oas.record(15.44, "2026-07-29", statefile)
-    rc = oas.main(["show", "--path", str(statefile)])
+    # A thin-but-complete healthy month (prior-month credit, flat balance from
+    # the 1st) must read GREEN through the CLI.
+    oas.record_credit(25.0, "2026-06-15", 1, path=statefile)
+    oas.record(15.44, "2026-07-01", statefile)
+    oas.record(15.44, "2026-07-02", statefile)
+    rc = oas.main(["show", "--path", str(statefile), "--month", "2026-07"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 0
     assert out["budget"]["level"] == "GREEN"
+    assert out["budget"]["metric"] == "mtd__thin_complete"
     assert out["budget"]["red_at_usd"] == 20.0
 
 
@@ -300,16 +327,44 @@ def test_dense_month_still_REDS_a_real_monthly_overspend():
     assert b["level"] == "RED"
 
 
-def test_basis_flips_to_since_funding_when_the_month_is_too_thin():
-    # complete_month but only 3 days of span (< MTD_DENSE_MIN_DAYS) is NOT dense:
-    # a 3-day MTD can understate the month, so the exact prepaid since_funding
-    # figure governs and catches the burn the thin MTD would have hidden.
+def test_thin_month_with_gaps_is_unknown_not_a_since_funding_false_red():
+    # thin-complete re-file 2026-12-03: first entry IS on the 1st but the 4-day
+    # span holds only 2 samples (missing_days 2), so the month is thin AND gapped
+    # -- MTD under-reports the unobserved days. The old code fell back to
+    # since_funding and latched a $21 false RED on a healthy account; the honest
+    # verdict is now UNKNOWN (a finding), never a since_funding-driven RED.
     st = _dense_month("2026-10-01", 5.0, "2026-10-04", 4.0,
                       [("2026-07-17", 25.0, "a")])
-    assert oas.month_to_date(st, month="2026-10")["spend_usd"] == 1.0  # thin GREEN
+    assert oas.month_to_date(st, month="2026-10")["missing_days"] == 2
     b = oas.budget_status(st, month="2026-10")
-    assert b["metric"] == "since_funding__thin_fallback"
-    assert b["spend_usd"] == pytest.approx(21.0)
+    assert b["metric"] == "thin_incomplete__unknown"
+    assert b["level"] == "UNKNOWN"
+    assert b["since_funding_usd"] == pytest.approx(21.0)  # reported, not the trigger
+
+
+def test_thin_complete_gapfree_month_is_measured_green_not_a_false_red():
+    # thin-complete re-file 2026-12-03, THE core new behavior: a healthy month
+    # observed from the 1st with no gaps reads GREEN on its measured MTD even
+    # though basis_days < MTD_DENSE_MIN_DAYS -- the exact first-of-month false RED
+    # the old since_funding fallback produced. Prior-month credit => in-month
+    # credits 0, flat balance => $0 spend.
+    st = _dense_month("2026-10-01", 9.0, "2026-10-02", 9.0,
+                      [("2026-09-15", 25.0, "a")])
+    b = oas.budget_status(st, month="2026-10")
+    assert b["metric"] == "mtd__thin_complete"
+    assert b["level"] == "GREEN"
+    # lifetime since_funding ($16) is still REPORTED but did not trigger.
+    assert b["since_funding_usd"] == pytest.approx(16.0)
+
+
+def test_thin_complete_month_still_REDS_a_real_overspend():
+    # POSITIVE CONTROL for the thin-complete path: not a blind GREEN. $25 -> $2
+    # over two gap-free days from the 1st = $23 in-month, no masking top-up.
+    st = _dense_month("2026-10-01", 25.0, "2026-10-02", 2.0,
+                      [("2026-09-15", 25.0, "a")])
+    b = oas.budget_status(st, month="2026-10")
+    assert b["metric"] == "mtd__thin_complete"
+    assert b["spend_usd"] == pytest.approx(23.0)
     assert b["level"] == "RED"
 
 

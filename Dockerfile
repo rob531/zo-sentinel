@@ -15,7 +15,7 @@ COPY unauth_access.py /srv/
 # so it MUST be in the image or the endpoint ModuleNotFoundErrors on mount -- same class
 # as unauth_access above. Default OFF (SERVING_FULL_MODEL_ALLOWLIST unset) = no behavior change.
 COPY serving_model_allowlist.py /srv/
-COPY verdict_breakdown_api.py server_compare_api.py trust_gating_override.py score_dispute_api.py /srv/
+COPY clerk_m2m_auth.py verdict_breakdown_api.py server_compare_api.py trust_gating_override.py score_dispute_api.py /srv/
 # v1.1 Perspectives + v2 Ask slice (feature routers + root-served views)
 COPY facet_enum_service.py perspective_model.py perspective_query_api.py perspective_admin_api.py perspective_diff_service.py ask_corpus_indexer.py ask_retrieval_service.py ask_answer_api.py dashboard_summary_api.py vuln_identity.py vuln_osv_ingestor.py vuln_registry_linker.py vuln_exposure_api.py config_scan_api.py otx_threat_refs.py vuln_pkg_enricher.py \
      freshness_metadata_api.py vuln_facet_extension.py vuln_coverage_sla_api.py \
@@ -32,7 +32,7 @@ COPY zo_sentinel/decide /srv/zo_sentinel/decide
 # (7 failures live on /spine/health since v64, 2026-07-25). Keep this list in sync
 # with services/active/*/ -- a service dir with a root <name>.py MUST be COPY'd.
 COPY entity_report_exporter.py org_api_key_manager.py org_entity_search_api.py overview_dashboard_api.py server_axis_scores_summary_router.py threat_intel_summary_api.py verdict_watchlist_service.py /srv/
-COPY perspective_tree_view.html ask_search_view.html roadmap_announcement.html scan_view.html server_threat_intel_view.html /srv/
+COPY perspective_tree_view.html ask_search_view.html roadmap_announcement.html scan_view.html server_threat_intel_view.html dispute_view.html mcp_exemptions_dashboard_view.html /srv/
 COPY migrations /srv/migrations
 COPY alembic.ini /srv/alembic.ini
 # FU-239: operational tools must be IN the image, not only in the repo.

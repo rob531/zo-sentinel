@@ -58,17 +58,56 @@ def ws_execute(sql: str) -> None:
     resp.raise_for_status()
 
 
+def _pidfile_holder_is_live_instance(old_pid: str) -> bool:
+    """True only if ``old_pid`` is a live process that is THIS service.
+
+    ``os.kill(pid, 0)`` alone proves only that *some* process owns that PID.
+    ``signal_handler`` clears PID_FILE on a graceful SIGTERM, but a crash/OOM/
+    SIGKILL leaves it behind; Linux then recycles the dead PID onto an unrelated
+    process, and the bare liveness check reads that as "another instance" and
+    suppresses every restart -- the 2026-12-01 89-minute self-suppressed outage
+    (issue #16570). Confirm the PID's own cmdline is this service before
+    deferring to it.
+    """
+    try:
+        pid_int = int(old_pid)
+    except (TypeError, ValueError):
+        return False
+    if pid_int == os.getpid():
+        # The stale pidfile names OUR OWN pid. With pid_max=65536 on this box a
+        # restart can be assigned the exact PID a prior crashed instance wrote,
+        # and /proc/self/cmdline is of course this service -- which would read as
+        # a live rival and suppress our own start. We are not our own rival.
+        return False
+    try:
+        os.kill(pid_int, 0)
+    except OSError:
+        return False  # no such process -- stale pidfile
+    try:
+        with open(f"/proc/{pid_int}/cmdline", "rb") as f:
+            cmdline = f.read().replace(b"\x00", b" ")
+    except OSError:
+        # No /proc entry (process exited between the kill and the read, or a
+        # non-Linux host): treat as not-us rather than block our own start.
+        return False
+    return SERVICE_NAME.encode() in cmdline
+
+
 def check_single_instance():
     if os.path.exists(PID_FILE):
         with open(PID_FILE, "r") as f:
             old_pid = f.read().strip()
-        try:
-            os.kill(int(old_pid), 0)
+        if _pidfile_holder_is_live_instance(old_pid):
             log.error(f"Another instance is running with PID {old_pid}")
             sys.exit(1)
-        except (OSError, ValueError):
-            log.warning(f"Stale PID file found, removing it")
+        log.warning(
+            f"Stale/foreign PID file (pid {old_pid!r} is not a live "
+            f"{SERVICE_NAME}); removing it"
+        )
+        try:
             os.remove(PID_FILE)
+        except OSError:
+            pass
     with open(PID_FILE, "w") as f:
         f.write(str(os.getpid()))
 

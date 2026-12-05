@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 from trust_gating_override import trust_gate
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["verdict"])
 
@@ -82,12 +83,22 @@ def _compute_risk_tier(labels: Dict[str, str]) -> str:
 # ---- Endpoint -----------------------------------------------------------------
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
+    # SERVING-READ HAZARD (POSTMORTEM_20261030): picking the latest model_version by
+    # scored_at alone lets any off-allowlist current-timestamp write hijack the served
+    # axis detail for this server. When the operator has armed the serving allowlist,
+    # restrict to rows whose model_version is on it BEFORE picking latest. DEFAULT OFF
+    # (allowlist is None) -> byte-for-byte the prior newest-scored_at behavior. Mirrors
+    # axis_scores_query_api.get_server_axis_summary; see serving_model_allowlist.py.
+    allowlist = serving_model_allowlist()
+    q = (
+        select(McpLlmAxisScore.model_version)
+        .where(McpLlmAxisScore.server_id == server_id)
+    )
+    if allowlist is not None:
+        q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
     row = (
         db.execute(
-            select(McpLlmAxisScore.model_version)
-            .where(McpLlmAxisScore.server_id == server_id)
-            .order_by(McpLlmAxisScore.scored_at.desc())
-            .limit(1)
+            q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
         )
         .scalars()
         .first()

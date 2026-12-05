@@ -5,7 +5,8 @@ host is env-driven (`CANONICAL_HOST`), so the flip itself is one `flyctl secrets
 The Fly app `mcplookup` already holds TLS certs for all domains; `app/main.py` serves
 `CANONICAL_HOST` and 301-redirects every other hosted domain to it.
 
-Owned domains (see `flyctl certs list -a mcplookup`): mcplookup.app (current default),
+Owned domains (see `flyctl certs list -a mcplookup`): ai-assaymark.{ai,com,io} (Cloudflare Registrar;
+.ai is canonical since 2026-12-05, .com/.io 301 at the Cloudflare edge), mcplookup.app,
 mcprisky.io, mcprisky.app, mcpcheck.{app,cloud,space,one,bot,wiki},
 mcpchecker.{app,cloud,wiki}.
 

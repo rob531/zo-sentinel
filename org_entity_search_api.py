@@ -7,9 +7,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry, McpLlmAxisScore, User, Org
 from app.security import Principal, get_principal
 from app.rbac import require_role
@@ -108,13 +110,32 @@ def search_servers(
     if source:
         base_q = base_q.filter(McpServerRegistry.registry_source == source)
 
-    total = base_q.count()
-    rows = (
-        base_q.order_by(McpServerRegistry.last_seen.desc().nullslast())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
+    # Bound the heavy filtered read. A leading-wildcard ILIKE(%q%) across
+    # name/url/description cannot use a btree index, so a filtered search seq-scans
+    # the full 600k+ registry on the small Fly PG (the count(*) + the page fetch)
+    # and can run past every client timeout -- the same WEBUI-NIGHTLY-08c2083e
+    # worker-blocking hang the r7 guard bounded on /api/servers. SET LOCAL
+    # statement_timeout makes the DB cancel a runaway query, so the failure mode is
+    # a fast honest 503 instead of a pinned gunicorn worker. No-op on sqlite (dev/CI).
+    # The root cure -- a trigram / lower(name) index -- is a prod-schema change (HELD).
+    arm_statement_timeout(db)
+    try:
+        total = base_q.count()
+        rows = (
+            base_q.order_by(McpServerRegistry.last_seen.desc().nullslast())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "search exceeded the read budget -- this filter is too slow to serve "
+                "right now; narrow the query (a longer term, or a source/risk_tier "
+                "filter) and retry",
+            ) from e
+        raise
 
     return SearchResponse(
         servers=[ServerSearchResult.model_validate(r) for r in rows],

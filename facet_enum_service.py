@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 from clerk_m2m_auth import Principal, get_principal
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(prefix="/api", tags=["perspectives"])
 
@@ -48,11 +49,21 @@ FACETS_STATS_KEY = "facets_cache"
 
 def latest_global_model_version(db: Session) -> Optional[str]:
     """The production-latest model_version across the whole score table --
-    same ordering rule verdict_breakdown_api uses per server."""
+    same ordering rule verdict_breakdown_api uses per server.
+
+    SERVING-READ HAZARD (POSTMORTEM_20261030): picking the global latest model_version
+    by scored_at alone lets any off-allowlist current-timestamp write hijack every
+    served read that resolves the current mv this way (facets, perspective membership,
+    config scan). When the operator has armed the serving allowlist, restrict to rows
+    whose model_version is on it BEFORE picking latest. DEFAULT OFF (allowlist is None)
+    -> byte-for-byte the prior newest-scored_at behavior. Mirrors
+    axis_scores_query_api.get_server_axis_summary; see serving_model_allowlist.py."""
+    allowlist = serving_model_allowlist()
+    q = select(McpLlmAxisScore.model_version)
+    if allowlist is not None:
+        q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
     row = db.execute(
-        select(McpLlmAxisScore.model_version)
-        .order_by(McpLlmAxisScore.scored_at.desc())
-        .limit(1)
+        q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
     ).first()
     return row[0] if row else None
 

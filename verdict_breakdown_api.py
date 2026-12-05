@@ -26,9 +26,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import select, or_, and_, func, text, exists
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
@@ -426,8 +428,28 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
         stmt = stmt.where(and_(*conds))
     # PK-ordered early termination: avoids sorting 80k+ matching rows in memory on broad queries.
     stmt = stmt.order_by(McpServerRegistry.server_id).offset(offset).limit(limit)
-    rows = db.execute(stmt).scalars().all()
-    hits = _hits_batch(db, rows, reveal)
+    # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
+    # plus the EXISTS risk predicate cannot use a btree index, so a filtered Explore
+    # search (e.g. q=stripe&risk=CRITICAL) can seq-scan the full 600k+ registry on the
+    # small Fly PG and run past every client timeout (WEBUI-NIGHTLY-08c2083e: 15s client
+    # abort, worker then pinned up to the 120s gunicorn timeout -- a 2-worker pool DoS
+    # surface). SET LOCAL statement_timeout makes the DB cancel a runaway query, so the
+    # failure mode is a fast honest 503 instead of a worker-blocking hang. No-op on
+    # sqlite (dev/CI). The root cure -- a trigram / lower(name) index -- is a prod-schema
+    # change (HELD); this guard is the behaviour-preserving availability floor under it.
+    arm_statement_timeout(db)
+    try:
+        rows = db.execute(stmt).scalars().all()
+        hits = _hits_batch(db, rows, reveal)
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("search exceeded the read budget -- this filter combination is "
+                        "too slow to serve right now; narrow it (add a longer query term "
+                        "or a source filter) and retry"),
+            ) from e
+        raise
     if risk.strip() and reveal:   # keep results consistent with badges (published tier)
         want = risk.strip().upper()
         hits = [h for h in hits if (h.get("published_overall_risk") or "").upper() == want]

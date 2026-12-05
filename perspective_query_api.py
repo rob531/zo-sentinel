@@ -31,9 +31,11 @@ from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, case, exists, false, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
                                 cached_facets, latest_global_model_version)
@@ -218,24 +220,41 @@ def query_membership(db: Session, filters: dict) -> Dict[str, str]:
 def query_perspective_servers(db: Session, filters: dict, page: int = 1,
                               page_size: int = 25) -> Tuple[List[dict], int, Dict[str, list]]:
     """(servers, total, facet_counts) for a facet filter set -- all SQL-side."""
-    mv = latest_global_model_version(db)
-    bounds = _trust_bounds(db)
-    preds = compile_filters(filters, mv, trust_bounds=bounds)
-    where = and_(*preds) if preds else None
+    # Bound the faceted read. A large curated view ("High & Critical risk") runs a
+    # count(*), a page query, and 7-axis conditional facet_counts (EXISTS subqueries)
+    # over the full registry on the small Fly PG -- the v1.2 rewrite cut the 10-20s
+    # Python stall but the SQL path can still exceed every client timeout
+    # (WEBUI-NIGHTLY-08c2083e: curated perspective 15s client abort). SET LOCAL
+    # statement_timeout makes the DB cancel a runaway query so the failure is a fast
+    # honest 503, not a worker-pinning hang. No-op on sqlite (dev/CI).
+    arm_statement_timeout(db)
+    try:
+        mv = latest_global_model_version(db)
+        bounds = _trust_bounds(db)
+        preds = compile_filters(filters, mv, trust_bounds=bounds)
+        where = and_(*preds) if preds else None
 
-    count_q = select(func.count()).select_from(McpServerRegistry)
-    if where is not None:
-        count_q = count_q.where(where)
-    total = int(db.execute(count_q).scalar_one())
+        count_q = select(func.count()).select_from(McpServerRegistry)
+        if where is not None:
+            count_q = count_q.where(where)
+        total = int(db.execute(count_q).scalar_one())
 
-    rows_q = select(McpServerRegistry)
-    if where is not None:
-        rows_q = rows_q.where(where)
-    rows_q = (rows_q.order_by(McpServerRegistry.server_id)
-              .limit(page_size).offset(max(0, (page - 1) * page_size)))
-    page_rows = list(db.execute(rows_q).scalars())
+        rows_q = select(McpServerRegistry)
+        if where is not None:
+            rows_q = rows_q.where(where)
+        rows_q = (rows_q.order_by(McpServerRegistry.server_id)
+                  .limit(page_size).offset(max(0, (page - 1) * page_size)))
+        page_rows = list(db.execute(rows_q).scalars())
 
-    facet_counts = conditional_facet_counts(db, filters or {}, mv, bounds)
+        facet_counts = conditional_facet_counts(db, filters or {}, mv, bounds)
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("this perspective is too large to serve right now -- the query "
+                        "exceeded the read budget; retry shortly or narrow the filters"),
+            ) from e
+        raise
 
     servers = [{
         "server_id": r.server_id, "name": r.name, "url": r.url,

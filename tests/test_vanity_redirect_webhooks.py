@@ -40,6 +40,10 @@ from fastapi.testclient import TestClient
 
 ALIAS = "mcplookup.app"          # the historic primary, still a hosted domain
 CANON = "mcprisky.io"
+# A browser navigation. Since the AssayMark cutover (2026-12-05) only these are
+# canonicalised; machine clients are served on every hosted domain
+# (tests/test_cutover_chaos.py).
+BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 
 
 @pytest.fixture()
@@ -97,7 +101,8 @@ def test_non_get_redirect_preserves_the_method(client):
 def test_get_on_alias_still_redirects_to_canonical(client):
     """The NEGATIVE CONTROL. Without this, a fix that simply deleted the
     middleware would pass both tests above. Canonicalisation must survive."""
-    r = client.get("/pricing", headers={"host": ALIAS}, follow_redirects=False)
+    r = client.get("/pricing", headers={"host": ALIAS, "accept": BROWSER_ACCEPT},
+                   follow_redirects=False)
     assert r.status_code in (301, 308), (
         "alias canonicalisation was lost entirely (got %s) -- the fix removed "
         "more than it should have" % r.status_code)
@@ -106,5 +111,6 @@ def test_get_on_alias_still_redirects_to_canonical(client):
 
 def test_canonical_host_is_never_redirected(client):
     """Second control: the canonical host must not redirect to itself."""
-    r = client.get("/pricing", headers={"host": CANON}, follow_redirects=False)
+    r = client.get("/pricing", headers={"host": CANON, "accept": BROWSER_ACCEPT},
+                   follow_redirects=False)
     assert r.status_code not in (301, 302, 303, 307, 308)

@@ -80,7 +80,7 @@ LAYER1_FIELD_CAP = int(os.environ.get("DGG_LAYER1_FIELD_CAP", 4000))  # per-fiel
                             # 52KB total (with the module list) made the slow ladder architect TIME
                             # OUT on ~half its 480s cycles. Capping each of the 4 fields to ~4KB
                             # keeps the highest-signal head, shrinks base ctx to ~16-20KB.
-CTX_MODULE_BUDGET = 30000   # byte ceiling for the WHOLE ctx incl. the module list, under the 60000
+CTX_MODULE_BUDGET = 31600   # (+1600 2026-12-05: room for the layer1 "brand" section so the avoid-list keeps its old length) byte ceiling for the WHOLE ctx incl. the module list, under the 60000
                             # json.dumps cap. With layer1 capped, base ctx ~20KB; 30000 leaves ~10KB
                             # for ~300 already_built_modules. Total ctx ~30KB -> architect completes
                             # reliably (the prior 38KB cycle finished rc=0 in ~213s; 52KB was flaky).

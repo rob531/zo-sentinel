@@ -121,9 +121,30 @@ def signal_handler(signum, frame):
     remove_pid_file()
     sys.exit(0)
 
-def threat_already_recorded(server_id, threat_type, article_url):
-    result = ws_query(f"SELECT 1 FROM mcp_threat_associations WHERE server_id = '{server_id}' AND threat_type = '{threat_type}' AND evidence LIKE '%{article_url[:50]}%' LIMIT 1")
-    return result and result.get('rows') and len(result['rows']) > 0
+def threat_already_recorded(server_id, threat_type, evidence_fragment=None):
+    """True if (server_id, threat_type) already has a row, or if we cannot tell.
+
+    FU (2026-12-05): the OSV caller passed evidence_fragment 'osv:<id>' while the
+    row it writes carries evidence 'OSV:<id> | ...'. LIKE is case-sensitive, so
+    the check never matched and every hourly cycle re-appended every advisory:
+    prod held 122,204 OSV rows for 1,167 distinct (server, advisory) pairs.
+    The fragment is now matched case-insensitively and is optional; threat_type
+    already names the advisory, so OSV dedupes on the pair alone.
+
+    Fails CLOSED: if write_service cannot answer, report 'recorded' so this cycle
+    skips the write. A real new row is delayed one cycle, never duplicated.
+    """
+    sql = (f"SELECT 1 FROM mcp_threat_associations "
+           f"WHERE server_id = '{sanitize_for_sql(server_id)}' "
+           f"AND threat_type = '{sanitize_for_sql(threat_type)}'")
+    if evidence_fragment:
+        frag = sanitize_for_sql(str(evidence_fragment)[:50].lower())
+        sql += f" AND LOWER(evidence) LIKE '%{frag}%'"
+    result = ws_query(sql + " LIMIT 1")
+    if result is None:
+        log(f'dedupe check unavailable for {server_id}/{threat_type}; skipping write this cycle')
+        return True
+    return bool(result.get('rows'))
 
 def compute_threat_severity(text):
     text_lower = text.lower()
@@ -378,7 +399,7 @@ def process_osv_vulns():
                 if not is_relevant_to_mcp(summary):
                     continue
                 
-                if threat_already_recorded(server_id, f'osv:{vuln_id}', f'osv:{vuln_id}'):
+                if threat_already_recorded(server_id, f'osv:{vuln_id}'):
                     continue
                 
                 # Default to the keyword severity this module already computes,

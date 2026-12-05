@@ -437,6 +437,9 @@ _VANITY_SUFFIXES = (
     "mcprisky.io", "mcprisky.app", "mcpcheck.app", "mcpcheck.cloud",
     "mcpcheck.space", "mcpcheck.one", "mcpcheck.bot", "mcpcheck.wiki",
     "mcpchecker.app", "mcpchecker.cloud", "mcpchecker.wiki",
+    # 2026-12-05 rebrand beyond MCP: ai-assaymark.ai is the new primary
+    # (CANONICAL_HOST); .com/.io are also 301'd at the Cloudflare edge.
+    "ai-assaymark.ai", "ai-assaymark.com", "ai-assaymark.io",
 )
 import os as _os_pivot  # env-driven canonical so a pivot is a secret change, not a code edit
 # Pivot primary domain:  flyctl secrets set CANONICAL_HOST=<domain> -a mcplookup  (docs/DOMAIN_PIVOT_RUNBOOK.md)

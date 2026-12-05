@@ -125,6 +125,7 @@ def _within_days(earlier_iso: Optional[str], later_iso: Optional[str], days: int
 # Re-exported so callers (and tests) can keep importing it from the publisher.
 from zo_sentinel.build_completion import park_directive   # noqa: E402
 from zo_sentinel.gates.hollow import hollow_scaffold_scan   # noqa: F401,E402
+from zo_sentinel.gates.brand import retired_brand_scan       # noqa: E402
 
 # Durable quarantine store, OUTSIDE the git tree: `git clean` on a daemon
 # respawn wipes untracked sentinels, which un-parks the directive (council
@@ -287,6 +288,9 @@ class ProducerCommit:
         hollow = hollow_scaffold_scan(rel, content)
         if hollow:
             return ("hollow_blocked", hollow)
+        brand = retired_brand_scan(rel, content)
+        if brand:
+            return ("brand_blocked", brand)
         return None
 
     # --- eviction: the runtime tree never keeps code no gate will see -------
@@ -419,9 +423,9 @@ class ProducerCommit:
                 self._close(e, "held", f"{action}: {detail}", refusal=action)
                 return {"file": rel, "action": "held", "refusal": action}
             parked = False
-            if action == "hollow_blocked" and e.get("task"):
+            if action in ("hollow_blocked", "brand_blocked") and e.get("task"):
                 parked = park_directive(e["task"],
-                                        f"producer refused a hollow build: {detail}",
+                                        f"producer refused a {action.split('_')[0]} build: {detail}",
                                         self._clock().isoformat(), self._directives_dir,
                                         self._quarantine_dir)
             ev = self.evict(rel, f"{action}: {detail}")

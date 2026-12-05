@@ -298,3 +298,31 @@ def test_duplicate_window_expires(world):
     clock["now"] += timedelta(days=5)
     (home / "w_api.py").write_text(GOOD_API + "# v2\n")
     assert pc.commit("w_api.py", built_at="2026-10-06T00:00:00Z")["action"] == "published"
+
+
+# ---------------------------------------------------------- AssayMark brand gate
+
+def test_retired_brand_page_is_refused_parked_and_evicted(world):
+    from zo_sentinel.build_completion import failed_quarantined
+    home = world["home"]
+    (home / "directives" / "build_v.done.json").write_text("{}")
+    (home / "risk_view.html").write_text("<title>Risk — MCPRisky</title><h1>MCP<span>Risky</span></h1>")
+    r = _pc(world, FakeGitOps()).commit("risk_view.html", task="build_v")
+    assert r["action"] == "brand_blocked" and r["parked"] is True and r["evicted"] is True
+    assert not (home / "risk_view.html").exists()
+    assert failed_quarantined("build_v", home / "directives", world["tmp"] / "quarantine")
+
+
+def test_assaymark_page_and_hostnames_publish(world):
+    home = world["home"]
+    (home / "ok_view.html").write_text(
+        '<title>Risk — AssayMark</title><a href="https://mcprisky.io/app">Assay<span>Mark</span></a>')
+    assert _pc(world, FakeGitOps()).commit("ok_view.html")["action"] == "published"
+
+
+def test_brand_gate_ignores_backend_and_docs():
+    from zo_sentinel.gates.brand import retired_brand_scan
+    assert retired_brand_scan("some_api.py", "APP = 'MCPRisky'") is None      # not a surface
+    assert retired_brand_scan("docs/history.html", "MCPRisky") is None        # docs keep history
+    assert retired_brand_scan("x_view.html", "see mcprisky.io") is None      # hostname, not copy
+    assert retired_brand_scan("x_view.html", "Ask MCP Risky") is not None

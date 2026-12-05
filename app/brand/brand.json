@@ -1,0 +1,66 @@
+{
+  "schema": "assaymark.brand/v1",
+  "name": "AssayMark",
+  "wordmark": {
+    "lead": "Assay",
+    "accent": "Mark"
+  },
+  "legal_name_note": "Spoken brand and badges are 'AssayMark' (no hyphen). 'ai-assaymark' is only the domain and handle.",
+  "former_names": [
+    "MCPRisky",
+    "MCP Risky",
+    "MCPrisky",
+    "McpRisky"
+  ],
+  "tagline": "Assayed, not assumed.",
+  "description": "Evidence-weighed risk scores for agent protocol servers: MCP, A2A, x402, AP2, UCP, AG-UI and ANP.",
+  "scope_noun": "agent protocol servers",
+  "protocols": [
+    "MCP",
+    "A2A",
+    "x402",
+    "AP2",
+    "UCP",
+    "AG-UI",
+    "ANP"
+  ],
+  "unknown_word": "Unassayed",
+  "unknown_sentence": "Unassayed: not enough evidence yet.",
+  "badge_format": "AssayMark: {tier} · evidence {evidence:.2f}",
+  "attribution": "AssayMark · evidence {evidence:.2f}",
+  "canonical_origin": "https://mcprisky.io",
+  "future_origin": "https://ai-assaymark.ai",
+  "origin_note": "canonical_origin flips to future_origin when the domain thread cuts DNS over; the old Porkbun domains stay as redirects.",
+  "logo": {
+    "mark": "/static/brand/assaymark-mark.svg",
+    "unassayed": "/static/brand/assaymark-unassayed.svg",
+    "lockup": "/static/brand/assaymark-lockup.svg",
+    "favicon": "/static/brand/favicon.svg"
+  },
+  "copy_rules": [
+    "Keep the heuristics disclaimer (Robin 2026-12-05): every surface that carries it keeps it, word for word: risk labels are 'automated heuristic estimations', 'not statements of fact', not a security audit or advice. Rebranding changes the name, never the disclaimer.",
+    "Name the product 'AssayMark'. Never 'MCPRisky', 'MCP Risky' or a hyphenated 'ai-assaymark' in user-facing copy.",
+    "Say 'agent protocol servers' (or name the protocol) instead of 'MCP servers' unless the page is MCP-specific.",
+    "Promise measurement, never safety: 'assessed', 'assayed', 'scored', 'evidence', 'verdict'; never 'safe', 'certified', 'protected', 'guaranteed', 'shield', 'guard'. Verdict DATA labels (TRUSTED_GENERAL etc.) stay as data; don't use 'trust score' in marketing copy.",
+    "Lead with evidence, not adjectives: tier + evidence ('HIGH · evidence 0.72', 'HIGH · 3 evidence axes'); no sensational cyber copy.",
+    "UNKNOWN is a normal result: write 'Unassayed' with the reason ('Unassayed: not enough evidence yet'), never 'N/A', 'Pending', '0 risk' or a blank.",
+    "Sentence case for buttons and headings; no '// comment' prefixes; no emoji in headings.",
+    "Wordmark markup is Assay<span>Mark</span> styled by tokens; never inline a colour or glow."
+  ],
+  "subline": "Every agent endpoint, assayed.",
+  "accent": "#9DB8FF",
+  "banned_copy_words": [
+    "safe",
+    "certified",
+    "verified safe",
+    "protect",
+    "guard",
+    "shield",
+    "guaranteed"
+  ],
+  "design": {
+    "guide": "docs/design/STYLE_GUIDE_v3_ASSAYMARK.md",
+    "tokens": "/static/tokens.css",
+    "logo_by": "Argon (BRAND-ASSAYMARK-R1-20261205) + Claude"
+  }
+}

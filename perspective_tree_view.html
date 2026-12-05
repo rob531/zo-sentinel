@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Perspectives — MCPRisky</title>
+<title>Perspectives — AssayMark</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--dim:#a99cc7;--acc:#34e3ff;--gold:#ecdcae;
-        --hi:#ff6f9a;--high:#ff9d54;--med:#ffd84a;--low:#5cf0a0}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:13.5px;line-height:1.5;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:13.5px;line-height:1.5;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800}
+  header h1{font-size:1.05rem;margin:0;font-weight:600}
   header h1 span{color:var(--acc)}
   header nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   header a{color:var(--acc);text-decoration:none}
@@ -46,7 +45,7 @@
   th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:12.5px}
   tr:last-child td{border-bottom:0}
   th{color:var(--dim);font-weight:600}
-  .tier{padding:2px 8px;border-radius:6px;font-size:11px;font-weight:800;border:1px solid currentColor;white-space:nowrap}
+  .tier{padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600;border:1px solid currentColor;white-space:nowrap}
   .tier.CRITICAL{color:var(--hi)} .tier.HIGH{color:var(--high)}
   .tier.MEDIUM{color:var(--med)}
   .tier.LOW,.tier.MINIMAL{color:var(--low)}
@@ -56,7 +55,7 @@
   #status{color:var(--dim);margin:8px 0;font-size:12.5px}
   #status.err{color:var(--hi)}
   .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .bar button{background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;color:#02141a;border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:800}
+  .bar button{background:var(--accent);border:0;color:var(--on-accent);border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:600}
   .bar button.ghost{background:#15101f;color:var(--dim);border:1px solid var(--line)}
   .bar button:disabled{opacity:.45;cursor:default}
   a.row-link{color:var(--acc);text-decoration:none}
@@ -74,7 +73,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Perspectives</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Perspectives</h1>
   <nav aria-label="Primary">
     <a href="/ask">Ask →</a>
     <a href="/scan">Scan →</a>
@@ -96,7 +95,7 @@
   <section>
     <div class="bar">
       <strong id="title">Ad-hoc view</strong>
-      <span id="status" role="status" aria-live="polite">// loading…</span>
+      <span id="status" role="status" aria-live="polite">loading…</span>
       <button id="retryBtn" class="ghost" type="button" style="display:none">Retry</button>
       <span style="flex:1"></span>
       <button id="diffBtn" class="ghost" title="Changes since last snapshot">Trust-diff</button>
@@ -109,7 +108,7 @@
         <table aria-label="Servers in view">
           <thead><tr><th>Server</th><th>Source</th><th>Tier</th><th>Verdict</th><th>Trust</th></tr></thead>
           <tbody id="rows">
-            <tr><td colspan="5" style="color:var(--dim)">// loading servers…</td></tr>
+            <tr><td colspan="5" style="color:var(--dim)">loading servers…</td></tr>
           </tbody>
         </table>
       </div>
@@ -265,7 +264,7 @@ function setPager(){
 
 async function refresh(pushUrl=true){
   $('status').classList.remove('err'); $('retryBtn').style.display='none';
-  $('status').textContent='// loading…'; const d0=$('diffOut'); d0.style.display='none'; d0.classList.remove('err');
+  $('status').textContent='loading…'; const d0=$('diffOut'); d0.style.display='none'; d0.classList.remove('err');
   try{
     if(PID){
       const d=await api('/api/perspectives/'+encodeURIComponent(PID)+'/servers?page='+PAGE);
@@ -286,7 +285,7 @@ async function refresh(pushUrl=true){
     writeUrl(pushUrl&&!!PID);
   }catch(e){
     $('status').classList.add('err');
-    $('status').textContent='// error: '+e.message;
+    $('status').textContent='error: '+e.message;
     $('retryBtn').style.display='';
   }
 }
@@ -315,7 +314,7 @@ async function runDiff(){
 
 async function boot(){
   $('status').classList.remove('err'); $('retryBtn').style.display='none';
-  $('status').textContent='// loading facets…';
+  $('status').textContent='loading facets…';
   try{
     const f=await api('/api/facets'); FACETS=f.facets||{};
     const ps=await api('/api/perspectives'); PERSPECTIVES=ps.perspectives||[];
@@ -333,7 +332,7 @@ async function boot(){
     refresh(false);
   }catch(e){
     $('status').classList.add('err');
-    $('status').textContent='// error loading facets: '+e.message;
+    $('status').textContent='error loading facets: '+e.message;
     $('retryBtn').onclick=()=>boot();
     $('retryBtn').style.display='';
     $('tree').innerHTML='<p class="muted" style="font-size:12px">Facets unavailable — retry above.</p>';

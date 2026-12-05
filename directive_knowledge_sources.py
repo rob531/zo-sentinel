@@ -508,6 +508,33 @@ def live_prod_spine_map_section() -> str:
         return "## Live Prod Spine (mcprisky.io)\n- unavailable (UNKNOWN)\n"
 
 
+
+# Brand (AssayMark rebrand 2026-12-05). Read BY PATH, never `import app.brand`:
+# the generators must not depend on the deployed FastAPI package (import-boundary
+# constraint 2). Resolves next to this file first (works in any checkout), then
+# the host install. Compact on purpose: it rides in the capped goose ctx too.
+BRAND_JSON_CANDIDATES = (
+    Path(__file__).resolve().parent / "app" / "brand" / "brand.json",
+    SENTINEL_DIR / "app" / "brand" / "brand.json",
+)
+
+
+def brand_copy_rules() -> str:
+    """6th Layer-1 section: the product name and copy rules every generated
+    page, string and directive must obey."""
+    for cand in BRAND_JSON_CANDIDATES:
+        try:
+            b = json.loads(cand.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        rules = "\n".join(f"- {r}" for r in b.get("copy_rules", []))
+        return (f"## Brand: {b['name']} (formerly {', '.join(b.get('former_names', [])[:1])})\n"
+                f"Tagline: {b.get('tagline', '')}  Scope: {b.get('scope_noun', '')} "
+                f"({', '.join(b.get('protocols', []))}).\n{rules}\n")
+    return ("## Brand: AssayMark\n- brand.json unavailable; still never write 'MCPRisky' "
+            "in user-facing copy.\n")
+
+
 def assemble_layer1_context() -> dict[str, str]:
     """Returns a dict of prompt-ready sections. Generator inserts by key."""
     return {
@@ -516,6 +543,7 @@ def assemble_layer1_context() -> dict[str, str]:
         "gaps_map":       live_gaps_map(),
         "quality_map":    live_quality_map(),
         "prod_spine_map": live_prod_spine_map_section(),
+        "brand":          brand_copy_rules(),
     }
 
 

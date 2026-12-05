@@ -2,46 +2,45 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCPRisky</title>
+<title>AssayMark</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--mut:#a99cc7;--cyan:#34e3ff;--gold:#ecdcae;
-        --LOW:#5cf0a0;--MEDIUM:#ffd84a;--HIGH:#ff9d54;--CRITICAL:#ff6f9a}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.55;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.55;
+       background:var(--bg)}
   a{color:var(--cyan);text-decoration:none}
   header{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;padding:.7rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;position:sticky;top:0;z-index:5}
-  .logo{font-weight:800;font-size:1.1rem;color:var(--txt);text-decoration:none} .logo span{color:var(--cyan);text-shadow:0 0 12px rgba(52,227,255,.5)}
+  .logo{font-weight:600;font-size:1.1rem;color:var(--txt);text-decoration:none} .logo span{color:var(--cyan)}
   nav{display:flex;gap:.25rem;flex-wrap:wrap}
   nav a{padding:.4rem .65rem;border-radius:7px;color:var(--mut);font-weight:600;cursor:pointer;font-size:.84rem;white-space:nowrap}
-  nav a:hover{color:var(--txt);background:rgba(52,227,255,.06)} nav a.on{color:var(--cyan);background:rgba(52,227,255,.1)}
+  nav a:hover{color:var(--txt);background:rgba(157,184,255,.06)} nav a.on{color:var(--cyan);background:rgba(157,184,255,.1)}
   #userbtn{margin-left:auto;display:flex;align-items:center;gap:.6rem;max-width:100%}
   .wrap{max-width:1080px;margin:0 auto;padding:1.3rem 1.3rem 3.5rem}
   h1.page-h1{font-size:1.15rem;margin:.1rem 0 .85rem;letter-spacing:.3px}
   h2{font-size:1.02rem;margin:.2rem 0 .85rem;letter-spacing:.3px}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.8rem}
   .stat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:.9rem 1rem}
-  .stat .n{font-size:1.45rem;font-weight:800;color:var(--cyan)} .stat .l{color:var(--mut);font-size:.76rem}
+  .stat .n{font-size:1.45rem;font-weight:600;color:var(--cyan)} .stat .l{color:var(--mut);font-size:.76rem}
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1rem;margin-top:1rem}
   .distrow{display:flex;align-items:center;gap:.6rem;margin:.4rem 0}
   .distrow .k{width:80px;font-size:.78rem;font-weight:700} .distrow .bar{flex:1;height:14px;background:#0d0a16;border-radius:99px;overflow:hidden}
   .distrow .bar i{display:block;height:100%;border-radius:99px}
   .distrow .v{min-width:118px;width:auto;white-space:nowrap;text-align:right;color:var(--mut);font-size:.78rem}
   .row{padding:.55rem .35rem;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:.6rem}
-  .row:hover{background:rgba(52,227,255,.05)} .row:last-child{border-bottom:0}
+  .row:hover{background:rgba(157,184,255,.05)} .row:last-child{border-bottom:0}
   .nm{flex:1;min-width:0;color:inherit;text-decoration:none;display:block}
   .nm b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
   .nm span{color:var(--mut);font-size:.74rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
-  .badge{font-size:.7rem;font-weight:800;padding:.2rem .5rem;border-radius:6px;border:1px solid currentColor;white-space:nowrap}
+  .badge{font-size:.7rem;font-weight:600;padding:.2rem .5rem;border-radius:6px;border:1px solid currentColor;white-space:nowrap}
   .b-LOW{color:var(--LOW)} .b-MEDIUM{color:var(--MEDIUM)} .b-HIGH{color:var(--HIGH)} .b-CRITICAL{color:var(--CRITICAL)} .b-UNASSESSED{color:var(--mut);border-color:var(--line)}
   input,select{padding:.6rem .8rem;background:#0d0a16;border:1px solid var(--line);border-radius:8px;color:var(--txt);font-family:inherit;font-size:.9rem}
   input:focus-visible,select:focus-visible,:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-  button{padding:.55rem .95rem;background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;border-radius:8px;color:#02141a;font-family:inherit;font-weight:800;cursor:pointer}
+  button{padding:.55rem .95rem;background:var(--accent);border:0;border-radius:8px;color:var(--on-accent);font-family:inherit;font-weight:600;cursor:pointer}
   button.ghost{background:#15101f;color:var(--mut);border:1px solid var(--line)}
   button.sm{padding:.22rem .55rem;font-size:.72rem;border-radius:6px}
   .controls{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.8rem;align-items:center}
@@ -61,7 +60,7 @@
 </head>
 <body>
 <header>
-  <a class="logo" href="/app" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();go('/app');}">MCP<span>Risky</span></a>
+  <a class="logo" href="/app" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();go('/app');}"><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span></a>
   <nav aria-label="Primary">
     <a href="/app" data-r="/app">Dashboard</a>
     <a href="/app/explore" data-r="/app/explore">Explore</a>
@@ -88,7 +87,7 @@
     <div class="skel-grid" aria-hidden="true">
       <div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div>
     </div>
-    <p class="muted" role="status" aria-live="polite">// loading…</p>
+    <p class="muted" role="status" aria-live="polite">loading…</p>
   </div>
 </main>
 <script>
@@ -182,7 +181,7 @@ function render(path){
 
 async function viewAdmin(){
   E('pageTitle').textContent='Admin · governance & review queue';
-  E('view').innerHTML='<p class="muted" role="status" aria-live="polite">// loading admin…</p>';
+  E('view').innerHTML='<p class="muted" role="status" aria-live="polite">loading admin…</p>';
   try{
     const [d, dq] = await Promise.all([
       j('/api/admin/submissions?limit=100'),
@@ -195,12 +194,12 @@ async function viewAdmin(){
       <span style="display:flex;gap:.35rem;flex-wrap:wrap">
         <button class="sm" onclick="resolveDispute(${Number(x.id)},'approved',this)">Approve</button>
         <button class="ghost sm" onclick="resolveDispute(${Number(x.id)},'rejected',this)">Reject</button>
-      </span></div>`).join('') || '<p class="muted">// no pending score disputes</p>';
+      </span></div>`).join('') || '<p class="muted">no pending score disputes</p>';
 
     const rows=d.submissions.map(x=>`<div class="row"><a class="nm" href="/app/server/${esc(x.server_id)}" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();go('/app/server/${esc(x.server_id)}');}">
       <b>${esc(x.name||x.server_id)}</b><span>${esc(x.url||'')}</span></a>
       <span class="badge ${x.verdict==='unreviewed'?'b-MEDIUM':'b-LOW'}">${esc(x.verdict)}</span></div>`).join('')
-      ||'<p class="muted">// no user submissions yet</p>';
+      ||'<p class="muted">no user submissions yet</p>';
 
     E('view').innerHTML=`<div class="cards">
         <div class="stat"><div class="n">${fmt(disputes.length)}</div><div class="l">pending disputes</div></div>
@@ -213,7 +212,7 @@ async function viewAdmin(){
       </div>
       <div class="panel"><h2>Pending score disputes (live queue)</h2>${dRows}</div>
       <div class="panel"><h2>User-submitted MCPs</h2>${rows}</div>`;
-  }catch(e){E('view').innerHTML='<a href="/app" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();history.back();}">‹ back</a><p class="muted">// error: '+esc(e.message)+'</p>';}}
+  }catch(e){E('view').innerHTML='<a href="/app" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();history.back();}">‹ back</a><p class="muted">error: '+esc(e.message)+'</p>';}}
 
 async function resolveDispute(did, decision, btn){
   const note=window.prompt('Optional admin note for dispute #'+did+':','')||'';
@@ -227,13 +226,13 @@ async function resolveDispute(did, decision, btn){
   }catch(e){alert('Dispute action failed: '+e.message);btn.disabled=false;}
 }
 
-async function doRefresh(btn){btn.textContent='// recomputing… (≈40s)';btn.disabled=true;
+async function doRefresh(btn){btn.textContent='recomputing… (≈40s)';btn.disabled=true;
   try{await j('/api/dashboard/refresh',{method:'POST'});btn.textContent='✓ refreshed';}
-  catch(e){btn.textContent='// error: '+e.message;btn.disabled=false;}}
+  catch(e){btn.textContent='error: '+e.message;btn.disabled=false;}}
 
 async function viewDashboard(){
   E('pageTitle').textContent='Overview';
-  E('view').innerHTML='<div class="skel-grid" aria-hidden="true"><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div></div><p class="muted" role="status" aria-live="polite">// loading dashboard…</p>';
+  E('view').innerHTML='<div class="skel-grid" aria-hidden="true"><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div></div><p class="muted" role="status" aria-live="polite">loading dashboard…</p>';
   try{const s=await j('/api/dashboard/summary');
     const order=['CRITICAL','HIGH','MEDIUM','LOW'];
     const total=order.reduce((a,k)=>a+(s.risk_distribution[k]||0),0)||1;
@@ -255,7 +254,7 @@ async function viewDashboard(){
         <div class="panel"><h2>By registry source</h2>${src}</div>
       </div>
       <div class="panel"><h2>Critical-risk servers</h2>${tl}</div>`;
-  }catch(e){E('view').innerHTML='<p class="muted">// error: '+esc(e.message)+'</p>';}
+  }catch(e){E('view').innerHTML='<p class="muted">error: '+esc(e.message)+'</p>';}
 }
 
 function rowHtml(x,showCmp=true){
@@ -272,13 +271,13 @@ function viewExplore(){
   E('pageTitle').textContent='Explore the registry';
   E('view').innerHTML=`<div id="cmpbar" class="cmpbar" style="display:none"></div>
     <div class="controls">
-      <label for="q" class="sr-only">Search MCP servers</label>
-      <input id="q" aria-label="Search MCP servers" placeholder="wildcard search: stripe, github.com/microsoft, *-mcp…" value="${esc(exState.q)}" style="flex:1;min-width:220px">
+      <label for="q" class="sr-only">Search servers</label>
+      <input id="q" aria-label="Search servers" placeholder="wildcard search: stripe, github.com/microsoft, *-mcp…" value="${esc(exState.q)}" style="flex:1;min-width:220px">
       <label for="risk" class="sr-only">Filter by risk tier</label>
       <select id="risk" aria-label="Filter by risk tier"><option value="">any risk</option>${['CRITICAL','HIGH','MEDIUM','LOW'].map(r=>`<option ${exState.risk===r?'selected':''}>${r}</option>`).join('')}</select>
       <button onclick="doSearch(0)">Search</button>
     </div>
-    <div class="panel"><div id="results"><p class="muted">// search, or browse below</p></div></div>
+    <div class="panel"><div id="results"><p class="muted">search, or browse below</p></div></div>
     <div class="controls" style="margin-top:.7rem;justify-content:center"><button class="ghost" id="prev" onclick="page(-1)">‹ prev</button><button class="ghost" id="next" onclick="page(1)">next ›</button></div>`;
   E('q').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch(0);});
   renderCmpBar();
@@ -289,9 +288,9 @@ async function shadowDecide(q,risk){if(!q)return;try{const t=await tok();fetch('
   body:JSON.stringify({q:q.slice(0,300),actual:'explore',risk:risk||null}),keepalive:true}).catch(()=>{});}catch(e){}}
 async function doSearch(off){exState.q=E('q').value.trim();exState.risk=E('risk').value;exState.offset=Math.max(0,off);
   if(off===0)shadowDecide(exState.q,exState.risk);
-  E('results').innerHTML='<p class="muted">// searching…</p>';
+  E('results').innerHTML='<p class="muted">searching…</p>';
   try{const d=await j(`/api/servers?q=${encodeURIComponent(exState.q)}&risk=${exState.risk}&limit=25&offset=${exState.offset}`);
-    E('results').innerHTML=d.servers.length?d.servers.map(x=>rowHtml(x,true)).join(''):'<p class="muted">// no matches</p>';
+    E('results').innerHTML=d.servers.length?d.servers.map(x=>rowHtml(x,true)).join(''):'<p class="muted">no matches</p>';
     E('prev').disabled=exState.offset===0; E('next').disabled=d.servers.length<25;
     refreshMe();
   }catch(e){E('results').innerHTML='<p style="color:var(--HIGH)">⚠ '+esc(e.message)+'</p>';}}
@@ -302,8 +301,8 @@ async function viewCompare(){
   const p=new URLSearchParams(location.search);
   const ids=(p.get('ids')||cmpIds.join(',')).split(',').map(x=>x.trim()).filter(Boolean).slice(0,8);
   const back=navLink('/app/explore','‹ back to explore');
-  E('view').innerHTML=`${back}<p class="muted">// loading compare matrix…</p>`;
-  if(ids.length<2){E('view').innerHTML=`${back}<p class="muted">// select at least 2 servers in Explore to compare.</p>`;return;}
+  E('view').innerHTML=`${back}<p class="muted">loading compare matrix…</p>`;
+  if(ids.length<2){E('view').innerHTML=`${back}<p class="muted">select at least 2 servers in Explore to compare.</p>`;return;}
   try{
     const d=await j('/api/compare?ids='+encodeURIComponent(ids.join(',')));
     const srvs=(d.servers||[]).filter(x=>x.found);
@@ -323,10 +322,10 @@ async function viewCompare(){
 
 async function viewDetail(id){
   E('pageTitle').textContent='Server verdict';
-  E('view').innerHTML='<p class="muted">// loading…</p>';
+  E('view').innerHTML='<p class="muted">loading…</p>';
   const back='<a href="/app/explore" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();history.back();}">‹ back</a>';
   try{const _tk=await tok();const r=await fetch('/api/verdict/'+encodeURIComponent(id),_tk?{headers:{Authorization:'Bearer '+_tk}}:{});
-    if(r.status===404){E('view').innerHTML=`${back}<p class="muted">// server not found in registry</p>`;return;}
+    if(r.status===404){E('view').innerHTML=`${back}<p class="muted">server not found in registry</p>`;return;}
     if(r.status===429){const d=await r.json().catch(()=>({}));E('view').innerHTML=`${back}<p style="color:var(--HIGH)">⚠ `+esc(d.detail||'Daily lookup limit reached.')+'</p>';return;}
     if(!r.ok)throw new Error('HTTP '+r.status);
     const _vb=await r.text();const v=_vb?JSON.parse(_vb):{};
@@ -337,7 +336,7 @@ async function viewDetail(id){
         <div class="muted" style="font-size:.8rem">${esc(v.url||'')}</div>
         <p class="note">source ${esc(v.registry_source||'unknown')} · status <b>UNASSESSED</b> — queued for 7-axis scoring.</p>
         ${v.description?`<p style="font-size:.85rem">${esc(v.description)}</p>`:''}</div>
-        <div class="panel" id="vulnpanel"><h2>Known vulnerabilities</h2><p class="muted">// checking advisories…</p></div>`;
+        <div class="panel" id="vulnpanel"><h2>Known vulnerabilities</h2><p class="muted">checking advisories…</p></div>`;
       loadVulns(v.server_id||id); refreshMe(); return;
     }
     const order=['overall_risk','auth_strength','capability_breadth','data_sensitivity','network_egress','maintainer_trust','exploit_surface'];
@@ -372,15 +371,15 @@ async function viewDetail(id){
         <div style="margin-top:.8rem"><button onclick="doDispute('${esc(v.server_id||id)}')">Submit dispute</button></div>
         <p class="note" id="dmsg">Disputes are recorded and reviewed by an admin; they don't change the published score until accepted.</p>
       </div></div>
-      <div class="panel" id="vulnpanel"><h2>Known vulnerabilities</h2><p class="muted">// checking advisories…</p></div>`;
+      <div class="panel" id="vulnpanel"><h2>Known vulnerabilities</h2><p class="muted">checking advisories…</p></div>`;
     loadVulns(v.server_id||id);
     refreshMe();
   }catch(e){E('view').innerHTML=`${back}<p style="color:var(--HIGH)">⚠ `+esc(e.message)+'</p>';}}
 
 async function loadVulns(id){const el=E('vulnpanel');if(!el)return;
   try{const d=await j('/api/servers/'+encodeURIComponent(id)+'/vulns');
-    if(!d||d.status==='disabled'){el.innerHTML='<h2>Known vulnerabilities</h2><p class="muted">// INSUFFICIENT — the vulnerability-intel surface is disabled; no claims either way.</p>';return;}
-    if(!d.count){el.innerHTML='<h2>Known vulnerabilities</h2><p class="muted">// no advisories linked to this server (exact package/repo identity match · absence of a link is not a safety guarantee)</p>';return;}
+    if(!d||d.status==='disabled'){el.innerHTML='<h2>Known vulnerabilities</h2><p class="muted">INSUFFICIENT — the vulnerability-intel surface is disabled; no claims either way.</p>';return;}
+    if(!d.count){el.innerHTML='<h2>Known vulnerabilities</h2><p class="muted">no advisories linked to this server (exact package/repo identity match · absence of a link is not a safety guarantee)</p>';return;}
     const sc={CRITICAL:'var(--HIGH)',HIGH:'var(--HIGH)',MODERATE:'var(--MEDIUM)',MEDIUM:'var(--MEDIUM)',LOW:'var(--LOW)'};
     el.innerHTML='<h2>Known vulnerabilities ('+d.count+')</h2>'+d.vulns.map(function(x){
       var idh=x.source_url?('<a href="'+esc(x.source_url)+'" target="_blank" rel="noopener">'+esc(x.id)+'</a>'):esc(x.id);
@@ -392,18 +391,18 @@ async function loadVulns(id){const el=E('vulnpanel');if(!el)return;
 
 async function viewDisputes(){
   E('pageTitle').textContent='My score disputes';
-  E('view').innerHTML='<p class="muted">// loading your disputes…</p>';
+  E('view').innerHTML='<p class="muted">loading your disputes…</p>';
   try{const rows=await j('/api/disputes/mine');
     const list=(Array.isArray(rows)?rows:[]).map(x=>`<div class="row"><a class="nm" href="/app/server/${esc(x.server_id)}" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();go('/app/server/${esc(x.server_id)}');}">
       <b>${esc(x.server_id)} · proposed ${esc(x.proposed_overall_risk)} (${esc(x.reason_category)})</b>
       <span>${esc(x.explanation)}${x.admin_note?' · Admin note: '+esc(x.admin_note):''}</span></a>
       <span class="badge ${x.status==='approved'?'b-LOW':(x.status==='rejected'?'b-CRITICAL':'b-MEDIUM')}">${esc(x.status)}</span></div>`).join('')
-      || '<p class="muted">// you have not submitted any score disputes yet</p>';
+      || '<p class="muted">you have not submitted any score disputes yet</p>';
     E('view').innerHTML=`<div class="panel">${list}</div>`;
-  }catch(e){E('view').innerHTML='<p class="muted">// error: '+esc(e.message)+'</p>';}}
+  }catch(e){E('view').innerHTML='<p class="muted">error: '+esc(e.message)+'</p>';}}
 
 function viewSubmit(){
-  E('pageTitle').textContent='Submit an MCP server';
+  E('pageTitle').textContent='Submit a server';
   E('view').innerHTML=`<div class="panel" style="max-width:520px">
       <label for="surl">Server URL *</label><input id="surl" placeholder="https://github.com/org/your-mcp" style="width:100%">
       <label for="sname">Name (optional)</label><input id="sname" placeholder="My MCP" style="width:100%">
@@ -412,22 +411,22 @@ function viewSubmit(){
     </div>`;
 }
 async function doSubmit(){const url=E('surl').value.trim();const name=E('sname').value.trim();
-  if(!/^https?:\/\//.test(url)){E('smsg').innerHTML='<span style="color:var(--HIGH)">// please enter a valid http(s) URL</span>';return;}
-  E('smsg').textContent='// submitting…';
+  if(!/^https?:\/\//.test(url)){E('smsg').innerHTML='<span style="color:var(--HIGH)">please enter a valid http(s) URL</span>';return;}
+  E('smsg').textContent='submitting…';
   try{const d=await j('/api/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,name})});
     const link=navLink('/app/server/'+d.server_id, 'view');
-    E('smsg').innerHTML=d.status==='exists'?`<span style="color:var(--MEDIUM)">// already in the registry —</span> ${link}`
+    E('smsg').innerHTML=d.status==='exists'?`<span style="color:var(--MEDIUM)">already in the registry —</span> ${link}`
       :`<span style="color:var(--LOW)">✓ submitted —</span> ${link} (scoring pending)`;
-  }catch(e){E('smsg').innerHTML='<span style="color:var(--HIGH)">// error: '+esc(e.message)+'</span>';}}
+  }catch(e){E('smsg').innerHTML='<span style="color:var(--HIGH)">error: '+esc(e.message)+'</span>';}}
 
 function toggleDispute(){const d=E('dpanel');d.style.display=d.style.display==='none'?'':'none';}
 async function doDispute(sid){const exp=E('dexp').value.trim();
-  if(exp.length<10){E('dmsg').innerHTML='<span style="color:var(--HIGH)">// please give at least 10 characters of explanation</span>';return;}
-  E('dmsg').textContent='// submitting…';
+  if(exp.length<10){E('dmsg').innerHTML='<span style="color:var(--HIGH)">please give at least 10 characters of explanation</span>';return;}
+  E('dmsg').textContent='submitting…';
   try{const d=await j('/api/disputes',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({server_id:sid,proposed_overall_risk:E('drisk').value,reason_category:E('dreason').value,explanation:exp})});
     E('dmsg').innerHTML='<span style="color:var(--LOW)">✓ dispute #'+esc(d.id)+' recorded — under admin review</span>';
-  }catch(e){E('dmsg').innerHTML='<span style="color:var(--HIGH)">// error: '+esc(e.message)+'</span>';}}
+  }catch(e){E('dmsg').innerHTML='<span style="color:var(--HIGH)">error: '+esc(e.message)+'</span>';}}
 
 async function downloadPortfolioCsv(){
   const ctrl=new AbortController();
@@ -445,7 +444,7 @@ async function downloadPortfolioCsv(){
 
 async function viewReports(){
   E('pageTitle').textContent='Reports & audit exports';
-  E('view').innerHTML='<p class="muted">// loading reports…</p>';
+  E('view').innerHTML='<p class="muted">loading reports…</p>';
   try{const s=await j('/api/dashboard/summary');
     const order=['CRITICAL','HIGH','MEDIUM','LOW'];
     const total=order.reduce((a,k)=>a+(s.risk_distribution[k]||0),0)||1;
@@ -470,7 +469,7 @@ async function viewReports(){
         <div class="panel"><h2>Coverage by source</h2>${src}</div>
       </div>
       <p class="note">Risk labels are automated heuristic estimations. Official publishers are trust-capped; figures reflect published (post-override) tiers.</p>`;
-  }catch(e){E('view').innerHTML='<p class="muted">// error: '+esc(e.message)+'</p>';}}
+  }catch(e){E('view').innerHTML='<p class="muted">error: '+esc(e.message)+'</p>';}}
 
 // --- Clerk session + UserButton ---
 const CLERK_PK="__CLERK_PK__";

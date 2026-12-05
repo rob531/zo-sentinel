@@ -3,21 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scan my config — MCPRisky</title>
+<title>Scan my config — AssayMark</title>
 <meta name="description" content="Paste your MCP client config (mcp.json) and get a per-server risk report — verdict tier, seven risk axes, and known vulnerabilities — each with provenance. Honest UNKNOWN where we haven't scored.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--dim:#a99cc7;--acc:#34e3ff;--gold:#ecdcae;
-        --hi:#ff6f9a;--high:#ff9d54;--med:#ffd84a;--low:#5cf0a0;--warn:#ffd84a}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.55;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.55;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800}
+  header h1{font-size:1.05rem;margin:0;font-weight:600}
   header h1 span{color:var(--acc)}
   header nav{display:flex;gap:.7rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   header a{color:var(--acc);text-decoration:none}
@@ -27,18 +26,18 @@
     color:var(--txt);border-radius:10px;padding:12px;font:13px/1.5 'JetBrains Mono',ui-monospace,Menlo,monospace;resize:vertical}
   textarea:focus-visible,:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   .bar{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin-top:.75rem}
-  button{background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;color:#02141a;border-radius:8px;padding:.65rem 1.1rem;font-family:inherit;font-weight:800;cursor:pointer}
+  button{background:var(--accent);border:0;color:var(--on-accent);border-radius:8px;padding:.65rem 1.1rem;font-family:inherit;font-weight:600;cursor:pointer}
   button:disabled{opacity:.55;cursor:not-allowed}
   button.ghost{background:#15101f;border:1px solid var(--line);color:var(--txt)}
   #status{color:var(--dim);font-size:.84rem}
   #status.err{color:var(--hi)}
   .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.75rem;margin:1.1rem 0}
   .stat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:.8rem 1rem}
-  .stat .n{font-size:1.35rem;font-weight:800;color:var(--acc)}.stat .l{color:var(--dim);font-size:.76rem}
+  .stat .n{font-size:1.35rem;font-weight:600;color:var(--acc)}.stat .l{color:var(--dim);font-size:.76rem}
   .srv{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1rem;margin-top:.85rem}
   .srv h3{margin:0 0 .25rem;font-size:.98rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
   .srv .u{color:var(--dim);font-size:.78rem;word-break:break-all}
-  .tier{padding:.18rem .5rem;border-radius:6px;font-size:.72rem;font-weight:800;border:1px solid currentColor;white-space:nowrap}
+  .tier{padding:.18rem .5rem;border-radius:6px;font-size:.72rem;font-weight:600;border:1px solid currentColor;white-space:nowrap}
   .tier.CRITICAL{color:var(--hi)} .tier.HIGH{color:var(--high)}
   .tier.MEDIUM{color:var(--med)}
   .tier.LOW,.tier.MINIMAL{color:var(--low)}
@@ -55,7 +54,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Scan config</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Scan config</h1>
   <nav aria-label="Primary">
     <a href="/perspectives">Perspectives →</a>
     <a href="/ask">Ask →</a>
@@ -101,7 +100,7 @@ function axisChips(axes){
     '<span class="axis">'+esc(k.replace(/_/g,' '))+': <b>'+esc((v&&v.label)||'?')+'</b></span>').join('');
 }
 function vulnRows(r){
-  if(r.vulns_status==='disabled') return '<div class="prov unknown">// vulnerability surface disabled for this query</div>';
+  if(r.vulns_status==='disabled') return '<div class="prov unknown">vulnerability surface disabled for this query</div>';
   if(!r.vulns||!r.vulns.length) return '<div class="prov" style="color:var(--low)">✓ no known advisories linked</div>';
   return r.vulns.map(v=>'<div class="vuln"><a href="'+esc(v.source_url)+'" target="_blank" rel="noopener">'+esc(v.id)+'</a> '+
     '<b style="color:var(--hi)">'+esc(v.severity)+'</b> — '+esc((v.summary||'').slice(0,140))+
@@ -132,9 +131,9 @@ async function scan(){
   const cfg=$('cfg').value.trim();
   const st=$('status');
   st.classList.remove('err');
-  if(!cfg){st.textContent='// paste a config first';return;}
+  if(!cfg){st.textContent='paste a config first';return;}
   $('scanBtn').disabled=true;
-  st.textContent='// loading scan…'; $('summary').innerHTML=''; $('results').innerHTML='';
+  st.textContent='loading scan…'; $('summary').innerHTML=''; $('results').innerHTML='';
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(), SCAN_TIMEOUT_MS);
   try{
@@ -147,15 +146,15 @@ async function scan(){
     });
     if(!r.ok){
       st.classList.add('err');
-      st.textContent='// error '+r.status+': '+(await r.text()).slice(0,200);
+      st.textContent='error '+r.status+': '+(await r.text()).slice(0,200);
       return;
     }
     st.textContent=''; render(await r.json());
   }catch(e){
     st.classList.add('err');
     st.textContent=(e&&e.name==='AbortError')
-      ? '// scan timed out after '+(SCAN_TIMEOUT_MS/1000)+'s — please retry'
-      : '// error: '+e.message;
+      ? 'scan timed out after '+(SCAN_TIMEOUT_MS/1000)+'s — please retry'
+      : 'error: '+e.message;
   }finally{
     clearTimeout(timer);
     $('scanBtn').disabled=false;

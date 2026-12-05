@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Waivers, Exports &amp; Keys — MCPRisky</title>
+<title>Waivers, Exports &amp; Keys — AssayMark</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--mut:#a99cc7;--cyan:#34e3ff;--gold:#ecdcae;
-        --LOW:#5cf0a0;--MEDIUM:#ffd84a;--HIGH:#ff9d54;--CRITICAL:#ff6f9a}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:13.5px;line-height:1.5;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:13.5px;line-height:1.5;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800} header h1 span{color:var(--cyan)}
+  header h1{font-size:1.05rem;margin:0;font-weight:600} header h1 span{color:var(--cyan)}
   header nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   a{color:var(--cyan);text-decoration:none}
   .muted{color:var(--mut)}
@@ -27,7 +26,7 @@
   label{display:block;font-size:.78rem;color:var(--mut);margin:.55rem 0 .25rem}
   input,select{width:100%;padding:.55rem .75rem;background:#0d0a16;border:1px solid var(--line);border-radius:8px;color:var(--txt);font-family:inherit;font-size:.86rem}
   input:focus-visible,select:focus-visible,:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-  button{padding:.55rem .95rem;background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;border-radius:8px;color:#02141a;font-family:inherit;font-weight:800;cursor:pointer}
+  button{padding:.55rem .95rem;background:var(--accent);border:0;border-radius:8px;color:var(--on-accent);font-family:inherit;font-weight:600;cursor:pointer}
   button.ghost{background:#15101f;color:var(--mut);border:1px solid var(--line)}
   button.sm{padding:.25rem .6rem;font-size:.74rem}
   .controls{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem;align-items:center}
@@ -35,7 +34,7 @@
   .row:last-child{border-bottom:0}
   .nm{flex:1;min-width:180px} .nm b{display:block;word-break:break-word}
   .nm span{display:block;color:var(--mut);font-size:.75rem;word-break:break-word}
-  .badge{font-size:.7rem;font-weight:800;padding:.18rem .5rem;border-radius:6px;border:1px solid currentColor;white-space:nowrap}
+  .badge{font-size:.7rem;font-weight:600;padding:.18rem .5rem;border-radius:6px;border:1px solid currentColor;white-space:nowrap}
   .b-CRITICAL{color:var(--CRITICAL)} .b-HIGH{color:var(--HIGH)} .b-MEDIUM{color:var(--MEDIUM)} .b-LOW{color:var(--LOW)}
   .secret-box{background:#0b1a14;border:1px solid var(--LOW);border-radius:9px;padding:.75rem 1rem;margin-top:.8rem;color:var(--LOW);word-break:break-all;font-size:.82rem;display:none}
   .note{font-size:.76rem;color:var(--mut);margin-top:.6rem}
@@ -43,7 +42,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Waivers, Exports &amp; Keys</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Waivers, Exports &amp; Keys</h1>
   <nav aria-label="Primary">
     <a href="/app">Dashboard →</a>
     <a href="/app/explore">Explore →</a>
@@ -101,7 +100,7 @@
 
   <div class="panel">
     <h2>Active Watchlist &amp; Scoped Exemptions</h2>
-    <div id="wList"><p class="muted">// loading watchlist &amp; exemptions…</p></div>
+    <div id="wList"><p class="muted">loading watchlist &amp; exemptions…</p></div>
   </div>
 
   <div class="panel" id="adminPanel">
@@ -174,12 +173,12 @@ async function loadWatchlist(){
       <span>${it.condition?'condition: '+esc(it.condition)+' · ':''}${it.expires_at?'expires: '+esc(it.expires_at)+' · ':''}${esc(it.reason||'')}</span></div>
       <span class="badge b-${esc((it.risk_tier||'').toUpperCase())}">${esc(it.risk_tier||'unassessed')}</span>
       <button class="ghost sm" onclick="delWatch('${esc(it.id)}')">Remove</button></div>`).join('')
-      ||'<p class="muted">// no active watches or exemptions yet</p>';
-  }catch(e){$('wList').innerHTML='<p class="note" style="color:var(--HIGH)">// '+esc(e.message)+'</p>';}
+      ||'<p class="muted">no active watches or exemptions yet</p>';
+  }catch(e){$('wList').innerHTML='<p class="note" style="color:var(--HIGH)">'+esc(e.message)+'</p>';}
 }
 
 async function saveWatch(){
-  $('wStatus').textContent='// saving…';
+  $('wStatus').textContent='saving…';
   try{
     await api('/api/watchlist',{
       method:'POST',headers:{'Content-Type':'application/json'},
@@ -193,7 +192,7 @@ async function saveWatch(){
     });
     $('wStatus').textContent='✓ saved';
     loadWatchlist();
-  }catch(e){$('wStatus').textContent='// '+e.message;}
+  }catch(e){$('wStatus').textContent=''+e.message;}
 }
 
 async function delWatch(id){
@@ -234,11 +233,11 @@ async function loadAdmin(){
     const [ku, uu]=await Promise.all([api('/api/admin/api-keys'), api('/api/admin/users')]);
     $('kList').innerHTML=(ku.api_keys||[]).map(k=>`<div class="row">
       <div class="nm"><b>${esc(k.label)}</b><span>org=${esc(k.org_id)} · id=${esc(k.id)}</span></div>
-      <button class="ghost sm" onclick="revokeKey('${esc(k.id)}')">Revoke</button></div>`).join('')||'<p class="note">// no keys issued</p>';
+      <button class="ghost sm" onclick="revokeKey('${esc(k.id)}')">Revoke</button></div>`).join('')||'<p class="note">no keys issued</p>';
     $('uList').innerHTML='<h3>Provisioned Local Users ('+(uu.users||[]).length+')</h3>'+(uu.users||[]).map(u=>`<div class="row">
       <div class="nm"><b>${esc(u.email)}</b><span>org=${esc(u.org_id)} · role=${esc(u.role)}</span></div></div>`).join('');
   }catch(e){
-    $('adminPanel').innerHTML='<h2>Admin · Accounts &amp; Service API Keys</h2><p class="note">// admin access required ('+esc(e.message)+')</p>';
+    $('adminPanel').innerHTML='<h2>Admin · Accounts &amp; Service API Keys</h2><p class="note">admin access required ('+esc(e.message)+')</p>';
   }
 }
 
@@ -283,7 +282,7 @@ async function boot(){
       return;
     }
   }catch(e){}
-  $('adminPanel').innerHTML='<h2>Admin · Accounts &amp; Service API Keys</h2><p class="note">// admin access required</p>';
+  $('adminPanel').innerHTML='<h2>Admin · Accounts &amp; Service API Keys</h2><p class="note">admin access required</p>';
 }
 const CLERK_PK="__CLERK_PK__";
 function clerkHost(pk){try{return atob(pk.split('_')[2]).replace(/\$+$/,'');}catch(e){return '';}}

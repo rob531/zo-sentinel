@@ -264,6 +264,7 @@ def build_prompt(schema: str, failed: list, failures_detail: str,
     gaps_map     = layer1.get('gaps_map',     '[gaps_map unavailable]')
     quality_map  = layer1.get('quality_map',  '[quality_map unavailable]')
     prod_spine_map = layer1.get('prod_spine_map', '[prod_spine_map unavailable]')
+    brand_rules  = layer1.get('brand', '## Brand: AssayMark (never write MCPRisky)')
     return f"""You are the Sentinel Directive Generator for ZO-SENTINEL.
 
 Your job: analyze the current build state and generate a JSON array of
@@ -296,6 +297,8 @@ The heuristic is: BAD SIGNAL = SAME SIGNAL across all inputs.
 
 {prod_spine_map}
 
+{brand_rules}
+
 ## How to use the sections above
 
 - PRODUCT_SPEC.md is the target v1.0 definition. Propose directives that
@@ -305,6 +308,9 @@ The heuristic is: BAD SIGNAL = SAME SIGNAL across all inputs.
 - The gaps map identifies concrete named files / daemons / tables that
   the spec asks for but the live system does not yet have. THESE ARE
   YOUR PRIMARY DIRECTIVE CANDIDATES.
+- The Brand section is binding on every directive: any page, string,
+  template or PR text a directive asks for must use that name and those
+  copy rules.
 - The quality map lists Gate 8 breaker state, quarantined files, and
   files currently under retry budget. Obey it. If the breaker state is
   'tripped', DO NOT propose rebuilds of any listed file. If a file is

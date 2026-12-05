@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ask — MCPRisky</title>
+<title>Ask — AssayMark</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--dim:#a99cc7;--acc:#34e3ff;--warn:#ffd84a;--hi:#ff6f9a}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.55;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.55;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800}
+  header h1{font-size:1.05rem;margin:0;font-weight:600}
   header h1 span{color:var(--acc)}
   header nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   header a{color:var(--acc);text-decoration:none}
@@ -24,8 +24,8 @@
   input[type=search]{flex:1;min-width:220px;background:#0d0a16;border:1px solid var(--line);color:var(--txt);
     border-radius:10px;padding:11px 14px;font-family:inherit;font-size:13.5px}
   input[type=search]:focus-visible,:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-  button{background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;color:#02141a;border-radius:10px;padding:11px 18px;
-    font-family:inherit;font-weight:800;cursor:pointer}
+  button{background:var(--accent);border:0;color:var(--on-accent);border-radius:10px;padding:11px 18px;
+    font-family:inherit;font-weight:600;cursor:pointer}
   #answer{background:var(--panel);border:1px solid var(--line);border-radius:12px;
     padding:16px;margin-top:18px;white-space:pre-wrap;display:none;word-break:break-word}
   #insufficient{display:none;border:1px solid var(--warn);color:var(--warn);
@@ -41,7 +41,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Ask</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Ask</h1>
   <nav aria-label="Primary">
     <a href="/perspectives">Perspectives →</a>
     <a href="/scan">Scan →</a>
@@ -51,9 +51,9 @@
 </header>
 <main>
   <form id="f" role="search">
-    <label for="q" class="sr-only">Ask a question about MCP servers</label>
+    <label for="q" class="sr-only">Ask a question about agent protocol servers</label>
     <input id="q" type="search" placeholder="e.g. weak auth github servers touching sensitive data"
-           aria-label="Ask a question about MCP servers" autofocus>
+           aria-label="Ask a question about agent protocol servers" autofocus>
     <button type="submit">Ask</button>
   </form>
   <div class="hint">Deterministic retrieval with provenance. If confidence is low you get
@@ -71,7 +71,7 @@ function esc(s){const d=document.createElement('span');d.textContent=String(s==n
 const ASK_TIMEOUT_MS = 15000;
 
 async function ask(q){
-  $('status').textContent='// loading answer…';
+  $('status').textContent='loading answer…';
   $('answer').style.display='none'; $('insufficient').style.display='none'; $('cites').innerHTML='';
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(), ASK_TIMEOUT_MS);
@@ -96,7 +96,7 @@ async function ask(q){
         '<br>matched terms: '+esc(c.matched_terms.join(', '))+'</div></div>').join('');
   }catch(e){
     $('status').textContent=(e&&e.name==='AbortError')
-      ? '// error: request timed out after '+(ASK_TIMEOUT_MS/1000)+'s'
+      ? 'error: request timed out after '+(ASK_TIMEOUT_MS/1000)+'s'
       : 'error: '+e.message;
   }finally{clearTimeout(timer);}
 }

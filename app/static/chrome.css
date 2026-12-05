@@ -6,7 +6,7 @@ header {
   flex-wrap: wrap;
   padding: .7rem 1.3rem;
   border-bottom: 1px solid var(--line);
-  background: #0b0814;
+  background: var(--surface-1);
   position: sticky;
   top: 0;
   z-index: 5;
@@ -14,8 +14,9 @@ header {
 
 header .logo,
 header h1 {
-  font-weight: 800;
+  font-weight: 600;
   font-size: 1.05rem;
+  font-family: var(--font-ui);
   margin: 0;
   color: var(--txt);
   text-decoration: none;
@@ -24,8 +25,8 @@ header h1 {
 
 header .logo span,
 header h1 span {
-  color: var(--cyan);
-  text-shadow: 0 0 12px rgba(52, 227, 255, .5);
+  color: var(--accent);
+  text-shadow: none;
 }
 
 header nav {
@@ -134,7 +135,7 @@ main,
 
 .skel,
 .skel-card {
-  background: linear-gradient(90deg, rgba(42, 35, 64, .32), rgba(52, 227, 255, .08), rgba(42, 35, 64, .32));
+  background: linear-gradient(90deg, rgba(42, 35, 64, .32), rgba(157, 184, 255, .08), rgba(42, 35, 64, .32));
   border: 1px solid var(--line);
   border-radius: 11px;
   min-height: 76px;

@@ -41,6 +41,14 @@ prompt: |-
   4. Accessibility: aria-labels on all controls, semantic headings, keyboard-reachable.
   5. A lightweight in-file self-check block: a script-tail assertion (or a `<!-- SELFTEST -->`
      section) that verifies the render functions handle an empty API response without throwing.
+  6. BRAND (AssayMark, source of truth app/brand/brand.json): the product is "AssayMark"
+     -- never "MCPRisky"/"MCP Risky". Wordmark markup is `Assay<span>Mark</span>`; link
+     /static/tokens.css and use its tokens (--accent, --risk-*, --font-ui, --font-mono)
+     instead of raw hex, glow, or gradients. Say "agent protocol servers" unless the view
+     is MCP-specific. Promise measurement, never safety ("assayed", "scored", "evidence";
+     never "safe", "certified", "protected"). UNKNOWN renders as "Unassayed: not enough
+     evidence yet", never blank/N/A. Sentence-case buttons; no "// " prefixes in copy.
+     tests/test_brand_assaymark.py fails any PR that reintroduces the retired name.
 
   WORKFLOW:
   1. Parse the task: exact target file path + the view contract + which API endpoint it reads.

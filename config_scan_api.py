@@ -20,9 +20,11 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from facet_enum_service import latest_global_model_version
 from vuln_exposure_api import server_vulns
@@ -197,7 +199,25 @@ def post_scan(body: ScanRequest, db: Session = Depends(get_session),
         raise HTTPException(status_code=400,
                             detail="no mcpServers found in the config")
     charge_lookup(db, principal, n=1)        # one lookup per scan (public cap)
-    return scan_config(db, body.config)
+    # Bound the registry identity resolution. scan_config -> _resolve_registry_server
+    # runs a leading-wildcard ILIKE(%tok%) candidate prefilter AND an exact-name ILIKE
+    # fallback (.first()) PER config entry; neither can use a btree index, so an entry
+    # we cannot identify seq-scans the full 600k+ registry -- a config of several
+    # unknown servers pins the worker for the whole loop (the WEBUI-NIGHTLY-08c2083e
+    # availability class). SET LOCAL statement_timeout makes the DB cancel a runaway
+    # scan (fast honest 503); no-op on sqlite (dev/CI). Root cure (trigram /
+    # lower(name) index) is a prod-schema change (HELD).
+    arm_statement_timeout(db)
+    try:
+        return scan_config(db, body.config)
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("config scan exceeded the read budget -- too many unresolved "
+                        "servers to match against the registry right now; retry shortly"),
+            ) from e
+        raise
 
 
 if __name__ == "__main__":

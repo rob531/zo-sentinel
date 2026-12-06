@@ -49,7 +49,9 @@ def _free_port() -> int:
 def live(request):
     """The real app, flipped to the new canonical host, on a real socket."""
     import os
+    import sys
     import uvicorn
+    before = set(sys.modules)
     old = os.environ.get("CANONICAL_HOST")
     os.environ["CANONICAL_HOST"] = NEW
     import app.main as m
@@ -71,6 +73,17 @@ def live(request):
     else:
         os.environ["CANONICAL_HOST"] = old
     importlib.reload(m)
+    # Leave the interpreter as we found it: importing app.main pulls in every
+    # spine router, and later tests that stub a dependency then re-import a
+    # router (`from app.routers import x`) would otherwise get the cached one.
+    for name in set(sys.modules) - before:
+        mod = sys.modules.pop(name, None)
+        parent, _, child = name.rpartition(".")
+        if parent in sys.modules and getattr(sys.modules[parent], child, None) is mod:
+            try:
+                delattr(sys.modules[parent], child)
+            except AttributeError:
+                pass
 
 
 class _NoFollow(urllib.request.HTTPRedirectHandler):
@@ -184,15 +197,35 @@ def _dks():
     return mod
 
 
-def test_legacy_directive_generator_prompt_carries_the_brand():
-    import sentinel_directive_generator as sdg
+def _sdg(monkeypatch):
+    """Import the legacy generator without its import-time mkdir of the HOST
+    path /home/workspace/... (not writable on CI runners; root-only locally)."""
+    import importlib
+    import pathlib
+    import sys
+    real_mkdir = pathlib.Path.mkdir
+
+    def _mkdir(self, *a, **k):
+        if str(self).startswith("/home/workspace"):
+            return None
+        return real_mkdir(self, *a, **k)
+
+    monkeypatch.setattr(pathlib.Path, "mkdir", _mkdir)
+    sys.modules.pop("sentinel_directive_generator", None)
+    mod = importlib.import_module("sentinel_directive_generator")
+    monkeypatch.setattr(pathlib.Path, "mkdir", real_mkdir)
+    return mod
+
+
+def test_legacy_directive_generator_prompt_carries_the_brand(monkeypatch):
+    sdg = _sdg(monkeypatch)
     prompt = sdg.build_prompt("schema", [], "", "registry", 0,
                               layer1={"brand": _dks().brand_copy_rules()})
     assert "## Brand: AssayMark" in prompt and "Brand section is binding" in prompt
 
 
-def test_legacy_generator_without_layer1_still_names_the_brand():
-    import sentinel_directive_generator as sdg
+def test_legacy_generator_without_layer1_still_names_the_brand(monkeypatch):
+    sdg = _sdg(monkeypatch)
     assert "AssayMark" in sdg.build_prompt("schema", [], "", "registry", 0, layer1=None)
 
 

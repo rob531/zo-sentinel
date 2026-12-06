@@ -148,6 +148,7 @@ async function send(){
   finally{clearTimeout(timer);$('sendBtn').disabled=false;}
 }
 $('sendBtn').onclick=send;
+try{const q=new URLSearchParams(location.search).get('server_id');if(q&&!$('sid').value)$('sid').value=q.slice(0,128);}catch(e){}
 
 const CLERK_PK="__CLERK_PK__";
 function clerkHost(pk){try{return atob(pk.split('_')[2]).replace(/\$+$/,'');}catch(e){return '';}}

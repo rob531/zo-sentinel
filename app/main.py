@@ -120,6 +120,10 @@ def admin_ping(principal: Principal = Depends(require_role("admin"))):
 app.include_router(auth.router)
 app.include_router(clerk_webhook.router)
 
+# Public, crawlable surfaces (launch plan Phase 1): /s/{id}, /badge, sitemap, robots, llms.txt.
+from . import public_pages as _public_pages
+app.include_router(_public_pages.router)
+
 _STATIC = pathlib.Path(__file__).parent / "static"
 
 import os as _os

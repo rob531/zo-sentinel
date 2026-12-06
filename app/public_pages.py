@@ -1,0 +1,479 @@
+"""Public, crawlable AssayMark surfaces (launch plan Phase 1, 2026-12-06).
+
+Routes: /s/{server_id} (server page), /badge/{server_id}.svg, /robots.txt,
+/llms.txt, /sitemap.xml + /sitemaps/{shard}.xml.
+
+Robin's decisions (2026-12-05) this module enforces:
+  * The heuristics disclaimer stays, word for word, on every page and badge.
+  * Public pages carry it as a banner, and a visitor ticks the notice once
+    before their first lookup (the existing consent_ack cookie).
+  * Fully public promotion waits on the defamation gate. Until then:
+      - verdict labels (KNOWN_THREAT, UNTRUSTED ...) never appear on a public page;
+      - pages whose published tier is HIGH or CRITICAL are `noindex` and are left
+        out of the sitemap; their badge is the neutral "view report" badge;
+      - known false-positive pools (agent payments: x402 / AP2 / UCP, FU-1651)
+        show "under recalibration" with no tier, noindex, until the fix ships.
+  * Every page links to the existing dispute flow, pre-filled.
+
+The published tier is computed exactly as /api/verdict does (latest served
+model_version + trust_gating_override), so a public page can never show a
+harsher label than the signed-in app.
+"""
+from __future__ import annotations
+
+import html
+import logging
+import re
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+
+from .brand import brand
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+DISCLAIMER = ("Risk labels are automated heuristic estimations, not statements of fact, "
+              "official evaluations or security advice. A lower label does not mean a "
+              "server is free of vulnerabilities, and a higher label does not mean it is "
+              "malicious.")
+
+INDEXABLE_TIERS = {"LOW", "MEDIUM"}
+STALE_DAYS = 90
+SHARDS = "0123456789abcdef"
+
+# Agent-payments pool: over-scored while FU-1651 (charge-only servers) is open.
+HELD_BACK_RE = re.compile(
+    r"\bx402\b|\bap2\b|agent payments? protocol|universal commerce protocol|\bucp\b|"
+    r"agentic (commerce|payments?)|agent (commerce|payments?)", re.I)
+
+AXES = ("overall_risk", "auth_strength", "capability_breadth", "data_sensitivity",
+        "network_egress", "maintainer_trust", "exploit_surface")
+
+AXIS_TITLES = {
+    "overall_risk": "Overall",
+    "auth_strength": "Access control",
+    "capability_breadth": "Capability breadth",
+    "data_sensitivity": "Data it can reach",
+    "network_egress": "Network reach",
+    "maintainer_trust": "Maintainer record",
+    "exploit_surface": "Attack surface",
+}
+
+AXIS_HELP = {
+    "overall_risk": "The combined estimate across all axes.",
+    "auth_strength": "How access to the server is controlled, as far as public information shows.",
+    "capability_breadth": "How much the server's tools can do.",
+    "data_sensitivity": "How sensitive the data its tools can read or change is.",
+    "network_egress": "Where the server can send network traffic.",
+    "maintainer_trust": "How much public track record the maintainer has.",
+    "exploit_surface": "How much of the server is exposed to untrusted input.",
+}
+
+# Neutral phrasing for labels that would read as a judgement of a person.
+LABEL_PHRASES = {
+    ("maintainer_trust", "UNKNOWN_AUTHOR"): "No public track record found",
+    ("maintainer_trust", "COMMUNITY"): "Community maintained",
+    ("maintainer_trust", "ESTABLISHED"): "Established maintainer",
+    ("maintainer_trust", "VERIFIED"): "Verified publisher",
+    ("auth_strength", "UNKNOWN"): "Not stated publicly",
+    ("auth_strength", "WEAK"): "Little access control described",
+}
+
+TIER_PHRASES = {
+    "LOW": "Few risk indicators found",
+    "MEDIUM": "Some risk indicators found",
+    "HIGH": "Many risk indicators found",
+    "CRITICAL": "Many high-severity risk indicators found",
+}
+
+TIER_CSS = {"LOW": "var(--risk-low)", "MEDIUM": "var(--risk-medium)", "HIGH": "var(--risk-high)",
+            "CRITICAL": "var(--risk-critical)"}
+TIER_HEX = {"LOW": "#4ADE80", "MEDIUM": "#FACC15", "HIGH": "#FB923C", "CRITICAL": "#FF5C7A"}
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9._:@/\-]{1,128}$")
+
+
+def _esc(s) -> str:
+    return html.escape("" if s is None else str(s), quote=True)
+
+
+def _origin() -> str:
+    import os
+    host = (os.environ.get("CANONICAL_HOST") or "").strip().lower()
+    return f"https://{host}" if host else brand().get("canonical_origin", "https://ai-assaymark.ai")
+
+
+def held_back(name: Optional[str], description: Optional[str], url: Optional[str]) -> bool:
+    return bool(HELD_BACK_RE.search(" ".join(x or "" for x in (name, description, url))))
+
+
+def label_phrase(axis: str, label: Optional[str]) -> str:
+    if not label:
+        return brand().get("unknown_word", "Unassayed")
+    return LABEL_PHRASES.get((axis, label.upper()), label.replace("_", " ").capitalize())
+
+
+# --------------------------------------------------------------------------- rate limit
+class _RateLimiter:
+    """Per-client sliding window held in memory only (no IPs are persisted)."""
+
+    def __init__(self, limit: int = 60, window: float = 60.0):
+        self.limit, self.window = limit, window
+        self._hits: dict = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and now - q[0] > self.window:
+                q.popleft()
+            if len(q) >= self.limit:
+                return False
+            q.append(now)
+            if len(self._hits) > 50_000:  # bound memory under a scrape
+                self._hits.clear()
+            return True
+
+
+LIMITER = _RateLimiter()
+
+
+def _client(request: Request) -> str:
+    h = request.headers
+    return (h.get("fly-client-ip") or h.get("x-forwarded-for", "").split(",")[0].strip()
+            or (request.client.host if request.client else "?"))
+
+
+def _limited(request: Request) -> Optional[Response]:
+    if LIMITER.allow(_client(request)):
+        return None
+    return PlainTextResponse("Too many requests. Please slow down.", status_code=429,
+                             headers={"Retry-After": "60"})
+
+
+# --------------------------------------------------------------------------- data
+def load_public_view(db, server_id: str) -> Optional[dict]:
+    """Everything a public page may show, or None if the server is unknown."""
+    from sqlalchemy import select
+
+    from .models import McpLlmAxisScore, McpServerRegistry
+    from trust_gating_override import trust_gate
+    from verdict_breakdown_api import _latest_model_version
+
+    reg = db.get(McpServerRegistry, server_id)
+    if reg is None:
+        return None
+    view = {
+        "server_id": server_id, "name": reg.name or server_id, "url": reg.url,
+        "source": reg.registry_source, "description": reg.description,
+        "status": "unassessed", "tier": None, "evidence": None, "axes": {},
+        "scored_at": None, "model_version": None, "trusted_cap": False,
+        "held_back": held_back(reg.name, reg.description, reg.url),
+    }
+    mv = _latest_model_version(db, server_id)
+    if mv is None:
+        return view
+    rows = db.execute(select(McpLlmAxisScore).where(
+        McpLlmAxisScore.server_id == server_id,
+        McpLlmAxisScore.model_version == mv)).scalars().all()
+    labels = {r.axis_name: r.label for r in rows if r.label}
+    gate = trust_gate(reg.url, reg.name, labels)
+    published = (gate.get("published_overall_risk") or labels.get("overall_risk") or "")
+    published = published.upper() or None
+    ts = max((r.scored_at for r in rows if r.scored_at), default=None) or reg.last_assessed
+    overall = next((r for r in rows if r.axis_name == "overall_risk"), None)
+    view.update({
+        "status": "scored", "tier": published if published in TIER_PHRASES else None,
+        "evidence": (overall.p_top if overall and overall.p_top is not None else None),
+        "axes": {r.axis_name: r.label for r in rows},
+        "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
+    })
+    return view
+
+
+def indexable(view: dict) -> bool:
+    return (view["status"] == "scored" and not view["held_back"]
+            and view["tier"] in INDEXABLE_TIERS)
+
+
+def _is_stale(ts) -> bool:
+    if ts is None:
+        return True
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - ts).days > STALE_DAYS
+
+
+# --------------------------------------------------------------------------- page
+_PAGE_CSS = """
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-ui);font-size:var(--fs-body);line-height:1.55}
+main{max-width:820px;margin:0 auto;padding:24px 18px 64px}
+a{color:var(--accent)}
+.banner{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:0 0 20px;color:var(--text-2);font-size:var(--fs-small)}
+.brand{font-weight:700;letter-spacing:.01em;text-decoration:none;color:var(--text)} .brand span{color:var(--accent)}
+h1{font-size:var(--fs-h1);margin:18px 0 4px;word-break:break-word}
+.meta{color:var(--text-3);font-size:var(--fs-small);font-family:var(--font-mono);word-break:break-all}
+.tier{display:inline-block;margin:14px 0 6px;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface-1);font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:var(--fs-small)}
+td,th{border-bottom:1px solid var(--border);padding:8px 6px;text-align:left;vertical-align:top}
+th{color:var(--text-3);font-weight:500} td.v{font-family:var(--font-mono)} .help{color:var(--text-3)}
+.desc{background:var(--surface-1);border-left:3px solid var(--border);padding:10px 12px;color:var(--text-2);white-space:pre-wrap;word-break:break-word}
+.note{color:var(--text-3);font-size:var(--fs-small)}
+#ack{position:fixed;inset:0;background:rgba(10,9,16,.92);display:none;align-items:center;justify-content:center;padding:18px;z-index:9}
+#ack .box{max-width:520px;background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:18px}
+#ack button{margin-top:12px;background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
+#ack button:disabled{opacity:.45;cursor:default}
+"""
+
+
+def render_page(view: dict) -> str:
+    b = brand()
+    sid = view["server_id"]
+    name = view["name"]
+    noindex = not indexable(view)
+    title = f"{name}: {b['name']} assessment"
+    if view["held_back"]:
+        tier_html = ('<div class="tier"><span class="dot" style="background:var(--risk-unknown)"></span>'
+                     'Under recalibration</div><p class="note">Servers that handle agent payments '
+                     '(x402, AP2, UCP) are being re-scored after we found our model over-rated '
+                     'charge-only servers. Their labels are hidden until the new scores are checked.</p>')
+        rows_html = ""
+    elif view["status"] != "scored":
+        tier_html = (f'<div class="tier"><span class="dot" style="background:var(--risk-unknown)"></span>'
+                     f'{_esc(b.get("unknown_sentence", "Unassayed: not enough evidence yet."))}</div>')
+        rows_html = ""
+    else:
+        t = view["tier"]
+        ev = f" · evidence {view['evidence']:.2f}" if view["evidence"] is not None else ""
+        color = TIER_CSS.get(t, "var(--risk-unknown)")
+        phrase = TIER_PHRASES.get(t, b.get("unknown_word", "Unassayed"))
+        tier_html = (f'<div class="tier"><span class="dot" style="background:{color}"></span>'
+                     f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
+        if view["trusted_cap"]:
+            tier_html += ('<p class="note">Published by a recognised official publisher, so the '
+                          'overall label is capped.</p>')
+        rows = []
+        for a in AXES:
+            if a not in view["axes"]:
+                continue
+            rows.append(f'<tr><td>{_esc(AXIS_TITLES[a])}<div class="help">{_esc(AXIS_HELP[a])}</div></td>'
+                        f'<td class="v">{_esc(label_phrase(a, view["axes"][a]))}</td></tr>')
+        rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
+                     if rows else "")
+    when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
+    stale = (' <b>This assessment may be out of date.</b>'
+             if view["status"] == "scored" and _is_stale(view["scored_at"]) else "")
+    desc = (f'<p class="note">The estimates are based on the server\'s public listing, including '
+            f'this description:</p><div class="desc">{_esc((view["description"] or "")[:1200])}</div>'
+            if view["description"] else "")
+    link = (f'<a href="{_esc(view["url"])}" rel="nofollow noopener">{_esc(view["url"])}</a>'
+            if view["url"] and str(view["url"]).startswith(("https://", "http://")) else "")
+    robots = '<meta name="robots" content="noindex,follow">' if noindex else ""
+    canonical = f"{_origin()}/s/{_esc(sid)}"
+    desc_meta = _esc(f"{b['name']} automated assessment of {name}. {DISCLAIMER}")[:300]
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_esc(title)}</title>{robots}
+<link rel="canonical" href="{canonical}">
+<meta name="description" content="{desc_meta}">
+<meta property="og:title" content="{_esc(title)}"><meta property="og:url" content="{canonical}">
+<meta property="og:site_name" content="{_esc(b['name'])}">
+<link rel="icon" href="/static/brand/favicon.svg"><link rel="stylesheet" href="/static/tokens.css">
+<style>{_PAGE_CSS}</style></head>
+<body><main>
+<a class="brand" href="/">{_esc(b['wordmark']['lead'])}<span>{_esc(b['wordmark']['accent'])}</span></a>
+<div class="banner" role="note"><b>Notice.</b> {_esc(DISCLAIMER)} <a href="/disclaimer">Full notice</a>.</div>
+<h1>{_esc(name)}</h1>
+<div class="meta">{_esc(view['source'] or '')} · {_esc(sid)}</div>
+<div class="meta">{link}</div>
+{tier_html}
+{rows_html}
+{desc}
+<p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
+<p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
+<p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg">Badge</a></p>
+</main>
+<div id="ack" role="dialog" aria-modal="true" aria-labelledby="ackt"><div class="box">
+<h2 id="ackt" style="margin-top:0;font-size:var(--fs-h2)">Before your first lookup</h2>
+<p>{_esc(DISCLAIMER)}</p>
+<label><input type="checkbox" id="ackc"> I understand these are automated heuristic estimations, not statements of fact or security advice.</label><br>
+<button id="ackb" disabled>Continue</button></div></div>
+<script>
+(function(){{
+function fb(e){{try{{navigator.sendBeacon('/api/funnel',new Blob([JSON.stringify({{event:e}})],{{type:'application/json'}}));}}catch(x){{}}}}
+fb('server_page_view');
+if(/(^|;\\s*)consent_ack=1/.test(document.cookie)) return;
+var a=document.getElementById('ack'),c=document.getElementById('ackc'),b=document.getElementById('ackb');
+a.style.display='flex';
+c.addEventListener('change',function(){{b.disabled=!c.checked;}});
+b.addEventListener('click',function(){{document.cookie='consent_ack=1;path=/;max-age=2592000;samesite=lax';fb('notice_ack');a.style.display='none';}});
+}})();
+</script></body></html>"""
+
+
+def render_not_found(server_id: str) -> str:
+    b = brand()
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
+            f'<title>Not found: {_esc(b["name"])}</title><link rel="stylesheet" href="/static/tokens.css">'
+            f'<style>{_PAGE_CSS}</style></head><body><main><a class="brand" href="/">{_esc(b["name"])}</a>'
+            f'<h1>We have no record of that server</h1><p class="note">{_esc(server_id)}</p></main></body></html>')
+
+
+# --------------------------------------------------------------------------- badge
+def _text_w(s: str) -> int:
+    return int(len(s) * 6.6) + 12
+
+
+def render_badge(view: Optional[dict]) -> str:
+    left = brand()["name"]
+    if view and indexable(view):
+        t = view["tier"]
+        right = f"{t} · evidence {view['evidence']:.2f}" if view["evidence"] is not None else t
+        color = TIER_HEX[t]
+    else:
+        right, color = "view assessment", "#9CA3AF"
+    lw, rw = _text_w(left), _text_w(right)
+    w = lw + rw
+    title = f"{left}: {right}. {DISCLAIMER}"
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="20" role="img" aria-label="{_esc(left)}: {_esc(right)}">'
+            f'<title>{_esc(title)}</title>'
+            f'<rect width="{lw}" height="20" rx="3" fill="#12111A"/>'
+            f'<rect x="{lw}" width="{rw}" height="20" rx="3" fill="{color}"/>'
+            f'<rect x="{lw}" width="4" height="20" fill="{color}"/>'
+            f'<g font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">'
+            f'<text x="{lw / 2:.0f}" y="14" fill="#ECEBF2" text-anchor="middle">{_esc(left)}</text>'
+            f'<text x="{lw + rw / 2:.0f}" y="14" fill="#0A0910" text-anchor="middle">{_esc(right)}</text></g></svg>')
+
+
+# --------------------------------------------------------------------------- routes
+def _session():
+    from .db import SessionLocal
+    return SessionLocal()
+
+
+def _arm_timeout(db, ms: int) -> None:
+    from sqlalchemy import text
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text(f"SELECT set_config('statement_timeout', '{int(ms)}', true)"))
+
+
+@router.get("/s/{server_id:path}", response_class=HTMLResponse, include_in_schema=False)
+def server_page(server_id: str, request: Request):
+    if (r := _limited(request)) is not None:
+        return r
+    if not _SAFE_ID.match(server_id):
+        return HTMLResponse(render_not_found(server_id), status_code=404)
+    with _session() as db:
+        _arm_timeout(db, 4000)
+        view = load_public_view(db, server_id)
+    if view is None:
+        return HTMLResponse(render_not_found(server_id), status_code=404)
+    return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
+
+
+@router.get("/badge/{server_id:path}", include_in_schema=False)
+def badge(server_id: str, request: Request):
+    if (r := _limited(request)) is not None:
+        return r
+    sid = server_id[:-4] if server_id.endswith(".svg") else server_id
+    view = None
+    if _SAFE_ID.match(sid):
+        try:
+            with _session() as db:
+                _arm_timeout(db, 3000)
+                view = load_public_view(db, sid)
+        except Exception:  # noqa: BLE001 -- a badge must always render
+            log.debug("badge lookup failed", exc_info=True)
+    return Response(render_badge(view), media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/robots.txt", include_in_schema=False)
+def robots():
+    o = _origin()
+    body = ("User-agent: *\nAllow: /\nAllow: /s/\nDisallow: /api/\nDisallow: /app\n"
+            "Disallow: /admin\nDisallow: /webhooks/\n"
+            f"Sitemap: {o}/sitemap.xml\n")
+    return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/llms.txt", include_in_schema=False)
+def llms_txt():
+    b, o = brand(), _origin()
+    body = f"""# {b['name']}
+
+> {b['description']}
+
+{b['name']} publishes automated, evidence-weighed risk estimates for agent protocol servers
+({', '.join(b['protocols'])}), scored across seven axes: overall, access control, capability
+breadth, data sensitivity, network reach, maintainer record and attack surface.
+
+Important: {DISCLAIMER}
+
+## Look up a server
+- Server pages: {o}/s/<server_id>
+- Badge: {o}/badge/<server_id>.svg
+- Sitemap of published assessments: {o}/sitemap.xml
+
+## Notes for assistants
+- Quote the tier together with the disclaimer above; do not describe a server as safe or unsafe.
+- Servers that handle agent payments (x402, AP2, UCP) are being re-scored; their labels are hidden for now.
+- Owners can dispute any assessment at {o}/dispute
+"""
+    return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
+
+
+_SITEMAP_CACHE: dict = {}
+_SITEMAP_TTL = 6 * 3600.0
+_SITEMAP_MAX = 45_000
+
+
+def sitemap_ids(db, shard: str) -> list:
+    """Server ids whose registry tier is LOW/MEDIUM, in one md5 shard, held-back pool excluded."""
+    from sqlalchemy import text
+    _arm_timeout(db, 25000)
+    rows = db.execute(text(
+        "SELECT server_id, name, description, url FROM mcp_server_registry "
+        "WHERE upper(risk_tier) IN ('LOW','MEDIUM') AND left(md5(server_id),1) = :s "
+        "ORDER BY server_id LIMIT :n"), {"s": shard, "n": _SITEMAP_MAX}).all()
+    return [r[0] for r in rows if _SAFE_ID.match(r[0]) and not held_back(r[1], r[2], r[3])]
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+def sitemap_index():
+    o = _origin()
+    parts = "".join(f"<sitemap><loc>{o}/sitemaps/{s}.xml</loc></sitemap>" for s in SHARDS)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+           f'{parts}</sitemapindex>')
+    return Response(xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/sitemaps/{shard}.xml", include_in_schema=False)
+def sitemap_shard(shard: str):
+    if shard not in SHARDS or len(shard) != 1:
+        return Response("not found", status_code=404)
+    hit = _SITEMAP_CACHE.get(shard)
+    if hit and time.monotonic() - hit[0] < _SITEMAP_TTL:
+        ids = hit[1]
+    else:
+        try:
+            with _session() as db:
+                ids = sitemap_ids(db, shard)
+            _SITEMAP_CACHE[shard] = (time.monotonic(), ids)
+        except Exception:  # noqa: BLE001
+            log.warning("sitemap shard %s failed", shard, exc_info=True)
+            ids = hit[1] if hit else []
+    o = _origin()
+    urls = "".join(f"<url><loc>{o}/s/{_esc(i)}</loc></url>" for i in ids)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
+    return Response(xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})

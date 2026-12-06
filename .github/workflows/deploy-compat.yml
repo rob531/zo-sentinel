@@ -12,6 +12,19 @@ name: deploy-compat
 # sqlite TestClient unit test cannot. Not a required check; weekly + on demand.
 
 on:
+  # Boot-proof self-refresh on every image-reaching merge. fire_gate.py's BOOT PROOF
+  # (via boot_proof.py) reads `gh run list --workflow deploy-compat.yml` and only
+  # returns PROVEN when the candidate's image-reaching surface is byte-identical to the
+  # headSha of a SUCCESSFUL deploy-compat run. With schedule+dispatch only, every merge
+  # to main left boot_proof UNATTESTED until a human ran `gh workflow run deploy-compat.yml`
+  # -- so fire_gate stranded at RESTAGE on every image-reaching merge (sentinel _note
+  # 2026-10-30; FU-1665). Triggering on push to main runs the rehearsal on the merged sha,
+  # producing the exact successful-run headSha boot_proof needs. NO paths filter on purpose:
+  # the image surface is the Dockerfile COPY set (70+ root .py + 6 prefixes); a filter that
+  # drifts from that set would silently re-strand -- the same never-go-stale reasoning
+  # fire_gate.py uses by reading the Dockerfile rather than a hardcoded list.
+  push:
+    branches: [main]
   schedule:
     - cron: "0 8 * * 1"   # Mondays 08:00 UTC
   workflow_dispatch:

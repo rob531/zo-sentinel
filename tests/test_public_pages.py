@@ -89,3 +89,20 @@ def test_routes_mounted():
     assert r.status_code == 200 and "/sitemaps/0.xml" in r.text
     assert c.get("/sitemaps/zz.xml").status_code == 404
     assert c.get("/s/bad id!").status_code == 404
+
+
+def test_sql_held_back_pattern_matches_python():
+    # The SQL pattern must name every alternative the Python one does.
+    for word in ("x402", "ap2", "agent payments", "universal commerce protocol", "ucp",
+                 "agentic (commerce", "agent (commerce"):
+        assert word in P._HELD_BACK_SQL
+
+
+def test_sitemap_shard_503_until_built(monkeypatch):
+    monkeypatch.setattr(P, "_SITEMAP", {"at": 0.0, "shards": None, "busy": True})
+    assert P.sitemap_shard("a").status_code == 503
+    import time as _t
+    monkeypatch.setattr(P, "_SITEMAP", {"at": _t.monotonic(), "shards": {s: [] for s in P.SHARDS}, "busy": False})
+    P._SITEMAP["shards"]["a"] = ["abc"]
+    r = P.sitemap_shard("a")
+    assert r.status_code == 200 and b"/s/abc" in r.body

@@ -431,20 +431,57 @@ Important: {DISCLAIMER}
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 
 
-_SITEMAP_CACHE: dict = {}
+_SITEMAP: dict = {"at": 0.0, "shards": None, "busy": False}
 _SITEMAP_TTL = 6 * 3600.0
 _SITEMAP_MAX = 45_000
+_SITEMAP_LOCK = threading.Lock()
+# Postgres spelling of HELD_BACK_RE (\m \M are word boundaries).
+_HELD_BACK_SQL = (r"\mx402\M|\map2\M|agent payments? protocol|universal commerce protocol|"
+                  r"\mucp\M|agentic (commerce|payments?)|agent (commerce|payments?)")
 
 
-def sitemap_ids(db, shard: str) -> list:
-    """Server ids whose registry tier is LOW/MEDIUM, in one md5 shard, held-back pool excluded."""
+def sitemap_shards(db) -> dict:
+    """One scan: LOW/MEDIUM registry tier, held-back pool excluded, sharded by md5 of the id."""
+    import hashlib
+
     from sqlalchemy import text
-    _arm_timeout(db, 25000)
+    _arm_timeout(db, 60000)
     rows = db.execute(text(
-        "SELECT server_id, name, description, url FROM mcp_server_registry "
-        "WHERE upper(risk_tier) IN ('LOW','MEDIUM') AND left(md5(server_id),1) = :s "
-        "ORDER BY server_id LIMIT :n"), {"s": shard, "n": _SITEMAP_MAX}).all()
-    return [r[0] for r in rows if _SAFE_ID.match(r[0]) and not held_back(r[1], r[2], r[3])]
+        "SELECT server_id FROM mcp_server_registry "
+        "WHERE upper(risk_tier) IN ('LOW','MEDIUM') "
+        "AND NOT (coalesce(name,'')||' '||coalesce(description,'')||' '||coalesce(url,'')) ~* :p"),
+        {"p": _HELD_BACK_SQL}).all()
+    shards: dict = {s: [] for s in SHARDS}
+    for (sid,) in rows:
+        if sid and _SAFE_ID.match(sid):
+            lst = shards[hashlib.md5(sid.encode()).hexdigest()[0]]
+            if len(lst) < _SITEMAP_MAX:
+                lst.append(sid)
+    for lst in shards.values():
+        lst.sort()
+    return shards
+
+
+def _refresh_sitemap() -> None:
+    try:
+        with _session() as db:
+            shards = sitemap_shards(db)
+        _SITEMAP.update(at=time.monotonic(), shards=shards)
+    except Exception:  # noqa: BLE001
+        log.warning("sitemap refresh failed", exc_info=True)
+    finally:
+        _SITEMAP["busy"] = False
+
+
+def _sitemap_ids(shard: str) -> Optional[list]:
+    """Cached ids for a shard; refreshes in the background so no request waits on the scan."""
+    fresh = _SITEMAP["shards"] is not None and time.monotonic() - _SITEMAP["at"] < _SITEMAP_TTL
+    if not fresh:
+        with _SITEMAP_LOCK:
+            if not _SITEMAP["busy"]:
+                _SITEMAP["busy"] = True
+                threading.Thread(target=_refresh_sitemap, daemon=True).start()
+    return (_SITEMAP["shards"] or {}).get(shard) if _SITEMAP["shards"] is not None else None
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
@@ -461,17 +498,9 @@ def sitemap_index():
 def sitemap_shard(shard: str):
     if shard not in SHARDS or len(shard) != 1:
         return Response("not found", status_code=404)
-    hit = _SITEMAP_CACHE.get(shard)
-    if hit and time.monotonic() - hit[0] < _SITEMAP_TTL:
-        ids = hit[1]
-    else:
-        try:
-            with _session() as db:
-                ids = sitemap_ids(db, shard)
-            _SITEMAP_CACHE[shard] = (time.monotonic(), ids)
-        except Exception:  # noqa: BLE001
-            log.warning("sitemap shard %s failed", shard, exc_info=True)
-            ids = hit[1] if hit else []
+    ids = _sitemap_ids(shard)
+    if ids is None:  # first build is running; crawlers retry
+        return Response("building", status_code=503, headers={"Retry-After": "120"})
     o = _origin()
     urls = "".join(f"<url><loc>{o}/s/{_esc(i)}</loc></url>" for i in ids)
     xml = ('<?xml version="1.0" encoding="UTF-8"?>'

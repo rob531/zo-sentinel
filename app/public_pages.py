@@ -454,7 +454,7 @@ def sitemap_shards(db) -> dict:
     shards: dict = {s: [] for s in SHARDS}
     for (sid,) in rows:
         if sid and _SAFE_ID.match(sid):
-            lst = shards[hashlib.md5(sid.encode()).hexdigest()[0]]
+            lst = shards[hashlib.md5(sid.encode(), usedforsecurity=False).hexdigest()[0]]
             if len(lst) < _SITEMAP_MAX:
                 lst.append(sid)
     for lst in shards.values():

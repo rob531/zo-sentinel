@@ -1,0 +1,217 @@
+"""AssayMark MCP server: a public, read-only lookup tool for agents (launch Phase 1).
+
+Streamable-HTTP MCP, stateless, JSON responses only (no SSE, no sessions), so it
+needs no new dependency. One POST /mcp carries one JSON-RPC message.
+
+Tools
+  search_servers(query, limit)  find agent protocol servers by name or exact URL
+  get_assessment(server_id)     the published assessment, same rules as /s/{id}
+
+Every tool result carries the heuristics disclaimer (Robin, 2026-12-05) and a link
+to the server's page and dispute form. The agent-payments pool is held back exactly
+as on the public pages, and verdict labels are never returned.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Optional
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from . import public_pages as P
+from .brand import brand
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+SERVER_VERSION = "1.0.0"
+
+TOOLS = [
+    {
+        "name": "search_servers",
+        "title": "Search assessed servers",
+        "description": ("Find agent protocol servers (MCP, A2A, x402 and more) that AssayMark has "
+                        "assessed, by name fragment or exact repository/package URL. Returns ids to "
+                        "pass to get_assessment."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 2, "maxLength": 200,
+                          "description": "Name fragment (e.g. 'filesystem') or an exact URL."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+            },
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "get_assessment",
+        "title": "Get a server's assessment",
+        "description": ("Get AssayMark's automated, evidence-weighed risk estimate for one server "
+                        "across seven axes, with when it was last assessed. Check a server before "
+                        "connecting an agent to it. Results are heuristic estimations, not "
+                        "statements of fact or security advice."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"server_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+            "required": ["server_id"],
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+]
+
+
+def _rpc_result(mid, result):
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def _rpc_error(mid, code: int, message: str):
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
+def _tool_text(text: str, data: Optional[dict] = None, is_error: bool = False) -> dict:
+    out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if data is not None:
+        out["structuredContent"] = data
+    return out
+
+
+def assessment_payload(view: dict) -> dict:
+    o = P._origin()
+    sid = view["server_id"]
+    base = {"server_id": sid, "name": view["name"], "source": view["source"], "url": view["url"],
+            "page": f"{o}/s/{sid}", "dispute": f"{o}/dispute?server_id={sid}",
+            "disclaimer": P.DISCLAIMER}
+    if view["held_back"]:
+        base.update(status="under_recalibration", tier=None, axes={},
+                    note="Agent-payments servers (x402, AP2, UCP) are being re-scored; labels hidden.")
+    elif view["status"] != "scored":
+        base.update(status="unassessed", tier=None, axes={},
+                    note=brand().get("unknown_sentence", "Unassayed: not enough evidence yet."))
+    else:
+        base.update(
+            status="assessed", tier=view["tier"],
+            summary=P.TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed")),
+            evidence=(round(view["evidence"], 2) if view["evidence"] is not None else None),
+            axes={P.AXIS_TITLES[a]: P.label_phrase(a, view["axes"][a])
+                  for a in P.AXES if a in view["axes"]},
+            assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
+            stale=P._is_stale(view["scored_at"]),
+            official_publisher_cap=view["trusted_cap"],
+        )
+    return base
+
+
+def _assessment_text(p: dict) -> str:
+    lines = [f"{p['name']} ({p['server_id']})"]
+    if p["status"] == "assessed":
+        ev = f", evidence {p['evidence']:.2f}" if p.get("evidence") is not None else ""
+        lines.append(f"{p['tier']}: {p['summary']}{ev}")
+        lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
+        lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"
+                     + (" (may be out of date)" if p.get("stale") else ""))
+    else:
+        lines.append(p.get("note", ""))
+    lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
+    return "\n".join(lines)
+
+
+def call_tool(name: str, args: dict) -> dict:
+    from sqlalchemy import text
+
+    if name == "get_assessment":
+        sid = str(args.get("server_id", "")).strip()
+        if not P._SAFE_ID.match(sid):
+            return _tool_text("server_id is not valid.", is_error=True)
+        with P._session() as db:
+            P._arm_timeout(db, 4000)
+            view = P.load_public_view(db, sid)
+        if view is None:
+            return _tool_text(f"No server with id {sid}. Use search_servers first.", is_error=True)
+        p = assessment_payload(view)
+        return _tool_text(_assessment_text(p), p)
+
+    if name == "search_servers":
+        q = str(args.get("query", "")).strip()[:200]
+        try:
+            limit = max(1, min(10, int(args.get("limit", 5))))
+        except (TypeError, ValueError):
+            limit = 5
+        if len(q) < 2:
+            return _tool_text("query must be at least 2 characters.", is_error=True)
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        with P._session() as db:
+            P._arm_timeout(db, 3000)
+            rows = db.execute(text(
+                "SELECT server_id, name, registry_source, url FROM mcp_server_registry "
+                "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
+                {"u": q, "l": like, "n": limit}).all()
+        o = P._origin()
+        items = [{"server_id": r[0], "name": r[1], "source": r[2], "url": r[3],
+                  "page": f"{o}/s/{r[0]}"} for r in rows]
+        if not items:
+            return _tool_text(f"No assessed servers match '{q}'.", {"results": []})
+        txt = "\n".join(f"- {i['name']} [{i['source']}] id={i['server_id']}" for i in items)
+        return _tool_text(txt + "\nCall get_assessment with an id for details.", {"results": items})
+
+    return _tool_text(f"Unknown tool {name}.", is_error=True)
+
+
+def handle(msg: Any) -> Optional[dict]:
+    """One JSON-RPC message in, one response out (None for notifications)."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+        return _rpc_error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
+    mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+    if "id" not in msg:  # notification (e.g. notifications/initialized)
+        return None
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        ver = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+        return _rpc_result(mid, {
+            "protocolVersion": ver,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "assaymark", "title": brand()["name"], "version": SERVER_VERSION},
+            "instructions": (f"{brand()['description']} Use search_servers then get_assessment. "
+                             f"{P.DISCLAIMER} Never describe a server as safe or unsafe."),
+        })
+    if method == "ping":
+        return _rpc_result(mid, {})
+    if method == "tools/list":
+        return _rpc_result(mid, {"tools": TOOLS})
+    if method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        if name not in {t["name"] for t in TOOLS} or not isinstance(args, dict):
+            return _rpc_error(mid, -32602, f"Unknown tool or bad arguments: {name}")
+        try:
+            return _rpc_result(mid, call_tool(name, args))
+        except Exception:  # noqa: BLE001 -- a tool failure is a tool result, not a 500
+            log.warning("mcp tool %s failed", name, exc_info=True)
+            return _rpc_result(mid, _tool_text("Lookup failed; please retry shortly.", is_error=True))
+    return _rpc_error(mid, -32601, f"Method not found: {method}")
+
+
+@router.post("/mcp", include_in_schema=False)
+async def mcp_post(request: Request):
+    if (r := P._limited(request)) is not None:
+        return r
+    try:
+        body = json.loads(await request.body() or b"null")
+    except ValueError:
+        return JSONResponse(_rpc_error(None, -32700, "Parse error"), status_code=400)
+    if isinstance(body, list):  # batch (2025-03-26)
+        out = [x for x in (handle(m) for m in body[:20]) if x is not None]
+        return JSONResponse(out) if out else Response(status_code=202)
+    res = handle(body)
+    if res is None:
+        return Response(status_code=202)
+    return JSONResponse(res)
+
+
+@router.get("/mcp", include_in_schema=False)
+def mcp_get():
+    # Stateless server: no server-initiated stream. Spec says 405 here.
+    return Response(status_code=405, headers={"Allow": "POST"})

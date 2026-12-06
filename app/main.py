@@ -482,6 +482,22 @@ async def _vanity_redirect(request, call_next):
     return await call_next(request)
 
 
+# --- Traffic baseline (launch plan Phase 0, 2026-12-05) ----------------------
+# Registered LAST so it is the OUTERMOST middleware: it counts vanity 301s and
+# errors exactly as the client saw them. Counts only (class / path bucket /
+# status class / referrer host); no IPs, no query strings. See app/traffic.py.
+from .traffic import COUNTER as _TRAFFIC, traffic_middleware as _traffic_middleware
+
+app.middleware("http")(_traffic_middleware)
+
+
+@app.post("/api/funnel", status_code=204)
+async def funnel_event(payload: dict):
+    """Anonymous landing-funnel beacon. Unknown event names are ignored (204 either way)."""
+    _TRAFFIC.record_funnel(str((payload or {}).get("event", ""))[:40])
+    return None
+
+
 # --- Self-test ---------------------------------------------------------------
 if __name__ == "__main__":
     import ast, pathlib as _p

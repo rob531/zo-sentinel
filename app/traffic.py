@@ -1,0 +1,250 @@
+"""Traffic baseline: who actually reaches the app (launch-plan Phase 0, 2026-12-05).
+
+Why: on 2026-12-05 the edge saw ~26k requests/week, yet the app keeps no access
+log, so we could not tell a human visitor from a crawler, a scanner or an AI
+assistant. The launch plan needs one trusted number -- weekly human visits --
+before anything is announced.
+
+What it records, per worker, per UTC day (bounded cardinality, no IPs, no query
+strings, no user ids):
+  by      "<class>|<bucket>|<status class>" -> count
+  ref     external referrer host -> count (top hosts only)
+  host    served host -> count (known hosted domains only, else "other")
+  funnel  landing funnel event -> count (POST /api/funnel, whitelisted names)
+
+Counts are flushed every few minutes to `app_stats` under
+`traffic:<YYYY-MM-DD>:<worker>`, overwriting that worker's cumulative row, so
+several machines and gunicorn workers never contend on one row. Sum the rows
+for a day to get the total (tools/traffic_report.py).
+
+Best-effort throughout: a classification or flush failure is logged and
+swallowed, never turned into a failed request.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import socket
+import threading
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+log = logging.getLogger("traffic")
+
+FLUSH_EVERY_SECS = 300.0
+MAX_REF_HOSTS = 50
+
+# AI assistants and AI-training crawlers, reported apart from search bots: being
+# cited by assistants is a launch channel in its own right.
+_AI_RE = re.compile(
+    r"gptbot|chatgpt-user|oai-searchbot|claudebot|claude-web|claude-user|anthropic-ai|"
+    r"perplexitybot|perplexity-user|google-extended|ccbot|bytespider|applebot-extended|"
+    r"meta-externalagent|cohere-ai|amazonbot|youbot|diffbot",
+    re.I,
+)
+_SEARCH_RE = re.compile(r"googlebot|bingbot|duckduckbot|yandex|baiduspider|applebot|slurp", re.I)
+_BOT_RE = re.compile(
+    r"bot\b|bot/|crawl|spider|scan|curl|wget|python|httpx|aiohttp|go-http|java/|okhttp|axios|"
+    r"node-fetch|undici|libwww|headless|phantom|zgrab|masscan|nmap|nuclei|preview|monitor|"
+    r"uptime|feedfetcher|facebookexternalhit|semrush|ahrefs|mj12|dotbot|petalbot|censys|"
+    r"expanse|fly-|healthcheck",
+    re.I,
+)
+
+# Top-level path segments worth telling apart. Anything else is "other", so a
+# scanner probing ten thousand paths cannot blow up the row.
+_BUCKETS = {
+    "", "app", "api", "static", "webhooks", "health", "disclaimer", "ask", "scan",
+    "perspectives", "roadmap", "threat-intel", "dispute", "explore", "dashboard",
+    "s", "server", "badge", "robots.txt", "sitemap.xml", "llms.txt", ".well-known",
+    "favicon.ico", "spine", "auth", "rbac",
+}
+
+KNOWN_HOSTS = {
+    "ai-assaymark.ai", "www.ai-assaymark.ai", "ai-assaymark.com", "ai-assaymark.io",
+    "mcprisky.io", "www.mcprisky.io", "mcplookup.app", "www.mcplookup.app",
+    "mcplookup.fly.dev",
+}
+
+FUNNEL_EVENTS = {
+    "landing_view", "notice_ack", "signin_start", "signup_done", "first_lookup",
+    "server_page_view", "badge_click",
+}
+
+
+def classify(user_agent: str | None) -> str:
+    ua = (user_agent or "").strip()
+    if not ua:
+        return "empty"
+    if _AI_RE.search(ua):
+        return "ai"
+    if _SEARCH_RE.search(ua):
+        return "search"
+    if _BOT_RE.search(ua):
+        return "bot"
+    if not ua.lower().startswith("mozilla/"):
+        return "bot"  # real browsers all still send the Mozilla/ prefix
+    return "human"
+
+
+def bucket(path: str) -> str:
+    seg = (path or "/").lstrip("/").split("/", 1)[0].lower()
+    return ("/" + seg) if seg in _BUCKETS else "other"
+
+
+def status_class(code: int) -> str:
+    return f"{int(code) // 100}xx" if 100 <= int(code) <= 599 else "other"
+
+
+def referrer_host(referer: str | None, served_host: str) -> str | None:
+    if not referer:
+        return None
+    try:
+        h = (urlsplit(referer).hostname or "").lower()
+    except ValueError:
+        return None
+    if not h or h == served_host or h in KNOWN_HOSTS:
+        return None  # internal navigation is not a source
+    return h[:80]
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _worker_id() -> str:
+    m = os.environ.get("FLY_MACHINE_ID") or socket.gethostname()
+    return f"{m}:{os.getpid()}"
+
+
+class TrafficCounter:
+    def __init__(self, flush_every: float = FLUSH_EVERY_SECS, sink=None):
+        self._lock = threading.Lock()
+        self._day = _today()
+        self._by: Counter = Counter()
+        self._ref: Counter = Counter()
+        self._host: Counter = Counter()
+        self._funnel: Counter = Counter()
+        self._flush_every = flush_every
+        self._last_flush = time.monotonic()
+        self._flushing = False
+        self._sink = sink or _write_app_stats
+
+    # -- recording ---------------------------------------------------------
+    def _roll_day(self) -> dict | None:
+        """On UTC day change, hand back the finished day's snapshot and reset."""
+        today = _today()
+        if today == self._day:
+            return None
+        done = self._snapshot_locked()
+        self._day = today
+        self._by.clear(); self._ref.clear(); self._host.clear(); self._funnel.clear()
+        return done
+
+    def record(self, *, path: str, status: int, user_agent: str | None,
+               referer: str | None, host: str) -> None:
+        cls = classify(user_agent)
+        key = f"{cls}|{bucket(path)}|{status_class(status)}"
+        host = (host or "").split(":")[0].lower()
+        ref = referrer_host(referer, host)
+        with self._lock:
+            finished = self._roll_day()
+            self._by[key] += 1
+            self._host[host if host in KNOWN_HOSTS else "other"] += 1
+            if ref and (ref in self._ref or len(self._ref) < MAX_REF_HOSTS):
+                self._ref[ref] += 1
+        if finished:
+            self._flush_async(finished)
+        self.maybe_flush()
+
+    def record_funnel(self, event: str) -> bool:
+        if event not in FUNNEL_EVENTS:
+            return False
+        with self._lock:
+            finished = self._roll_day()
+            self._funnel[event] += 1
+        if finished:
+            self._flush_async(finished)
+        return True
+
+    # -- flushing ----------------------------------------------------------
+    def _snapshot_locked(self) -> dict:
+        return {
+            "day": self._day, "worker": _worker_id(),
+            "by": dict(self._by), "ref": dict(self._ref),
+            "host": dict(self._host), "funnel": dict(self._funnel),
+        }
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return self._snapshot_locked()
+
+    def maybe_flush(self) -> None:
+        now = time.monotonic()
+        if self._flushing or (now - self._last_flush) < self._flush_every:
+            return
+        self._last_flush = now
+        self._flush_async(self.snapshot())
+
+    def _flush_async(self, snap: dict) -> None:
+        self._flushing = True
+
+        def run():
+            try:
+                self._sink(snap)
+            except Exception:  # noqa: BLE001 -- telemetry must never break serving
+                log.debug("traffic flush failed", exc_info=True)
+            finally:
+                self._flushing = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+
+def _write_app_stats(snap: dict) -> None:
+    from sqlalchemy import text
+
+    from .db import SessionLocal
+
+    key = f"traffic:{snap['day']}:{snap['worker']}"
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('statement_timeout', '3000', true)"))
+            db.execute(
+                text("INSERT INTO app_stats(key, value, updated_at) "
+                     "VALUES (:k, CAST(:v AS jsonb), now()) "
+                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"),
+                {"k": key, "v": json.dumps(snap)},
+            )
+        else:
+            db.execute(
+                text("INSERT INTO app_stats(key, value, updated_at) "
+                     "VALUES (:k, :v, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
+                     "updated_at = CURRENT_TIMESTAMP"),
+                {"k": key, "v": json.dumps(snap)},
+            )
+        db.commit()
+
+
+COUNTER = TrafficCounter()
+
+
+async def traffic_middleware(request, call_next):
+    """Outermost middleware: sees redirects and errors as the client did."""
+    status = 500
+    try:
+        resp = await call_next(request)
+        status = resp.status_code
+        return resp
+    finally:
+        try:
+            h = request.headers
+            COUNTER.record(path=request.url.path, status=status,
+                           user_agent=h.get("user-agent"), referer=h.get("referer"),
+                           host=h.get("host") or "")
+        except Exception:  # noqa: BLE001
+            log.debug("traffic record failed", exc_info=True)

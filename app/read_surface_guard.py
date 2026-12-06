@@ -59,6 +59,71 @@ def arm_statement_timeout(db: Session, timeout_ms: int = READ_SURFACE_STATEMENT_
     db.execute(text(f"SET LOCAL statement_timeout = {ms}"))
 
 
+# Cumulative budget for a FAN-OUT read route (one that issues MANY statements on
+# one session per request). arm_statement_timeout alone bounds each statement to
+# 8s but NOT their SUM: a curated "High & Critical" perspective fans out to
+# ~15-17 statements (count + page + 3 registry GROUP-BYs + trust_band + 2 cve +
+# 7 axis EXISTS GROUP-BYs), each 1-2s and individually under the 8s cancel, so
+# the TOTAL accumulates past the client's 15s abort with NO single statement
+# tripping statement_timeout -> no 503, a silent client-side timeout instead
+# (FU-1665, from the WEBUI-NIGHTLY /perspectives-vs-/api/servers contrast).
+# 12s leaves margin under a 15s client abort while clearing a warm fan-out.
+READ_SURFACE_REQUEST_BUDGET_MS = 12_000
+
+# Floor armed when the cumulative budget is spent. MUST be > 0: Postgres treats
+# `statement_timeout = 0` as DISABLED (no limit), so arming 0 on an exhausted
+# budget would UN-bound the very statement we need to cancel -- the opposite of
+# the fix. A tiny positive floor cancels the next statement almost immediately,
+# surfacing the honest 503 the route already maps.
+DEADLINE_FLOOR_MS = 50
+
+
+class RequestDeadline:
+    """A per-request cumulative wall-clock budget for a fan-out read route.
+
+    Re-arm the DB's per-statement `statement_timeout` to the budget REMAINING
+    before each statement, so a sequence of individually-fast statements can no
+    longer sum past the client timeout undetected. As the request spends time,
+    the remaining budget shrinks; once it is spent, `arm()` sets the small
+    positive floor so the next statement is cancelled at once and surfaces as the
+    same statement-timeout -> 503 the route already handles.
+
+    No new failure mode or response shape: an overrun still raises the Postgres
+    cancellation that `is_statement_timeout`/`timeout_as_503` map to 503. No-op
+    on sqlite (dev/CI) via arm_statement_timeout. The clock is injectable for the
+    self-test; in prod it is time.monotonic (immune to wall-clock jumps).
+    """
+
+    def __init__(self, budget_ms: int = READ_SURFACE_REQUEST_BUDGET_MS,
+                 per_statement_ms: int = READ_SURFACE_STATEMENT_TIMEOUT_MS,
+                 floor_ms: int = DEADLINE_FLOOR_MS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.budget_ms = int(budget_ms)
+        self.per_statement_ms = int(per_statement_ms)
+        self.floor_ms = max(1, int(floor_ms))  # never 0 (0 == disabled)
+        self._clock = clock
+        self._start = clock()
+
+    def elapsed_ms(self) -> float:
+        return (self._clock() - self._start) * 1000.0
+
+    def remaining_ms(self) -> float:
+        return self.budget_ms - self.elapsed_ms()
+
+    def next_timeout_ms(self) -> int:
+        """The per-statement cap to arm for the NEXT statement: the smaller of
+        the single-statement cap and the remaining budget, but never below the
+        positive floor (so an exhausted budget cancels, never disables)."""
+        rem = self.remaining_ms()
+        if rem <= self.floor_ms:
+            return self.floor_ms
+        return int(min(self.per_statement_ms, rem))
+
+    def arm(self, db: Session) -> None:
+        """Arm the next statement on `db` to the remaining-budget cap."""
+        arm_statement_timeout(db, self.next_timeout_ms())
+
+
 def is_statement_timeout(exc: BaseException) -> bool:
     """True when `exc` is a Postgres statement_timeout cancellation.
 
@@ -312,6 +377,64 @@ if __name__ == "__main__":
     sql = cap.executed[0]
     assert "8000" in sql, f"timeout must be an inlined literal: {sql!r}"
     assert ":ms" not in sql and "$" not in sql, f"no bind placeholder allowed in SET: {sql!r}"
+
+    # 1c. RequestDeadline: the cumulative fan-out budget (FU-1665). A fake clock
+    # drives elapsed time deterministically. Capture the literal armed per step.
+    class _Clock:
+        def __init__(self): self.t = 1000.0
+        def __call__(self): return self.t
+        def advance_ms(self, ms): self.t += ms / 1000.0
+
+    def _armed_ms(session) -> int:
+        # last SET LOCAL statement_timeout = N issued on the capture session
+        last = session.executed[-1]
+        return int(last.rsplit("=", 1)[1].strip())
+
+    # Pole A (GREEN): a fresh full budget arms a healthy positive cap -- the
+    # smaller of the per-statement cap and the (near-full) remaining budget, and
+    # strictly above the floor. A fan-out can proceed.
+    clk = _Clock()
+    dl = RequestDeadline(budget_ms=12_000, per_statement_ms=8000, floor_ms=50, clock=clk)
+    capA = _CaptureSession(); capA.executed = []
+    dl.arm(capA)
+    a0 = _armed_ms(capA)
+    assert a0 == 8000, f"fresh deadline arms the per-statement cap (budget>cap): {a0}"
+    assert a0 > dl.floor_ms, a0
+    # spend 11.5s of the 12s budget -> remaining 500ms < per-statement 8000 ->
+    # the NEXT statement is capped to the shrinking remainder, not a fresh 8s.
+    clk.advance_ms(11_500)
+    capA.executed = []
+    dl.arm(capA)
+    a1 = _armed_ms(capA)
+    assert dl.floor_ms < a1 <= 600, f"near-exhausted budget shrinks the cap: {a1}"
+
+    # Pole B (RED): a SPENT budget must arm the positive FLOOR, never 0. Arming 0
+    # would DISABLE statement_timeout in Postgres and let the runaway fan-out
+    # statement run unbounded -- the exact regression this guard prevents.
+    clk2 = _Clock()
+    dlB = RequestDeadline(budget_ms=12_000, floor_ms=50, clock=clk2)
+    clk2.advance_ms(13_000)  # 1s past the budget
+    assert dlB.remaining_ms() < 0, dlB.remaining_ms()
+    capB = _CaptureSession(); capB.executed = []
+    dlB.arm(capB)
+    b0 = _armed_ms(capB)
+    assert b0 == 50, f"exhausted budget must arm the floor: {b0}"
+    assert b0 != 0, "statement_timeout=0 DISABLES the limit -- floor must be > 0"
+
+    # Control-a (degenerate): a 0/negative budget never disables the timeout --
+    # it arms the floor immediately, so a degenerate budget fails safe (cancel),
+    # never UNKNOWN/unbounded.
+    dlZ = RequestDeadline(budget_ms=0, floor_ms=50, clock=_Clock())
+    assert dlZ.next_timeout_ms() == 50, dlZ.next_timeout_ms()
+    dlNeg = RequestDeadline(budget_ms=-5000, floor_ms=50, clock=_Clock())
+    assert dlNeg.next_timeout_ms() == 50, dlNeg.next_timeout_ms()
+    # the floor itself is clamped to >=1 even if constructed with 0.
+    assert RequestDeadline(floor_ms=0).floor_ms >= 1
+
+    # Control-b: budget/floor are server constants coerced to int; the clock is
+    # monotonic by default (no request input reaches the deadline).
+    assert RequestDeadline().budget_ms == READ_SURFACE_REQUEST_BUDGET_MS
+    assert RequestDeadline()._clock is time.monotonic
 
     # 2. a plain OperationalError that is NOT a timeout is re-raised untouched.
     non_timeout = OperationalError("stmt", {}, Exception("connection reset"))

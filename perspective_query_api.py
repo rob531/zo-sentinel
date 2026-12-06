@@ -35,7 +35,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
+from app.read_surface_guard import RequestDeadline, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
                                 cached_facets, latest_global_model_version)
@@ -132,16 +132,29 @@ def compile_filters(filters: dict, model_version: Optional[str],
 
 def conditional_facet_counts(db: Session, filters: dict,
                              model_version: Optional[str],
-                             trust_bounds: Tuple[float, float]) -> Dict[str, list]:
+                             trust_bounds: Tuple[float, float],
+                             deadline: Optional[RequestDeadline] = None) -> Dict[str, list]:
     """Counts for EVERY facet group against the current selection
     (exclude-own-group semantics). Empty selection = the global universe,
-    served from the shared TTL cache -- zero extra queries."""
+    served from the shared TTL cache -- zero extra queries.
+
+    FU-1665: this is the fan-out -- ~13 statements (3 registry GROUP-BYs +
+    trust_band + 2 cve + 7 axis EXISTS GROUP-BYs). When `deadline` is supplied,
+    re-arm the per-statement timeout to the REMAINING request budget before each
+    one, so their cumulative wall-time is bounded (an overrun raises the same
+    statement-timeout the caller maps to 503). With no deadline the behaviour is
+    unchanged (query_membership / self-test paths)."""
     if not filters:
         return cached_facets(db)
+
+    def _arm() -> None:
+        if deadline is not None:
+            deadline.arm(db)
 
     counts: Dict[str, list] = {}
 
     for group in REGISTRY_FACETS:
+        _arm()
         preds = compile_filters(filters, model_version, exclude=group,
                                 trust_bounds=trust_bounds)
         col = getattr(McpServerRegistry, group)
@@ -156,6 +169,7 @@ def conditional_facet_counts(db: Session, filters: dict,
     band_counts = {b: 0 for b in TRUST_BANDS}
     lo, hi = trust_bounds
     if hi > lo:
+        _arm()
         preds = compile_filters(filters, model_version, exclude="trust_band",
                                 trust_bounds=trust_bounds)
         band = _band_expr(lo, hi)
@@ -172,18 +186,21 @@ def conditional_facet_counts(db: Session, filters: dict,
     # semantics as every other group; absent entirely when the kill-switch
     # is off (mirrors extend_facets: an off switch leaves zero trace).
     if _vuln_facets_on():
+        _arm()
         preds = compile_filters(filters, model_version, exclude="has_known_cve",
                                 trust_bounds=trust_bounds)
         base = select(func.count()).select_from(McpServerRegistry)
         if preds:
             base = base.where(and_(*preds))
         n_cve = int(db.execute(base.where(_cve_member_pred())).scalar_one())
+        _arm()
         n_clean = int(db.execute(base.where(~_cve_member_pred())).scalar_one())
         counts["has_known_cve"] = [{"value": "true", "count": n_cve},
                                    {"value": "false", "count": n_clean}]
 
     if model_version:
         for axis in AXES:
+            _arm()
             gkey = f"axis:{axis}"
             preds = compile_filters(filters, model_version, exclude=gkey,
                                     trust_bounds=trust_bounds)
@@ -227,18 +244,29 @@ def query_perspective_servers(db: Session, filters: dict, page: int = 1,
     # (WEBUI-NIGHTLY-08c2083e: curated perspective 15s client abort). SET LOCAL
     # statement_timeout makes the DB cancel a runaway query so the failure is a fast
     # honest 503, not a worker-pinning hang. No-op on sqlite (dev/CI).
-    arm_statement_timeout(db)
+    #
+    # FU-1665: a single arm bounds each statement to 8s but NOT their SUM. This
+    # route fans out to ~15-17 statements (count + page + conditional_facet_counts'
+    # ~13), each 1-2s and under the 8s cancel, so the total accumulates past the
+    # 15s client abort with no 503 (the silent /perspectives timeout). A
+    # RequestDeadline re-arms the per-statement timeout to the REMAINING request
+    # budget before each statement, so the cumulative wall-time is bounded and an
+    # overrun surfaces as the same statement-timeout -> 503 handled below.
+    deadline = RequestDeadline()
     try:
+        deadline.arm(db)
         mv = latest_global_model_version(db)
         bounds = _trust_bounds(db)
         preds = compile_filters(filters, mv, trust_bounds=bounds)
         where = and_(*preds) if preds else None
 
+        deadline.arm(db)
         count_q = select(func.count()).select_from(McpServerRegistry)
         if where is not None:
             count_q = count_q.where(where)
         total = int(db.execute(count_q).scalar_one())
 
+        deadline.arm(db)
         rows_q = select(McpServerRegistry)
         if where is not None:
             rows_q = rows_q.where(where)
@@ -246,7 +274,8 @@ def query_perspective_servers(db: Session, filters: dict, page: int = 1,
                   .limit(page_size).offset(max(0, (page - 1) * page_size)))
         page_rows = list(db.execute(rows_q).scalars())
 
-        facet_counts = conditional_facet_counts(db, filters or {}, mv, bounds)
+        facet_counts = conditional_facet_counts(db, filters or {}, mv, bounds,
+                                                deadline=deadline)
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -406,4 +435,35 @@ if __name__ == "__main__":
     _, off_total, off_fc = query_perspective_servers(s, {"has_known_cve": ["true"]})
     assert off_total == 2 and "has_known_cve" not in off_fc, (off_total, sorted(off_fc))
     os.environ["ZO_VULN_ENABLED"] = "1"
+
+    # FU-1665: the fan-out is armed PER STATEMENT, not once for the whole request.
+    # BEFORE (origin/main): one arm_statement_timeout(db) bounds each statement to
+    # 8s but their SUM is unbounded -> ~16 statements at 1-2s each sum past the
+    # 15s client abort with no 503. AFTER: a RequestDeadline re-arms before every
+    # statement so the cumulative wall-time is bounded. Prove it with a spy
+    # deadline that counts arm() calls (arm is a no-op on sqlite, so this is a
+    # wiring/behaviour measurement, not a timing one -- the behaviour is what the
+    # fix changes). A non-empty filter fans out to:
+    #   len(REGISTRY_FACETS) + trust_band(1) + has_known_cve(2) + len(AXES)
+    # facet statements, EACH preceded by an arm.
+    class _SpyDeadline(RequestDeadline):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.arms = 0
+
+        def arm(self, db):
+            self.arms += 1
+            super().arm(db)
+
+    spy = _SpyDeadline()
+    _facets = conditional_facet_counts(
+        s, {"risk_tier": ["HIGH"]}, "v3", _trust_bounds(s), deadline=spy)
+    expected_fanout = len(REGISTRY_FACETS) + 1 + 2 + len(AXES)  # vuln on, hi>lo, mv set
+    assert spy.arms == expected_fanout, (spy.arms, expected_fanout)
+    assert spy.arms > 1, "the whole fan-out must be armed per-statement, not once"
+    # The fan-out counts are identical with (spy) and without (pre-FU-1665 call
+    # shape, deadline=None) the deadline -- the guard bounds time, never a count.
+    _plain = conditional_facet_counts(s, {"risk_tier": ["HIGH"]}, "v3", _trust_bounds(s))
+    assert _facets == _plain, "arming must not alter any facet count"
+
     print("PASS")

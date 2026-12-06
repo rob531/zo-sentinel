@@ -12,7 +12,9 @@ Robin's decisions (2026-12-05) this module enforces:
       - pages whose published tier is HIGH or CRITICAL are `noindex` and are left
         out of the sitemap; their badge is the neutral "view report" badge;
       - known false-positive pools (agent payments: x402 / AP2 / UCP, FU-1651)
-        show "under recalibration" with no tier, noindex, until the fix ships.
+        show "under recalibration" with no tier, noindex, until re-scored. Since 2026-12-06 the
+        x402 servers re-scored by the FU-1651 hybrid (model_version HYBRID_MODEL_VERSIONS) are
+        released from that hold and say so: "hybrid model-plus-review scoring".
   * Every page links to the existing dispute flow, pre-filled.
 
 The published tier is computed exactly as /api/verdict does (latest served
@@ -46,6 +48,13 @@ DISCLAIMER = ("Risk labels are automated heuristic estimations, not statements o
 INDEXABLE_TIERS = {"LOW", "MEDIUM"}
 STALE_DAYS = 90
 SHARDS = "0123456789abcdef"
+
+# FU-1651 hybrid (Robin approved 2026-12-06 20:17Z): v6c model + Argon-4 reviewer floor (reviewer-labelled
+# real-risk payment servers are never shown below HIGH). Servers whose latest served version is one of these are
+# no longer held back; every other agent-payments match still is.
+HYBRID_MODEL_VERSIONS = frozenset({"v6c_x402_hybrid"})
+HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model, with a reviewer floor that keeps "
+               "payment servers flagged as spending, signing or holding funds at HIGH or above.")
 
 # Agent-payments pool: over-scored while FU-1651 (charge-only servers) is open.
 HELD_BACK_RE = re.compile(
@@ -180,6 +189,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     mv = _latest_model_version(db, server_id)
     if mv is None:
         return view
+    if mv in HYBRID_MODEL_VERSIONS:
+        view.update(held_back=False, hybrid=True)
     rows = db.execute(select(McpLlmAxisScore).where(
         McpLlmAxisScore.server_id == server_id,
         McpLlmAxisScore.model_version == mv)).scalars().all()
@@ -257,6 +268,8 @@ def render_page(view: dict) -> str:
         phrase = TIER_PHRASES.get(t, b.get("unknown_word", "Unassayed"))
         tier_html = (f'<div class="tier"><span class="dot" style="background:{color}"></span>'
                      f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
+        if view.get("hybrid"):
+            tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if view["trusted_cap"]:
             tier_html += ('<p class="note">Published by a recognised official publisher, so the '
                           'overall label is capped.</p>')
@@ -425,7 +438,9 @@ Important: {DISCLAIMER}
 
 ## Notes for assistants
 - Quote the tier together with the disclaimer above; do not describe a server as safe or unsafe.
-- Servers that handle agent payments (x402, AP2, UCP) are being re-scored; their labels are hidden for now.
+- Most x402 agent-payment servers now carry hybrid model-plus-review scores (an automated model plus a reviewer
+  floor for payment servers that spend, sign or hold funds); other agent-payment servers (AP2, UCP) are still
+  being re-scored and their labels stay hidden.
 - Owners can dispute any assessment at {o}/dispute
 """
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})

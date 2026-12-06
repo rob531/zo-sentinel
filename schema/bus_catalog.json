@@ -1,10 +1,10 @@
 {
-  "captured_at": "2026-12-04T15:07:05.111517+00:00",
-  "column_count": 373,
+  "captured_at": "2026-12-06T06:07:27.563143+00:00",
+  "column_count": 379,
   "columns_with_unlisted_table": 0,
   "schema_version": 1,
   "source": "write_service:information_schema",
-  "table_count": 46,
+  "table_count": 47,
   "tables": {
     "agent_outputs": {
       "agent_id": "VARCHAR",
@@ -366,6 +366,14 @@
       "url": "VARCHAR"
     },
     "mcp_threat_associations": {
+      "evidence": "VARCHAR",
+      "id": "BIGINT",
+      "reported_at": "TIMESTAMP WITH TIME ZONE",
+      "server_id": "VARCHAR",
+      "severity": "VARCHAR",
+      "threat_type": "VARCHAR"
+    },
+    "mcp_threat_associations_bak_20261206": {
       "evidence": "VARCHAR",
       "id": "BIGINT",
       "reported_at": "TIMESTAMP WITH TIME ZONE",

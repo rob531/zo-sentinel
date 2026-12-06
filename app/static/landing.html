@@ -58,7 +58,7 @@
       the service is provided "as is", without warranty. <a href="/disclaimer">Full disclaimer</a>.
     </div>
     <label><input type="checkbox" id="ack"> I acknowledge these are automated heuristic estimations, not statements of fact or security advice.</label>
-    <button id="go" disabled onclick="proceed()">Acknowledge and continue</button>
+    <button id="go" disabled onclick="_fb('notice_ack');proceed()">Acknowledge and continue</button>
   </div>
 
   <div id="clerk" class="hide">
@@ -78,6 +78,8 @@
 </main>
 <script>
 const E=(s)=>document.getElementById(s);
+function _fb(ev){try{navigator.sendBeacon('/api/funnel',new Blob([JSON.stringify({event:ev})],{type:'application/json'}));}catch(e){}}
+_fb('landing_view');
 E('ack').addEventListener('change',e=>{E('go').disabled=!e.target.checked;});
 const CLERK_PK="__CLERK_PK__";
 function proceed(){
@@ -88,6 +90,7 @@ function proceed(){
 }
 function clerkHost(pk){ try{ return atob(pk.split('_')[2]).replace(/\$+$/,''); }catch(e){ return ''; } }
 function loadClerk(){
+  _fb('signin_start');
   const host=clerkHost(CLERK_PK);
   if(!host){ E('fallback').textContent='invalid publishable key'; return; }
   const s=document.createElement('script');s.async=true;s.crossOrigin='anonymous';

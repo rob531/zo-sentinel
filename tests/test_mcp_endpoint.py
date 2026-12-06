@@ -1,0 +1,63 @@
+"""AssayMark public MCP endpoint: protocol shape and disclaimer rules."""
+from datetime import datetime, timezone
+
+import pytest
+
+from app import mcp_endpoint as M
+
+
+def test_initialize_and_list():
+    r = M.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}}})
+    assert r["result"]["protocolVersion"] == "2025-03-26"
+    assert "tools" in r["result"]["capabilities"]
+    assert "automated heuristic estimations" in r["result"]["instructions"]
+    assert M.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    names = {t["name"] for t in M.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
+    assert names == {"search_servers", "get_assessment"}
+
+
+def test_errors():
+    assert M.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})["error"]["code"] == -32601
+    assert M.handle({"id": 4})["error"]["code"] == -32600
+    r = M.handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "drop"}})
+    assert r["error"]["code"] == -32602
+
+
+def _view(**kw):
+    v = {"server_id": "abc", "name": "demo", "url": None, "source": "github", "description": "",
+         "status": "scored", "tier": "HIGH", "evidence": 0.61, "axes": {"overall_risk": "HIGH",
+         "maintainer_trust": "UNKNOWN_AUTHOR"}, "scored_at": datetime.now(timezone.utc),
+         "model_version": "v5", "trusted_cap": False, "held_back": False}
+    v.update(kw)
+    return v
+
+
+def test_payload_carries_disclaimer_and_dispute():
+    for v in (_view(), _view(held_back=True), _view(status="unassessed", tier=None, axes={})):
+        p = M.assessment_payload(v)
+        assert "automated heuristic estimations" in p["disclaimer"]
+        assert p["dispute"].endswith("/dispute?server_id=abc")
+        assert "automated heuristic estimations" in M._assessment_text(p)
+
+
+def test_held_back_has_no_tier():
+    p = M.assessment_payload(_view(held_back=True))
+    assert p["status"] == "under_recalibration" and p["tier"] is None and p["axes"] == {}
+
+
+def test_neutral_labels():
+    p = M.assessment_payload(_view())
+    assert p["axes"]["Maintainer record"] == "No public track record found"
+
+
+def test_http_route():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert r.status_code == 200 and r.json()["result"]["tools"]
+    assert c.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    assert c.post("/mcp", content=b"{bad").status_code == 400
+    assert c.get("/mcp").status_code == 405

@@ -1,0 +1,108 @@
+"""Launch-plan Phase 1 public pages: defamation-safety rules hold."""
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
+from app import public_pages as P
+
+
+def _view(**kw):
+    v = {"server_id": "abc123", "name": "demo/server", "url": "https://github.com/demo/server",
+         "source": "github", "description": "Reads your files.", "status": "scored",
+         "tier": "MEDIUM", "evidence": 0.71, "axes": {"overall_risk": "MEDIUM",
+         "maintainer_trust": "UNKNOWN_AUTHOR", "auth_strength": "UNKNOWN"},
+         "scored_at": datetime.now(timezone.utc), "model_version": "v5", "trusted_cap": False,
+         "held_back": False}
+    v.update(kw)
+    return v
+
+
+def test_disclaimer_and_dispute_on_every_page():
+    for v in (_view(), _view(tier="CRITICAL"), _view(held_back=True), _view(status="unassessed", tier=None)):
+        h = P.render_page(v)
+        assert "automated heuristic estimations" in h and "not statements of fact" in h
+        assert "/dispute?server_id=abc123" in h
+        assert 'id="ack"' in h  # one-time acknowledgement
+
+
+def test_high_and_critical_are_noindex_and_low_medium_indexable():
+    assert 'content="noindex' not in P.render_page(_view(tier="LOW"))
+    assert 'content="noindex' not in P.render_page(_view(tier="MEDIUM"))
+    for t in ("HIGH", "CRITICAL"):
+        assert 'content="noindex' in P.render_page(_view(tier=t))
+    assert 'content="noindex' in P.render_page(_view(status="unassessed", tier=None))
+
+
+def test_payments_pool_held_back_without_tier():
+    assert P.held_back("x402-weather", "pay per call", None)
+    assert P.held_back("shop", "Agentic commerce checkout", None)
+    assert not P.held_back("filesystem", "read files", None)
+    h = P.render_page(_view(held_back=True, tier="HIGH"))
+    assert "Under recalibration" in h and "HIGH" not in h and 'content="noindex' in h
+
+
+def test_no_verdict_labels_or_banned_words():
+    h = P.render_page(_view(tier="CRITICAL")).lower()
+    for w in ("known_threat", "untrusted", "malicious ", " unsafe", "certified", "guaranteed"):
+        assert w not in h.replace("does not mean it is malicious", "")
+
+
+def test_neutral_label_phrasing():
+    h = P.render_page(_view())
+    assert "No public track record found" in h and "UNKNOWN_AUTHOR" not in h
+
+
+def test_stale_marked():
+    old = datetime.now(timezone.utc) - timedelta(days=200)
+    assert "may be out of date" in P.render_page(_view(scored_at=old))
+
+
+def test_escaping():
+    h = P.render_page(_view(name="<script>alert(1)</script>", description="<img src=x onerror=1>"))
+    assert "<script>alert(1)" not in h and "<img src=x" not in h
+
+
+def test_badge_only_shows_tier_when_indexable():
+    assert "MEDIUM" in P.render_badge(_view())
+    for v in (_view(tier="HIGH"), _view(tier="CRITICAL"), _view(held_back=True), None):
+        b = P.render_badge(v)
+        assert "view assessment" in b and "HIGH" not in b and "CRITICAL" not in b
+    assert "automated heuristic estimations" in P.render_badge(_view())
+
+
+def test_rate_limiter():
+    rl = P._RateLimiter(limit=3, window=60)
+    assert [rl.allow("a") for _ in range(4)] == [True, True, True, False]
+    assert rl.allow("b")
+
+
+def test_routes_mounted():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    r = c.get("/robots.txt")
+    assert r.status_code == 200 and "Sitemap:" in r.text and "Disallow: /api/" in r.text
+    r = c.get("/llms.txt")
+    assert r.status_code == 200 and "automated heuristic estimations" in r.text
+    r = c.get("/sitemap.xml")
+    assert r.status_code == 200 and "/sitemaps/0.xml" in r.text
+    assert c.get("/sitemaps/zz.xml").status_code == 404
+    assert c.get("/s/bad id!").status_code == 404
+
+
+def test_sql_held_back_pattern_matches_python():
+    # The SQL pattern must name every alternative the Python one does.
+    for word in ("x402", "ap2", "agent payments", "universal commerce protocol", "ucp",
+                 "agentic (commerce", "agent (commerce"):
+        assert word in P._HELD_BACK_SQL
+
+
+def test_sitemap_shard_503_until_built(monkeypatch):
+    monkeypatch.setattr(P, "_SITEMAP", {"at": 0.0, "shards": None, "busy": True})
+    assert P.sitemap_shard("a").status_code == 503
+    import time as _t
+    monkeypatch.setattr(P, "_SITEMAP", {"at": _t.monotonic(), "shards": {s: [] for s in P.SHARDS}, "busy": False})
+    P._SITEMAP["shards"]["a"] = ["abc"]
+    r = P.sitemap_shard("a")
+    assert r.status_code == 200 and b"/s/abc" in r.body

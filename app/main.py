@@ -123,6 +123,8 @@ app.include_router(clerk_webhook.router)
 # Public, crawlable surfaces (launch plan Phase 1): /s/{id}, /badge, sitemap, robots, llms.txt.
 from . import public_pages as _public_pages
 app.include_router(_public_pages.router)
+from . import mcp_endpoint as _mcp_endpoint  # public read-only MCP lookup at POST /mcp
+app.include_router(_mcp_endpoint.router)
 
 _STATIC = pathlib.Path(__file__).parent / "static"
 

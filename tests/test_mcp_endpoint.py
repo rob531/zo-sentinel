@@ -61,3 +61,9 @@ def test_http_route():
     assert c.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     assert c.post("/mcp", content=b"{bad").status_code == 400
     assert c.get("/mcp").status_code == 405
+
+
+def test_fu1651_hybrid_payload_discloses_method():
+    p = M.assessment_payload(_view(hybrid=True, tier="HIGH", model_version="v6c_x402_hybrid"))
+    assert p["status"] == "assessed" and p["scoring_method"] == "hybrid_model_plus_review"
+    assert "hybrid model-plus-review" in p["note"] and p["disclaimer"]

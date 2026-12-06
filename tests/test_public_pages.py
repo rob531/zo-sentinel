@@ -106,3 +106,14 @@ def test_sitemap_shard_503_until_built(monkeypatch):
     P._SITEMAP["shards"]["a"] = ["abc"]
     r = P.sitemap_shard("a")
     assert r.status_code == 200 and b"/s/abc" in r.body
+
+
+def test_fu1651_hybrid_rows_released_with_disclosure():
+    h = P.render_page(_view(held_back=False, hybrid=True, tier="HIGH", model_version="v6c_x402_hybrid"))
+    assert "hybrid model-plus-review scoring" in h and "Under recalibration" not in h
+    assert "automated heuristic estimations" in h  # disclaimer kept word for word
+    assert 'content="noindex' in h  # HIGH stays noindex
+    assert "v6c_x402_hybrid" in P.HYBRID_MODEL_VERSIONS
+    # a payments match that is NOT on the hybrid stays held back
+    h2 = P.render_page(_view(held_back=True, tier="HIGH"))
+    assert "Under recalibration" in h2 and "hybrid model-plus-review" not in h2

@@ -33,11 +33,11 @@ OTHER_SHA = "0ada3c0c7cfabc5ca17f985528c17697cb5d8013"
 
 
 def _health(status=200):
-    return (status, {"status": "ok", "app": "MCPRisky", "env": "prod"})
+    return (status, {"status": "ok", "app": "AssayMark", "env": "prod"})
 
 
 def _version(sha=SHA, status=200):
-    return (status, {"app": "MCPRisky", "env": "prod", "git_sha": sha, "db_reachable": True})
+    return (status, {"app": "AssayMark", "env": "prod", "git_sha": sha, "db_reachable": True})
 
 
 # The four active services that declare no router in real prod (FU-114). The
@@ -109,7 +109,7 @@ def test_unknown_git_sha_rejects():
 
 
 def test_missing_git_sha_field_rejects():
-    verdict, reasons = accept_gate.evaluate(_health(), (200, {"app": "MCPRisky"}), _spine(), SHA)
+    verdict, reasons = accept_gate.evaluate(_health(), (200, {"app": "AssayMark"}), _spine(), SHA)
     assert verdict == REJECT
     assert any("git_sha" in r for r in reasons)
 

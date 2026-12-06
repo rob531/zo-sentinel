@@ -3,21 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Threat intel — MCPRisky</title>
+<title>Threat intel — AssayMark</title>
 <meta name="description" content="Known vulnerabilities and threat-intel references for an MCP server — every claim with a verifiable source. Curated reports separated from bulk aggregator pulses. INSUFFICIENT when the surface is disabled, never a guess.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--dim:#a99cc7;--acc:#34e3ff;
-        --hi:#ff6f9a;--med:#ffd84a;--low:#5cf0a0}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.55;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.55;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800}
+  header h1{font-size:1.05rem;margin:0;font-weight:600}
   header h1 span{color:var(--acc)}
   header nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   header a{color:var(--acc);text-decoration:none}
@@ -25,7 +24,7 @@
   h2{margin:0 0 .25rem;font-size:1.1rem}.sub{color:var(--dim);margin:0 0 1rem;font-size:.84rem}
   input{background:#0d0a16;border:1px solid var(--line);color:var(--txt);
     border-radius:10px;padding:10px 12px;font-family:inherit;font-size:.88rem;width:100%;max-width:340px}
-  button{background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;color:#02141a;border-radius:8px;padding:10px 18px;font-family:inherit;font-weight:800;cursor:pointer}
+  button{background:var(--accent);border:0;color:var(--on-accent);border-radius:8px;padding:10px 18px;font-family:inherit;font-weight:600;cursor:pointer}
   :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
   #status{color:var(--dim);font-size:.84rem}
@@ -35,11 +34,11 @@
     padding:8px 10px;margin-top:8px;font-size:.82rem}
   .vuln a,.ref a{color:var(--acc);text-decoration:none;font-weight:700}
   .prov{color:var(--dim);font-size:.74rem;margin-top:3px}
-  .ref{border-left:3px solid var(--acc);background:rgba(52,227,255,.06);border-radius:6px;
+  .ref{border-left:3px solid var(--acc);background:rgba(157,184,255,.06);border-radius:6px;
     padding:8px 10px;margin-top:8px;font-size:.82rem}
   .ref.agg{border-left-color:var(--dim);opacity:.75}
-  .pill{padding:2px 9px;border-radius:99px;font-size:11px;font-weight:800;margin-left:6px}
-  .pill.curated{background:rgba(52,227,255,.15);color:var(--acc)}
+  .pill{padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;margin-left:6px}
+  .pill.curated{background:rgba(157,184,255,.15);color:var(--acc)}
   .pill.agg{background:rgba(169,156,199,.15);color:var(--dim)}
   .insufficient{color:var(--dim);font-style:italic}
   .clean{color:var(--low)}
@@ -47,7 +46,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Threat intel</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Threat intel</h1>
   <nav aria-label="Primary">
     <a href="/scan">Scan →</a>
     <a href="/perspectives">Perspectives →</a>
@@ -104,7 +103,7 @@ function refCard(t){
 }
 async function load(){
   const sid=$('sid').value.trim(); if(!sid){$('status').textContent='enter a server_id';return;}
-  $('status').textContent='// loading threat intel…'; $('out').innerHTML='';
+  $('status').textContent='loading threat intel…'; $('out').innerHTML='';
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(), INTEL_TIMEOUT_MS);
   try{

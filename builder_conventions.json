@@ -147,7 +147,14 @@
     {
       "id": "never_reference_firm_operational_data",
       "severity": "blocker",
-      "rule": "ZOMesh/Sentinel work stays within the MCP trust-intelligence domain. Never reference or integrate law-firm operational risk register, firm infrastructure, client matters, or work-Robin operational security concerns. Cross-reference targets for threat intel are always Sentinel-internal tables (mcp_server_registry, mcp_registry_facts), never the firm."
+      "rule": "ZOMesh/Sentinel work stays within the agent-protocol risk-intelligence domain (AssayMark: MCP, A2A, x402, AP2, UCP, AG-UI, ANP). Never reference or integrate law-firm operational risk register, firm infrastructure, client matters, or work-Robin operational security concerns. Cross-reference targets for threat intel are always Sentinel-internal tables (mcp_server_registry, mcp_registry_facts), never the firm."
+    },
+
+    {
+      "id": "brand_assaymark_copy",
+      "severity": "blocker",
+      "rule": "The product is AssayMark (renamed from MCPRisky 2026-12-05; brand source of truth app/brand/brand.json). Any generated page, template, string, PR title or report must say 'AssayMark', never 'MCPRisky'/'MCP Risky'; the hyphenated 'ai-assaymark' is only a domain/handle. Wordmark markup is Assay<span>Mark</span> with the cartouche mark; style via /static/tokens.css tokens (--accent #9DB8FF, --risk-*), no raw hex, glow or gradient buttons. Say 'agent protocol servers' unless the surface is MCP-specific. Promise measurement, never safety (no 'safe', 'certified', 'protected', 'guaranteed'). UNKNOWN renders 'Unassayed: not enough evidence yet'. Hostnames (mcprisky.io/.app) stay as-is until the domain cutover. Enforced by tests/test_brand_assaymark.py.",
+      "correct_example": "<title>Threat intel — AssayMark</title>\n<a class=\"logo\" href=\"/\"><svg class=\"am-mark\" ...></svg>Assay<span>Mark</span></a>"
     },
 
     {

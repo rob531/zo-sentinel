@@ -3,41 +3,41 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="MCPRisky">
-<meta property="og:title" content="MCPRisky -- is that MCP server risky?">
-<meta property="og:description" content="Automated risk intelligence for the Model Context Protocol. Hundreds of thousands of MCP servers scored across 7 risk axes. Know before you connect.">
+<meta property="og:site_name" content="AssayMark">
+<meta property="og:title" content="AssayMark: agent protocols, assayed">
+<meta property="og:description" content="Evidence-weighed risk scores for agent protocol servers: MCP, A2A, x402, AP2, UCP, AG-UI and ANP. Every server scored across 7 risk axes, with the evidence shown. Assayed, not assumed.">
 <meta property="og:url" content="https://ai-assaymark.ai/">
 <meta property="og:image" content="https://ai-assaymark.ai/static/media/mcprisky_200k_robot_still.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="720">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="MCPRisky -- is that MCP server risky?">
-<meta name="twitter:description" content="Automated risk intelligence for MCP. Hundreds of thousands of servers scored across 7 risk axes. Know before you connect.">
+<meta name="twitter:title" content="AssayMark: agent protocols, assayed">
+<meta name="twitter:description" content="Evidence-weighed risk scores for agent protocol servers (MCP, A2A, x402 and more), across 7 risk axes. Assayed, not assumed.">
 <meta name="twitter:image" content="https://ai-assaymark.ai/static/media/mcprisky_200k_robot_still.png">
-<title>MCPRisky — automated MCP risk intelligence</title>
+<title>AssayMark — agent protocols, assayed</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--bg2:#0e0a18;--panel:#13101f;--line:#2a2340;--txt:#efeaf8;--mut:#a99cc7;--cyan:#34e3ff;--acc:#34e3ff;--gold:#ecdcae}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.6;
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.6;
        display:flex;min-height:100vh;align-items:center;justify-content:center;
-       background:radial-gradient(800px 440px at 50% -20%,rgba(86,52,150,.18),transparent 60%),var(--bg) fixed}
+       background:var(--bg)}
   .card{max-width:580px;width:92%;background:#110d1d;padding:2rem;
-        border:1px solid var(--line);border-radius:16px;box-shadow:0 0 50px rgba(52,227,255,.06)}
-  h1{margin:.1rem 0 .15rem;font-size:1.8rem;letter-spacing:.5px} h1 span{color:var(--cyan);text-shadow:0 0 16px rgba(0,229,255,.55)}
+        border:1px solid var(--line);border-radius:16px}
+  h1{margin:.1rem 0 .15rem;font-size:1.8rem;letter-spacing:.5px} h1 span{color:var(--cyan)}
   .sub{color:var(--mut);margin-top:0;font-size:.9rem}
   .notice{background:#0d0a16;border:1px solid var(--line);border-radius:10px;padding:.95rem 1.05rem;font-size:.82rem;
           color:#cabfe0;max-height:200px;overflow:auto;margin:1.1rem 0}
   .notice b{color:var(--gold)}
   label{display:flex;gap:.55rem;align-items:flex-start;font-size:.86rem;cursor:pointer}
   input[type=checkbox]{margin-top:.2rem;accent-color:var(--cyan)}
-  button{margin-top:1.1rem;width:100%;padding:.85rem;background:linear-gradient(180deg,#1b9fb3,#0e7c8c);border:0;border-radius:10px;
-         color:#02141a;font-family:inherit;font-weight:800;font-size:1rem;cursor:pointer;letter-spacing:.4px}
-  button:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(.5)}
+  button{margin-top:1.1rem;width:100%;padding:.85rem;background:var(--accent);border:0;border-radius:10px;
+         color:var(--on-accent);font-family:inherit;font-weight:600;font-size:1rem;cursor:pointer;letter-spacing:.4px}
+  button:disabled{opacity:.4;cursor:not-allowed}
   :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   #clerk{margin-top:1.2rem} .muted{color:var(--mut);font-size:.8rem} a{color:var(--acc)} .hide{display:none}
   .toggle{margin-top:1rem;text-align:center;font-size:.82rem}
@@ -46,8 +46,8 @@
 </head>
 <body>
 <main class="card">
-  <h1>MCP<span>Risky</span></h1>
-  <p class="sub">// automated risk intelligence for the Model Context Protocol — <span id="scored-count" aria-live="polite" data-state="loading">__SCORED_COUNT__</span> servers scored</p>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span></h1>
+  <p class="sub">Assayed, not assumed. Evidence-weighed risk scores for agent protocol servers — <span id="scored-count" aria-live="polite" data-state="loading">__SCORED_COUNT__</span> servers scored</p>
 
   <div id="gate">
     <div class="notice">
@@ -58,7 +58,7 @@
       the service is provided "as is", without warranty. <a href="/disclaimer">Full disclaimer</a>.
     </div>
     <label><input type="checkbox" id="ack"> I acknowledge these are automated heuristic estimations, not statements of fact or security advice.</label>
-    <button id="go" disabled onclick="_fb('notice_ack');proceed()">ACKNOWLEDGE &amp; CONTINUE</button>
+    <button id="go" disabled onclick="_fb('notice_ack');proceed()">Acknowledge and continue</button>
   </div>
 
   <div id="clerk" class="hide">
@@ -86,13 +86,13 @@ function proceed(){
   document.cookie="consent_ack=1;path=/;max-age=2592000;samesite=lax";
   E('gate').classList.add('hide'); E('clerk').classList.remove('hide');
   if(CLERK_PK.indexOf("pk_")===0){ loadClerk(); }
-  else { E('fallback').innerHTML='// waitlist activates once the Clerk key is configured &nbsp;·&nbsp; <a href="/app">enter the lookup &rarr;</a>'; }
+  else { E('fallback').innerHTML='waitlist activates once the Clerk key is configured &nbsp;·&nbsp; <a href="/app">enter the lookup &rarr;</a>'; }
 }
 function clerkHost(pk){ try{ return atob(pk.split('_')[2]).replace(/\$+$/,''); }catch(e){ return ''; } }
 function loadClerk(){
   _fb('signin_start');
   const host=clerkHost(CLERK_PK);
-  if(!host){ E('fallback').textContent='// invalid publishable key'; return; }
+  if(!host){ E('fallback').textContent='invalid publishable key'; return; }
   const s=document.createElement('script');s.async=true;s.crossOrigin='anonymous';
   s.setAttribute('data-clerk-publishable-key',CLERK_PK);
   s.src='https://'+host+'/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
@@ -118,8 +118,8 @@ function loadClerk(){
       return false;
     };
     if(hasWait){ _showWaitlist(); } else { _showLogin(); }
-  }catch(e){ E('fallback').textContent='// auth failed to load: '+e.message; } });
-  s.addEventListener('error',()=>{ E('fallback').textContent='// could not reach Clerk ('+host+')'; });
+  }catch(e){ E('fallback').textContent='auth failed to load: '+e.message; } });
+  s.addEventListener('error',()=>{ E('fallback').textContent='could not reach Clerk ('+host+')'; });
   document.head.appendChild(s);
 }
 if(/(^|;\s*)consent_ack=1/.test(document.cookie) && CLERK_PK.indexOf("pk_")===0){ proceed(); }

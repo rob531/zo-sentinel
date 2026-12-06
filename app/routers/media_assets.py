@@ -31,3 +31,31 @@ def media_asset(filename: str):
         media_type=_TYPES[path.suffix.lower()],
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+# AssayMark brand assets (2026-12-05 rebrand): logo mark, unassayed mark, lockup,
+# favicon. Same allowlist discipline: only .svg files that ship in
+# app/static/brand, served as image/svg+xml, no listing, no traversal.
+_BRAND = pathlib.Path(__file__).resolve().parents[1] / "static" / "brand"
+
+
+def _brand_svg(filename: str) -> FileResponse:
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=404)
+    path = _BRAND / filename
+    if not path.is_file() or path.suffix.lower() != ".svg":
+        raise HTTPException(status_code=404)
+    return FileResponse(
+        path,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/static/brand/{filename}")
+def brand_asset(filename: str):
+    return _brand_svg(filename)
+
+
+@router.get("/favicon.svg")
+def favicon_svg():
+    return _brand_svg("favicon.svg")

@@ -109,7 +109,7 @@ def export_portfolio_csv(
     return Response(
         content=output.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="mcprisky_portfolio.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="assaymark_portfolio.csv"'},
     )
 
 

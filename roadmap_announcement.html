@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Roadmap — MCPRisky</title>
-<meta name="description" content="MCPRisky roadmap: automated risk scoring across the MCP ecosystem; Perspectives and grounded Ask search now; explainable verdicts, freshness SLAs and signed scorecards ahead.">
+<title>Roadmap — AssayMark</title>
+<meta name="description" content="AssayMark roadmap: evidence-weighed risk scoring across agent protocols (MCP, A2A, x402 and more); Perspectives and grounded Ask search now; explainable verdicts, freshness SLAs and signed scorecards ahead.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/chrome.css">
 <style>
-  :root{--bg:#08060e;--panel:#110d1d;--line:#2a2340;--txt:#efeaf8;--dim:#a99cc7;--acc:#34e3ff;--ok:#5cf0a0}
   *{box-sizing:border-box}
-  body{margin:0;color:var(--txt);font-family:'JetBrains Mono','Courier New',monospace;font-size:14px;line-height:1.6;
-       background:radial-gradient(900px 460px at 80% -28%,rgba(86,52,150,.16),transparent 62%),var(--bg) fixed}
+  body{margin:0;color:var(--txt);font-family:var(--font-ui);font-size:14px;line-height:1.6;
+       background:var(--bg)}
   header{padding:.75rem 1.3rem;border-bottom:1px solid var(--line);background:#0b0814;display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
-  header h1{font-size:1.05rem;margin:0;font-weight:800}
+  header h1{font-size:1.05rem;margin:0;font-weight:600}
   header h1 span{color:var(--acc)}
   header nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-left:auto;font-size:.84rem}
   header a{color:var(--acc);text-decoration:none}
@@ -28,7 +28,7 @@
   .phase h3{margin:0 0 6px;font-size:.96rem}
   .tag{font-size:11px;font-weight:700;border-radius:99px;padding:2px 10px;margin-left:8px;vertical-align:middle}
   .tag.live{background:rgba(92,240,160,.15);color:var(--ok)}
-  .tag.next{background:rgba(52,227,255,.15);color:var(--acc)}
+  .tag.next{background:rgba(157,184,255,.15);color:var(--acc)}
   .tag.ahead{background:rgba(169,156,199,.15);color:var(--dim)}
   p.dim{color:var(--dim)}
   ul{margin:6px 0 0 18px;padding:0}li{margin:4px 0;font-size:.88rem}
@@ -37,7 +37,7 @@
 </head>
 <body>
 <header>
-  <h1>MCP<span>Risky</span> · Roadmap</h1>
+  <h1><svg class="am-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H24L28 8V24L24 28H8L4 24V8Z"/><path d="M10 20H22"/><path d="M11 20L16 10L21 20"/></svg>Assay<span>Mark</span> · Roadmap</h1>
   <nav aria-label="Primary">
     <a href="/perspectives">Perspectives</a>
     <a href="/ask">Ask</a>
@@ -47,7 +47,7 @@
 </header>
 <main>
   <h2>A foundation, not just a lookup</h2>
-  <p class="dim">MCPRisky scores the Model Context Protocol server ecosystem —
+  <p class="dim">AssayMark scores agent protocol servers (MCP, A2A, x402, AP2, UCP, AG-UI and ANP) —
   <span id="roadmap-scored-count" aria-live="polite">loading live registry count…</span> across seven risk axes (auth strength, capability
   breadth, data sensitivity, network egress, maintainer trust, exploit surface,
   overall risk) with trust-gating so established, official publishers aren't
@@ -76,7 +76,7 @@
   </div>
 
   <div class="phase done">
-    <h3>v2 (preview) — Ask MCPRisky <span class="tag live">LIVE</span></h3>
+    <h3>v2 (preview) — Ask AssayMark <span class="tag live">LIVE</span></h3>
     <ul>
       <li>Free-text questions over the scored corpus with mandatory citations —
           every answer names the registry rows it stands on</li>

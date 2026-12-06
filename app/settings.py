@@ -8,7 +8,7 @@ import os
 
 
 class Settings:
-    APP_NAME = "MCPRisky"
+    APP_NAME = "AssayMark"
     ENV = os.environ.get("APP_ENV", "dev")
 
     # Auth / JWT -- APP_JWT_SECRET MUST be set in any non-dev deploy.

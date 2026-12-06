@@ -130,3 +130,7 @@ census of the Dockerfile COPY set finds the two fixed routes clean, and 10 live 
 Fly-bound code (6 mounted root routers, 4 services/active packages) plus 1 dead constant; the row now lists them
 and splits the C3 and C4 steps. No code change.
 Routes: none
+
+## 2026-12-05T23:58Z
+AssayMark rebrand v3: brand.json source of truth, tokens v3 (accent #9DB8FF), hallmark cartouche logo + favicon (Argon BRAND-ASSAYMARK-R1), wordmark/titles on 10 pages, heuristics disclaimer kept and widened to all scored protocols, Brand section in both directive generators, builder convention + frontend recipe rule, publisher brand_blocked gate, tests/test_brand_assaymark.py.
+Routes: /static/brand/{file}, /favicon.svg

@@ -465,12 +465,31 @@ _VANITY_SUFFIXES = tuple(d for d in _ALL_HOSTED_DOMAINS if d != _CANONICAL_HOST)
 _NEVER_REDIRECT_PREFIXES = ("/webhooks/",)
 
 
+def _is_browser_navigation(request) -> bool:
+    """Only a person's page load is canonicalised (AssayMark cutover, 2026-12-05).
+
+    The software factory, probes, API-key customers and MCP clients call the old
+    hosts with urllib / requests / curl / PowerShell. A redirect breaks them in
+    ways that are silent: urllib will not follow a 308 on POST, requests drops the
+    Authorization header on a cross-host redirect (-> 401 on /api/admin/*), curl
+    without -L stops at the 301, and many MCP clients follow nothing. Those clients
+    never ask for text/html, so they are SERVED on every hosted domain -- the same
+    app, the same auth -- and the cutover cannot break them. Browsers and crawlers
+    send `Accept: text/html` on a navigation and still get the 301 (SEO and the
+    address bar move to the canonical host).
+    """
+    if request.method not in ("GET", "HEAD"):
+        return False
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
 @app.middleware("http")
 async def _vanity_redirect(request, call_next):
     host = (request.headers.get("host") or "").split(":")[0].lower()
     path = request.url.path
     if (host and host != _CANONICAL_HOST and host.endswith(_VANITY_SUFFIXES)
-            and not path.startswith(_NEVER_REDIRECT_PREFIXES)):
+            and not path.startswith(_NEVER_REDIRECT_PREFIXES)
+            and _is_browser_navigation(request)):
         target = f"https://{_CANONICAL_HOST}{path}"
         if request.url.query:
             target += "?" + request.url.query

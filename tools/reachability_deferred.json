@@ -1,32 +1,176 @@
 {
   "deferred": {
-    "api_key_manager": "auto-declared by the publisher for autonomous build 'api_key_manager.py|2026-07-25T17:55:23.577670+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "audit_log_api": "auto-declared by the publisher for autonomous build 'audit_log_api.py|2026-07-23T19:44:50.139504+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "audit_log_export_api": "auto-declared by the publisher for autonomous build 'audit_log_export_api.py|2026-07-22T04:30:54.661192+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "audit_log_query_api": "auto-declared by the publisher for autonomous build 'audit_log_query_api.py|2026-07-24T16:39:24.934049+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "cve_facet_compile_service_enhanced_router": "auto-declared by the publisher for autonomous build 'cve_facet_compile_service_enhanced_router.py|2026-07-25T13:17:56.977488+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "cve_facet_compile_wiring_v3": "auto-declared by the publisher for autonomous build 'cve_facet_compile_wiring_v3.py|2026-07-22T21:09:17.617845+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
+    "api_key_manager": {
+      "reason": "auto-declared by the publisher for autonomous build 'api_key_manager.py|2026-07-25T17:55:23.577670+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 127d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 127
+    },
+    "audit_log_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'audit_log_api.py|2026-07-23T19:44:50.139504+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
+    "audit_log_export_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'audit_log_export_api.py|2026-07-22T04:30:54.661192+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
+    "audit_log_query_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'audit_log_query_api.py|2026-07-24T16:39:24.934049+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 128d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 128
+    },
+    "cve_facet_compile_service_enhanced_router": {
+      "reason": "auto-declared by the publisher for autonomous build 'cve_facet_compile_service_enhanced_router.py|2026-07-25T13:17:56.977488+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 127d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 127
+    },
+    "cve_facet_compile_wiring_v3": {
+      "reason": "auto-declared by the publisher for autonomous build 'cve_facet_compile_wiring_v3.py|2026-07-22T21:09:17.617845+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
     "deferred_router_ledger_report": "re-deferred by #4004 G4 triage 2026-10-23: casing-fix exposed a schema-hallucinated build (pre-#3235, 2026-07-22..25) that references columns absent from app.models with no faithful mapping (McpServerRegistry.is_mounted/.last_heartbeat). Routed to the #4079 grounded re-emission path -- re-emit against the real schema or delete; do NOT mount as-is.",
     "deferred_router_triage_report": "re-deferred by #4004 G4 triage 2026-10-23: casing-fix exposed a schema-hallucinated build (pre-#3235, 2026-07-22..25) that references columns absent from app.models with no faithful mapping (McpServerRegistry.status/.last_checked/.deferral_reason). Routed to the #4079 grounded re-emission path -- re-emit against the real schema or delete; do NOT mount as-is.",
-    "perspective_events_feed_api": "auto-declared by the publisher for autonomous build 'perspective_events_feed_api.py|2026-07-23T19:54:50.201190+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "propose_directive_outcome_log": "auto-declared by the publisher for autonomous build 'FU-068 backfill: published before the fix reached the runtime': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "registry_growth_report_generator": "auto-declared by the publisher for autonomous build 'registry_growth_report_generator.py|2026-08-10T04:39:43.550839+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "registry_ingest_anomaly_report": "auto-declared by the publisher for autonomous build 'registry_ingest_anomaly_report.py|2026-07-24T14:00:54.062710+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "risk_tier_alert_router": "auto-declared by the publisher for autonomous build 'risk_tier_alert_router.py|2026-07-24T03:40:01.509533+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "risk_tier_change_dashboard": "auto-declared by the publisher for autonomous build 'risk_tier_change_dashboard.py|2026-07-25T09:53:04.521316+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "risk_tier_thresholds_api": "auto-declared by the publisher for autonomous build 'risk_tier_thresholds_api.py|2026-07-22T21:45:45.338193+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "risk_tier_trend_api": "auto-declared by the publisher for autonomous build 'risk_tier_trend_api.py|2026-07-21T22:37:36.163917+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "score_results_push_consumer": "auto-declared by the publisher for autonomous build 'score_results_push_consumer.py|2026-07-24T10:00:02.916020+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "sentinel_external_api_router": "auto-declared by the publisher for autonomous build 'sentinel_external_api_router.py|2026-07-22T23:43:22.963073+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "server_cve_exposure_summary_api": "auto-declared by the publisher for autonomous build 'server_cve_exposure_summary_api.py|2026-07-22T02:48:48.265874+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "server_full_scorecard_api": "auto-declared by the publisher for autonomous build 'server_full_scorecard_api.py|2026-07-22T11:22:21.839885+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "server_risk_detail_api": "auto-declared by the publisher for autonomous build 'server_risk_detail_api.py|2026-07-23T16:15:07.756986+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "server_submission_api": "auto-declared by the publisher for autonomous build 'server_submission_api.py|2026-07-23T15:39:51.853301+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
+    "perspective_events_feed_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'perspective_events_feed_api.py|2026-07-23T19:54:50.201190+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
+    "propose_directive_outcome_log": {
+      "reason": "auto-declared by the publisher for autonomous build 'FU-068 backfill: published before the fix reached the runtime': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged undated; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": null
+    },
+    "registry_growth_report_generator": {
+      "reason": "auto-declared by the publisher for autonomous build 'registry_growth_report_generator.py|2026-08-10T04:39:43.550839+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 111d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 111
+    },
+    "registry_ingest_anomaly_report": {
+      "reason": "auto-declared by the publisher for autonomous build 'registry_ingest_anomaly_report.py|2026-07-24T14:00:54.062710+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 128d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 128
+    },
+    "risk_tier_alert_router": {
+      "reason": "auto-declared by the publisher for autonomous build 'risk_tier_alert_router.py|2026-07-24T03:40:01.509533+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 128d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 128
+    },
+    "risk_tier_change_dashboard": {
+      "reason": "auto-declared by the publisher for autonomous build 'risk_tier_change_dashboard.py|2026-07-25T09:53:04.521316+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 127d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 127
+    },
+    "risk_tier_thresholds_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'risk_tier_thresholds_api.py|2026-07-22T21:45:45.338193+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
+    "risk_tier_trend_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'risk_tier_trend_api.py|2026-07-21T22:37:36.163917+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 131d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 131
+    },
+    "score_results_push_consumer": {
+      "reason": "auto-declared by the publisher for autonomous build 'score_results_push_consumer.py|2026-07-24T10:00:02.916020+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 128d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 128
+    },
+    "sentinel_external_api_router": {
+      "reason": "auto-declared by the publisher for autonomous build 'sentinel_external_api_router.py|2026-07-22T23:43:22.963073+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
+    "server_cve_exposure_summary_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'server_cve_exposure_summary_api.py|2026-07-22T02:48:48.265874+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
+    "server_full_scorecard_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'server_full_scorecard_api.py|2026-07-22T11:22:21.839885+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 130d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 130
+    },
+    "server_risk_detail_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'server_risk_detail_api.py|2026-07-23T16:15:07.756986+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
+    "server_submission_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'server_submission_api.py|2026-07-23T15:39:51.853301+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
     "service_extraction_candidate_report_api": "re-deferred by #4004 G4 triage 2026-10-23: casing-fix exposed a schema-hallucinated build (pre-#3235, 2026-07-22..25) that references columns absent from app.models with no faithful mapping (McpServerRegistry.hostname/.ip_address (only url exists), McpLlmAxisScore.score, and a non-existent llm_axis_scores relationship). Routed to the #4079 grounded re-emission path -- re-emit against the real schema or delete; do NOT mount as-is.",
-    "service_health_api": "auto-declared by the publisher for autonomous build 'service_health_api.py|2026-07-23T21:11:55.906285+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "verdict_breakdown_router": "auto-declared by the publisher for autonomous build 'verdict_breakdown_router.py|2026-07-23T19:10:18.289687+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "verdict_router_health_check": "auto-declared by the publisher for autonomous build 'verdict_router_health_check.py|2026-07-24T02:19:40.573257+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted.",
-    "verified_cves_api": "auto-declared by the publisher for autonomous build 'verified_cves_api.py|2026-07-23T14:51:52.046919+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted."
+    "service_health_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'service_health_api.py|2026-07-23T21:11:55.906285+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
+    "verdict_breakdown_router": {
+      "reason": "auto-declared by the publisher for autonomous build 'verdict_breakdown_router.py|2026-07-23T19:10:18.289687+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    },
+    "verdict_router_health_check": {
+      "reason": "auto-declared by the publisher for autonomous build 'verdict_router_health_check.py|2026-07-24T02:19:40.573257+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 128d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 128
+    },
+    "verified_cves_api": {
+      "reason": "auto-declared by the publisher for autonomous build 'verified_cves_api.py|2026-07-23T14:51:52.046919+00:00': the builder cannot mount its own module (module_from_exemplar lane guard), so this router is unmounted pending the mount-lane review. Remove this entry when it is mounted or deleted. [DORMANT 2026-11-28 #16324: aged 129d; parked while ZoStagingDrain promoter frozen (chairman ruling 2026-11-28); restore to active deferral when valve armed]",
+      "dormant": true,
+      "parked_on": "2026-11-28",
+      "parked_by": "chairman ruling issue #16324",
+      "aged_days": 129
+    }
   },
   "note": "Routers a PR chose NOT to mount, each with a one-line reason. Created 2026-07-21 by CofC ruling as the escape hatch that makes --enforce satisfiable: the builder is structurally incapable of mounting (module_from_exemplar lane guard + edit-class output_file:null no-ops 4 of 6 gates), so without this the ratchet would be an unsatisfiable predicate and ~15 builder PRs/day would go red for a rule none could comply with. Declaring is not mounting -- a deferred module still counts in orphan_count and the census stays truthful; the declaration only buys headroom against the ratchet. RULES: (1) every entry needs a non-empty reason, (2) remove the entry the moment the module is mounted or deleted -- a stale deferral fails the gate because it silently inflates headroom, (3) >40 active deferrals is a documented REOPEN TRIGGER for the council, not a number to raise. Format: {\"module_stem\": \"reason\"} or {\"module_stem\": {\"reason\": \"...\", \"date\": \"YYYY-MM-DD\"}}."
 }

@@ -12,10 +12,13 @@ learned.
 """
 from __future__ import annotations
 
+import operator
 import re
-from typing import Dict, List, Tuple
+from functools import reduce
+import math
+from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import AskCorpusDoc
@@ -80,23 +83,77 @@ def expand_query(query: str) -> List[str]:
     return sorted(set(out))
 
 
-def score_doc(query_terms: List[str], terms: Dict[str, List[str]]) -> tuple:
+def score_doc(query_terms: List[str], terms: Dict[str, List[str]],
+              term_weights: Optional[Dict[str, float]] = None) -> tuple:
     """(score, provenance). Weighted overlap between query terms and each
-    field's term set."""
+    field's term set. term_weights (optional, default 1.0 per term) scales each
+    query term's contribution -- retrieve() passes candidate-pool rarity
+    weights; omitted, the score is exactly the historical flat overlap."""
     score = 0.0
     matched_fields: List[str] = []
     matched_terms: List[str] = []
     qset = set(query_terms)
+    tw = term_weights or {}
     for field, weight in FIELD_WEIGHTS.items():
         hits = qset & set(terms.get(field, []))
         if hits:
             # digit-only tokens (years, bare numbers) are weak evidence: half
             # weight, so they can support a match but never carry one alone.
-            score += weight * sum(0.5 if t.isdigit() else 1.0 for t in hits)
+            score += weight * sum((0.5 if t.isdigit() else 1.0) * tw.get(t, 1.0)
+                                  for t in hits)
             matched_fields.append(field)
             matched_terms.extend(sorted(hits))
     return score, {"matched_fields": matched_fields,
                    "matched_terms": sorted(set(matched_terms))}
+
+
+WEIGHT_MIN, WEIGHT_MAX = 0.5, 2.0
+
+
+def pool_term_weights(query_terms: List[str],
+                      pool_terms: List[Dict[str, List[str]]]) -> Dict[str, float]:
+    """Rarity weight per query term, from the candidate pool itself (no index,
+    no schema, no network). idf(t) = ln(1 + P / (1 + df_pool(t))), then divided
+    by the mean idf over the query's terms so the mean weight is 1.0: a query
+    whose terms are all equally common scores exactly as before (MIN_SCORE keeps
+    its meaning), and only the RELATIVE weight of rare vs ubiquitous terms moves.
+
+    Why (Run-5 recall diagnosis, 2026-12-01): every golden target was already
+    inside the CANDIDATE_LIMIT pool, but flat overlap gave 'mcp' (in ~575k of
+    ~625k rows) the same weight as the one token that names the target
+    ('abhiz123', df=5), so thousands of docs tied and server_id order chose the
+    top-k. Degenerate inputs: an empty pool or no query terms -> {} (flat)."""
+    qset = sorted(set(query_terms))
+    n = len(pool_terms)
+    if not qset or n == 0:
+        return {}
+    df = {t: 0 for t in qset}
+    for terms in pool_terms:
+        present = set()
+        for vals in (terms or {}).values():
+            present.update(vals)
+        for t in qset:
+            if t in present:
+                df[t] += 1
+    # Only terms that occur in the pool can score, so only they set the scale:
+    # an absent synonym/typo (df=0) must not inflate the mean and deflate every
+    # real term (red-team finding: "github server insecure" fell below MIN_SCORE).
+    present = [t for t in qset if df[t] > 0]
+    if not present:
+        return {}
+    idf = {t: math.log(1.0 + n / (1.0 + df[t])) for t in present}
+    mean = sum(idf.values()) / len(idf)
+    if mean <= 0:
+        return {}
+    # Clamp to [WEIGHT_MIN, WEIGHT_MAX]: a ubiquitous term keeps at least half
+    # its flat weight, a rare one at most double -- bounded re-ranking.
+    return {t: min(WEIGHT_MAX, max(WEIGHT_MIN, idf[t] / mean)) for t in present}
+
+
+def _like_escape(tok: str) -> str:
+    """Escape LIKE metacharacters so a corpus term with a literal '_' (e.g.
+    auth_strength, network_egress) matches literally, not as a wildcard."""
+    return tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
@@ -106,15 +163,47 @@ def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     Identifier semantics: identifier-shaped tokens (CVE-..., GHSA-...) match
     ONLY as exact snippet substrings; their fragments never enter generic term
     scoring. A pure-identifier query with no exact match returns [] -> the
-    caller answers INSUFFICIENT instead of year-fragment garbage."""
+    caller answers INSUFFICIENT instead of year-fragment garbage.
+
+    Relevance pre-filter (recall fix): a doc can only score > 0 if one of its
+    query terms, or a query identifier, appears in its snippet -- every token in
+    doc.terms is, by build_doc construction, also a token of doc.snippet, so
+    `snippet ILIKE %needle%` OR-ed over the query needles is a provable SUPERSET
+    of the scoring-positive docs. The pre-filter runs BEFORE the CANDIDATE_LIMIT
+    bound: previously `select(...).limit(CANDIDATE_LIMIT)` scored an arbitrary
+    physical-order slice, so once the corpus outgrew CANDIDATE_LIMIT the golden
+    targets fell outside the slice and recall_at_10 collapsed to 0.0 (P6
+    tripwire). The bound is retained as a safety cap.
+
+    Ubiquitous-term saturation (recall fix, part 2): a flat OR over needles plus
+    an arbitrary ORDER BY still drops multi-term targets -- the golden queries
+    all contain ubiquitous words ('mcp', 'server') that OR-match a large
+    fraction of this MCP-server corpus, so a position-ordered LIMIT truncates to
+    the wrong rows before the real target. The candidates are therefore ordered
+    by needle-MATCH-COUNT descending (then server_id for determinism): a doc
+    matching more of the query's needles -- which, by score_doc's weighted
+    overlap, is what actually scores high -- is preferred into the capped slice,
+    so a specific multi-term target survives above the generic single-term
+    crowd. (A pg_trgm/tsvector index on snippet is the eventual throughput fix;
+    this ordering is the correct index-free candidate selection.)"""
     idents, stripped = extract_identifiers(query)
     q_terms = expand_query(stripped)
     if not q_terms and not idents:
         return []
+    needles = sorted(set(q_terms) | set(idents))
+    clauses = [AskCorpusDoc.snippet.ilike(f"%{_like_escape(n)}%", escape="\\")
+               for n in needles]
+    match_count = reduce(operator.add,
+                         (case((c, 1), else_=0) for c in clauses))
+    stmt = (select(AskCorpusDoc).where(or_(*clauses))
+            .order_by(match_count.desc(), AskCorpusDoc.server_id)
+            .limit(CANDIDATE_LIMIT))
+    docs = list(db.execute(stmt).scalars())
+    weights = pool_term_weights(q_terms, [d.terms or {} for d in docs])
     hits: List[dict] = []
-    for doc in db.execute(select(AskCorpusDoc).limit(CANDIDATE_LIMIT)).scalars():
+    for doc in docs:
         snippet_l = (doc.snippet or "").lower()
-        s, prov = score_doc(q_terms, doc.terms or {})
+        s, prov = score_doc(q_terms, doc.terms or {}, weights)
         matched_ids = [i for i in idents if i in snippet_l]
         if matched_ids:
             s += IDENTIFIER_MATCH_SCORE * len(matched_ids)
@@ -185,4 +274,40 @@ if __name__ == "__main__":
     # mixed query: identifier + generic terms still works, id-doc first
     hits = retrieve(s, "CVE-2025-49596 inspector")
     assert hits[0]["server_id"] == "vuln1"
+
+    # RARITY (Run-5 recall diagnosis). Pole B: under flat overlap, a doc naming
+    # the rare target token ties the ubiquitous-term crowd and loses on
+    # server_id order. Pole A: pool rarity weights put it first.
+    s2 = sessionmaker(bind=create_engine("sqlite://"))()
+    Base.metadata.create_all(s2.get_bind())
+    crowd = [AskCorpusDoc(server_id="a%03d" % i, snippet="todoist mcp server tasks",
+                          terms={"name": ["todoist", "mcp", "server"], "verdict": [],
+                                 "axes": [], "desc": ["tasks"]}) for i in range(40)]
+    target = AskCorpusDoc(server_id="zzz_target", snippet="abhiz123 todoist mcp server",
+                          terms={"name": ["abhiz123", "mcp"], "verdict": [],
+                                 "axes": [], "desc": ["todoist", "server"]})
+    s2.add_all(crowd + [target])
+    s2.commit()
+    q = "abhiz123 todoist mcp server"
+    qt = expand_query(q)
+    flat = sorted(((-score_doc(qt, d.terms)[0], d.server_id) for d in crowd + [target]))
+    assert flat[0][1] != "zzz_target", "pole B: flat overlap must lose the rare target"
+    assert retrieve(s2, q)[0]["server_id"] == "zzz_target", "pole A: rarity must win"
+    # homogeneous query (all terms equally common) scores exactly as before
+    w = pool_term_weights(["mcp", "server"], [{"name": ["mcp", "server"]}] * 5)
+    assert all(abs(v - 1.0) < 1e-9 for v in w.values()), w
+    # red-team regression: an absent synonym (df=0) must not deflate real terms
+    pool = [{"name": ["github", "server"]}] * 200
+    for extra in ("insecure", "authentication", "maintainer", "sensitive", "weak"):
+        qx = expand_query("github server " + extra)
+        sx, _ = score_doc(qx, pool[0], pool_term_weights(qx, pool))
+        assert sx == 8.0 and sx >= MIN_SCORE, (extra, sx)
+    # bounded: every weight within [WEIGHT_MIN, WEIGHT_MAX]
+    wb = pool_term_weights(["mcp", "abhiz123"],
+                           [{"name": ["mcp"]}] * 4999 + [{"name": ["mcp", "abhiz123"]}])
+    assert WEIGHT_MIN <= min(wb.values()) and max(wb.values()) <= WEIGHT_MAX, wb
+    # degenerate inputs -> flat weights, never a crash or a fabricated boost
+    assert pool_term_weights([], [{"name": ["x"]}]) == {}
+    assert pool_term_weights(["x"], []) == {}
+    assert score_doc(["mcp"], {"name": ["mcp"]}, {}) == score_doc(["mcp"], {"name": ["mcp"]})
     print("PASS")

@@ -25,14 +25,19 @@ from jwt import PyJWKClient
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
-from sqlalchemy import select, or_, and_, func, text
+from sqlalchemy import select, or_, and_, func, text, exists
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from trust_gating_override import trust_gate
+from serving_model_allowlist import serving_model_allowlist
 
-WRITE_SERVICE = "http://127.0.0.1:8772"
+import logging
+
+_audit_log = logging.getLogger("zo.audit.trust_gating")
 
 router = APIRouter(prefix="/api", tags=["verdict"])
 
@@ -57,7 +62,7 @@ def _clerk_host() -> str:
         return ""
 
 
-_CLERK_ISS = f"https://{_clerk_host()}" if _clerk_host() else ""
+_CLERK_ISS = f"https://{_clerk_host()}" if _CLERK_PK and _clerk_host() else ""
 _jwks: Optional[PyJWKClient] = None
 
 
@@ -186,6 +191,10 @@ class Verdict(BaseModel):
     server_id: str
     name: Optional[str] = None
     url: Optional[str] = None
+    registry_source: Optional[str] = None
+    description: Optional[str] = None
+    status: str = "scored"                         # "scored" | "unassessed"
+    scored_at: Optional[str] = None
     model_version: Optional[str] = None
     axes: Dict[str, AxisScore]
     model_overall_risk: Optional[str] = None       # raw model overall_risk label
@@ -199,11 +208,23 @@ class Verdict(BaseModel):
 
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
-    row = db.execute(
+    # SERVING-READ HAZARD (POSTMORTEM_20261030): picking the latest model_version by
+    # scored_at alone lets any off-allowlist current-timestamp write (a partial-axis
+    # probe, an experimental model_version, a v6 rescore) hijack the served verdict for
+    # this server. When the operator has armed the serving allowlist, restrict to rows
+    # whose model_version is on it BEFORE picking latest, so an off-allowlist write can
+    # never be served on timestamp alone. DEFAULT OFF (allowlist is None) -> the filter
+    # is NOT applied and this read is byte-for-byte the prior newest-scored_at behavior.
+    # Mirrors axis_scores_query_api.get_server_axis_summary; see serving_model_allowlist.py.
+    allowlist = serving_model_allowlist()
+    q = (
         select(McpLlmAxisScore.model_version)
         .where(McpLlmAxisScore.server_id == server_id)
-        .order_by(McpLlmAxisScore.scored_at.desc())
-        .limit(1)
+    )
+    if allowlist is not None:
+        q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
+    row = db.execute(
+        q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
     ).first()
     return row[0] if row else None
 
@@ -212,10 +233,33 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
 def get_verdict(server_id: str, db: Session = Depends(get_session),
                 principal: Principal = Depends(get_principal)) -> Verdict:
     """Per-server verdict = its 7 axis rows for the latest model_version, with the
-    trust-gating override applied to the published overall_risk."""
+    trust-gating override applied to the published overall_risk. If a server exists
+    in mcp_server_registry without scores yet, return an explicit unassessed payload
+    instead of HTTP 404."""
     mv = _latest_model_version(db, server_id)
+    reg = db.get(McpServerRegistry, server_id)
     if mv is None:
-        raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+        if reg is None:
+            raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+        return Verdict(
+            server_id=server_id,
+            name=reg.name,
+            url=reg.url,
+            registry_source=reg.registry_source,
+            description=reg.description,
+            status="unassessed",
+            scored_at=(reg.last_assessed.isoformat() if reg.last_assessed else None),
+            model_version=None,
+            axes={},
+            model_overall_risk=None,
+            published_overall_risk="UNASSESSED",
+            trusted_override=False,
+            override_reason=None,
+            trusted=False,
+            trust_basis=None,
+            masquerade_flag=False,
+            display_label="Queued for automated 7-axis assessment",
+        )
     charge_lookup(db, principal)   # opening a server's breakdown counts as a lookup
 
     rows = db.execute(
@@ -225,9 +269,12 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         )
     ).scalars().all()
 
-    reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
+    scored_ts = max((r.scored_at for r in rows if r.scored_at), default=None)
+    scored_at = scored_ts.isoformat() if scored_ts else (
+        reg.last_assessed.isoformat() if reg and reg.last_assessed else None
+    )
 
     axes: Dict[str, AxisScore] = {}
     labels: Dict[str, str] = {}
@@ -247,55 +294,42 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     trusted_override = bool(gate.get("trusted")) or bool(gate.get("masquerade_flag"))
     override_reason = trust_basis if trusted_override else None
 
-    # Audit: log override application to write_service (fire-and-forget).
-    #
-    # This wrote to `trust_gating_audit_log`, a table that exists on no plane --
-    # not on the bus, not as a __tablename__, in no migration, and nothing in
-    # the tree ever created it. The write is fire-and-forget inside a bare
-    # `except: pass`, so every trust-gate override since this code landed was
-    # audited into nothing, silently. An audit trail that cannot fail loudly is
-    # the one kind of code where a swallowed exception is worst. Refs #4080.
-    #
-    # The bus has exactly one audit table, `audit_log`, and it is shaped for
-    # precisely this: an actor, an action, a target server, and a details_json
-    # for the payload-shaped remainder. That is the intended referent.
     if trusted_override:
+        # GR-29 (2026-11-27): this was a fire-and-forget POST of an audit_log INSERT to
+        # the factory write_service on 127.0.0.1:8772 -- not in the Fly image, so every
+        # trust-gating override went unrecorded behind a bare `except: pass`. Postgres
+        # has no audit_log table; the override is now a structured log line, which Fly
+        # keeps, instead of a write to a plane this process cannot reach.
         try:
-            requests.post(
-                f"{WRITE_SERVICE}/execute",
-                json={
-                    "sql": (
-                        "INSERT INTO audit_log "
-                        "(event_type, actor, action, target_server_id, "
-                        " details_json, outcome, timestamp) "
-                        "VALUES ('trust_gating', 'verdict_breakdown_api', "
-                        " :action, :sid, :details, 'applied', now())"
-                    ),
-                    "params": {
-                        "action": ("masquerade_flagged" if masquerade_flag
-                                   else "trusted_cap_applied"),
-                        "sid": server_id,
-                        "details": json.dumps({
-                            "url": url,
-                            "name": name,
-                            "trusted": trusted,
-                            "trust_basis": trust_basis,
-                            "masquerade_flag": masquerade_flag,
-                            "model_overall_risk": (gate.get("original_overall_risk")
-                                                   or labels.get("overall_risk")),
-                            "published_overall_risk": (gate.get("published_overall_risk")
-                                                       or labels.get("overall_risk")),
-                        }),
-                    },
-                    "wait": False,
-                },
-                timeout=5,
-            )
+            _audit_log.info("trust_gating %s", json.dumps({
+                "event_type": "trust_gating",
+                "actor": "verdict_breakdown_api",
+                "action": "masquerade_flagged" if masquerade_flag else "trusted_cap_applied",
+                "target_server_id": server_id,
+                "outcome": "applied",
+                "url": url,
+                "name": name,
+                "verified_basis": bool(trust_basis),  # == gate["trusted"]
+                "trust_basis": trust_basis,
+                "masquerade_flag": masquerade_flag,
+                "model_overall_risk": (gate.get("original_overall_risk")
+                                       or labels.get("overall_risk")),
+                "published_overall_risk": (gate.get("published_overall_risk")
+                                           or labels.get("overall_risk")),
+            }, default=str))
         except Exception:
-            pass  # never fail the request on audit write failure
+            pass  # never fail the request on an audit-log failure
 
     return Verdict(
-        server_id=server_id, name=name, url=url, model_version=mv, axes=axes,
+        server_id=server_id,
+        name=name,
+        url=url,
+        registry_source=(reg.registry_source if reg else None),
+        description=(reg.description if reg else None),
+        status="scored",
+        scored_at=scored_at,
+        model_version=mv,
+        axes=axes,
         model_overall_risk=gate.get("original_overall_risk") or labels.get("overall_risk"),
         published_overall_risk=gate.get("published_overall_risk") or labels.get("overall_risk"),
         trusted_override=trusted_override,
@@ -312,23 +346,48 @@ class SubmitMCP(BaseModel):
     name: Optional[str] = None
 
 
+def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
+    """Batch registry rows -> search-result dicts in O(1) queries (eliminates N+1)."""
+    if not rows:
+        return []
+    if not reveal:
+        return [{"server_id": r.server_id, "name": r.name, "url": r.url,
+                 "registry_source": r.registry_source,
+                 "published_overall_risk": None, "trusted": None, "hidden": True}
+                for r in rows]
+    sids = [r.server_id for r in rows]
+    score_rows = db.execute(
+        select(
+            McpLlmAxisScore.server_id,
+            McpLlmAxisScore.axis_name,
+            McpLlmAxisScore.label,
+        )
+        .where(
+            McpLlmAxisScore.server_id.in_(sids),
+            McpLlmAxisScore.axis_name.in_(("overall_risk", "maintainer_trust")),
+        )
+        .order_by(McpLlmAxisScore.scored_at.asc().nulls_first(), McpLlmAxisScore.id.asc())
+    ).all()
+    by_sid: Dict[str, Dict[str, Optional[str]]] = {}
+    for sid, axis_name, label in score_rows:
+        by_sid.setdefault(sid, {})[axis_name] = label
+    out = []
+    for r in rows:
+        lab = by_sid.get(r.server_id, {})
+        gate = trust_gate(r.url, r.name, {k: lab.get(k) for k in lab})
+        out.append({
+            "server_id": r.server_id, "name": r.name, "url": r.url,
+            "registry_source": r.registry_source,
+            "published_overall_risk": gate.get("published_overall_risk") or lab.get("overall_risk"),
+            "trusted": bool(gate.get("trusted")), "hidden": False,
+        })
+    return out
+
+
 def _hit(db: Session, r, reveal: bool = True) -> dict:
     """Registry row -> search-result dict. For public users (reveal=False) the risk
     tier is withheld -> they must open the detail (spend a lookup) to see it."""
-    if not reveal:
-        return {"server_id": r.server_id, "name": r.name, "url": r.url,
-                "registry_source": r.registry_source,
-                "published_overall_risk": None, "trusted": None, "hidden": True}
-    lab = dict(db.execute(
-        select(McpLlmAxisScore.axis_name, McpLlmAxisScore.label).where(
-            McpLlmAxisScore.server_id == r.server_id,
-            McpLlmAxisScore.axis_name.in_(("overall_risk", "maintainer_trust")))
-    ).all())
-    gate = trust_gate(r.url, r.name, {k: lab.get(k) for k in lab})
-    return {"server_id": r.server_id, "name": r.name, "url": r.url,
-            "registry_source": r.registry_source,
-            "published_overall_risk": gate.get("published_overall_risk") or lab.get("overall_risk"),
-            "trusted": bool(gate.get("trusted")), "hidden": False}
+    return _hits_batch(db, [r], reveal=reveal)[0]
 
 
 @router.get("/servers")
@@ -349,19 +408,48 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     if source.strip():
         conds.append(McpServerRegistry.registry_source == source.strip())
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)
-        sub = select(McpLlmAxisScore.server_id).where(
-            McpLlmAxisScore.axis_name == "overall_risk",
-            McpLlmAxisScore.label == risk.strip().upper())
-        conds.append(McpServerRegistry.server_id.in_(sub))
+        want = risk.strip().upper()
+        conds.append(
+            exists(
+                select(McpLlmAxisScore.id).where(
+                    and_(
+                        McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+                        McpLlmAxisScore.axis_name == "overall_risk",
+                        McpLlmAxisScore.label == want,
+                    )
+                )
+            )
+        )
     if not q.strip():   # default browse: hide blank/1-char junk-named rows from the first impression
         conds.append(McpServerRegistry.name.isnot(None))
         conds.append(func.length(func.trim(McpServerRegistry.name)) >= 2)
     stmt = select(McpServerRegistry)
     if conds:
         stmt = stmt.where(and_(*conds))
-    stmt = stmt.order_by(func.lower(McpServerRegistry.name)).offset(offset).limit(limit)
-    rows = db.execute(stmt).scalars().all()
-    hits = [_hit(db, r, reveal) for r in rows]
+    # PK-ordered early termination: avoids sorting 80k+ matching rows in memory on broad queries.
+    stmt = stmt.order_by(McpServerRegistry.server_id).offset(offset).limit(limit)
+    # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
+    # plus the EXISTS risk predicate cannot use a btree index, so a filtered Explore
+    # search (e.g. q=stripe&risk=CRITICAL) can seq-scan the full 600k+ registry on the
+    # small Fly PG and run past every client timeout (WEBUI-NIGHTLY-08c2083e: 15s client
+    # abort, worker then pinned up to the 120s gunicorn timeout -- a 2-worker pool DoS
+    # surface). SET LOCAL statement_timeout makes the DB cancel a runaway query, so the
+    # failure mode is a fast honest 503 instead of a worker-blocking hang. No-op on
+    # sqlite (dev/CI). The root cure -- a trigram / lower(name) index -- is a prod-schema
+    # change (HELD); this guard is the behaviour-preserving availability floor under it.
+    arm_statement_timeout(db)
+    try:
+        rows = db.execute(stmt).scalars().all()
+        hits = _hits_batch(db, rows, reveal)
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("search exceeded the read budget -- this filter combination is "
+                        "too slow to serve right now; narrow it (add a longer query term "
+                        "or a source filter) and retry"),
+            ) from e
+        raise
     if risk.strip() and reveal:   # keep results consistent with badges (published tier)
         want = risk.strip().upper()
         hits = [h for h in hits if (h.get("published_overall_risk") or "").upper() == want]
@@ -458,8 +546,7 @@ def top_servers(risk: str = "CRITICAL", limit: int = 24,
     cands = db.execute(select(McpServerRegistry).where(
         McpServerRegistry.server_id.in_(sub)).limit(limit * 8)).scalars().all()
     out = []
-    for r in cands:
-        h = _hit(db, r, True)
+    for h in _hits_batch(db, cands, True):
         if (h.get("published_overall_risk") or "").upper() == want:
             out.append(h)
             if len(out) >= limit:
@@ -510,7 +597,11 @@ if __name__ == "__main__":  # CI-safe self-test: real imports, SQLite via depend
     TS = sessionmaker(bind=eng, autoflush=False, autocommit=False)
     s = TS()
     s.add(McpServerRegistry(server_id="srv1", name="Stripe MCP",
-                            url="https://github.com/stripe/agent-toolkit"))
+                            url="https://github.com/stripe/agent-toolkit",
+                            registry_source="github"))
+    s.add(McpServerRegistry(server_id="srv_unassessed", name="Pending MCP",
+                            url="https://github.com/example/pending-mcp",
+                            registry_source="github", risk_tier="unassessed"))
     for _i, (ax, lbl) in enumerate((("overall_risk", "HIGH"), ("auth_strength", "STRONG"),
                     ("capability_breadth", "BROAD"), ("data_sensitivity", "CRITICAL"),
                     ("network_egress", "EXTERNAL"), ("maintainer_trust", "ESTABLISHED"),
@@ -533,9 +624,14 @@ if __name__ == "__main__":  # CI-safe self-test: real imports, SQLite via depend
     c = TestClient(app)
     r = c.get("/api/verdict/srv1"); assert r.status_code == 200, r.text
     j = r.json()
+    assert j["status"] == "scored", j
     assert j["model_overall_risk"] == "HIGH", j
     assert j["published_overall_risk"] == "MEDIUM", j   # Stripe = verified -> capped
     assert j["trusted"] is True, j
     assert len(j["axes"]) == 7, j
+
+    ru = c.get("/api/verdict/srv_unassessed"); assert ru.status_code == 200, ru.text
+    ju = ru.json()
+    assert ju["status"] == "unassessed" and ju["published_overall_risk"] == "UNASSESSED", ju
     assert c.get("/api/verdict/nope").status_code == 404
     print("PASS")

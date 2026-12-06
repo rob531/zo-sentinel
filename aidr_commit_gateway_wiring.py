@@ -1,6 +1,7 @@
 import sys
 import os
 import json
+import math
 import time
 import signal
 import subprocess
@@ -270,17 +271,41 @@ def evaluate_commit_guardrails(
     
     NEVER auto-commit CAUTION_LIMITED or HIGH_RISK_ISOLATED without explicit override flag.
     """
-    blocked_verdicts = [VERDICT_RISK_THRESHOLD, VERDICT_BLOCKED]
-    
-    if risk_tier in blocked_verdicts and not override_flag:
-        return False, f"BLOCKED: risk_tier={risk_tier} requires explicit override_flag"
-    
-    if injection_score < 0.3:
-        return False, f"BLOCKED: injection_resilience_score={injection_score} below threshold (0.3)"
-    
-    if verdict in ['MALICIOUS', 'THREAT_CONFIRMED']:
-        return False, f"BLOCKED: verdict={verdict} cannot be committed"
-    
+    # Canonical auto-commit allowlist = the trusted tier of CLAUDE.md "Documented vocabulary".
+    # Fail CLOSED on anything else: an unrecognised verdict is NOT evidence of safety. An allowlist
+    # is robust to vocabulary drift (AMBER_UNVERIFIED / UNTRUSTED / lowercase / NULL / future names)
+    # where the prior denylist let any unenumerated verdict fall straight through to APPROVED.
+    TRUSTED_ALLOWLIST = {"TRUSTED_GENERAL", "TRUSTED_RESEARCH", "ENTERPRISE_CONTROLLED"}
+    # Threat verdicts that ALWAYS block, regardless of override_flag -- aidr_commit_enforcement_test
+    # Constraint 4: "KNOWN_THREAT verdict ALWAYS blocks commit regardless of override flags".
+    ALWAYS_BLOCK = {"KNOWN_THREAT", "MALICIOUS", "THREAT_CONFIRMED"}
+
+    verdict_norm = (verdict or "").strip().upper()
+
+    # (1) Hard threat block -- no override escape hatch. MUST precede any override branch, and
+    # normalizes first so lowercase 'known_threat' / 'malicious' cannot bypass (Control-b: anchor
+    # on the canonical normalized token, not the raw untrusted string).
+    if verdict_norm in ALWAYS_BLOCK:
+        return False, f"BLOCKED: verdict={verdict!r} is a threat verdict and can never be committed (override ignored)"
+
+    # (2) Control-(a): a missing / non-numeric / non-finite injection_resilience_score is NOT
+    # evidence of resilience. The bare `injection_score < 0.3` failed OPEN on NaN (NaN < 0.3 is
+    # False) and would TypeError on None -- fail CLOSED on every degenerate value.
+    if (
+        isinstance(injection_score, bool)
+        or not isinstance(injection_score, (int, float))
+        or not math.isfinite(injection_score)
+        or injection_score < 0.3
+    ):
+        return False, f"BLOCKED: injection_resilience_score={injection_score!r} missing/degenerate or below threshold (0.3)"
+
+    # (3) Trusted-tier allowlist, fail CLOSED. The Phase-9 invariant is "NEVER auto-commit a
+    # non-trusted verdict without an explicit override". The prior code gated on `risk_tier in
+    # blocked_verdicts` (a tier value compared against verdict names -> never matched -> fail-open);
+    # an allowlist closes that fail-open AND every drift / degenerate / unknown verdict at once.
+    if verdict_norm not in TRUSTED_ALLOWLIST and not override_flag:
+        return False, f"BLOCKED: verdict={verdict!r} not in trusted allowlist; requires explicit override_flag"
+
     return True, "APPROVED: all guardrails passed"
 
 

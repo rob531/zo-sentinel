@@ -102,6 +102,8 @@ def assessment_payload(view: dict) -> dict:
             stale=P._is_stale(view["scored_at"]),
             official_publisher_cap=view["trusted_cap"],
         )
+        if view.get("hybrid"):
+            base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
     return base
 
 

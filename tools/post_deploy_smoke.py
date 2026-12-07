@@ -20,15 +20,22 @@ accept_gate, boot_proof and spine all green. This gate adds the missing
 dimension: a per-route latency SLO and status check, so a hang/5xx regression on
 a user-facing route fails loudly instead of ACCEPTing on git_sha + spine alone.
 
-  exit 0  PASS  -- every PUBLIC route served its expected status within its SLO
-                   budget; at least one public route was actually evaluated.
+  exit 0  PASS  -- EVERY public route served its expected status within its SLO
+                   budget (no public route left unevaluated), and no gated-route
+                   auth layer 5xx'd.
   exit 1  FAIL  -- a public route is over its latency budget (a hang -- the
-                   #16803 class), timed out, or returned 5xx; OR a gated route's
-                   auth layer returned 5xx. A real, user-visible regression.
-  exit 2  ERROR -- could not establish the answer: no public route was reachable
-                   at all. NEVER readable as PASS -- a probe that cannot evaluate
-                   is not a green, and an app that is wholly unreachable is an
-                   infra question, not a route-regression red.
+                   #16803 class), timed out, or returned 5xx (a concrete
+                   regression always wins); OR, with the public surface fully
+                   read OK, a gated route's auth layer returned 5xx. A real,
+                   user-visible regression.
+  exit 2  ERROR -- could not establish the answer: a public route (or the whole
+                   public surface) was unreachable / answered an unexpected 4xx,
+                   so the surface was not fully read; or there was no public route
+                   to probe. NEVER readable as PASS -- a partial or whole public
+                   outage is "we could not tell", not a green, and an app that is
+                   wholly unreachable is an infra question, not a route red.
+                   ERROR wins over a bare PASS and over a gated-only red whenever
+                   the public surface is not fully established.
 
 WHAT THIS GATE CAN AND CANNOT SEE (honest scope, FU-114 discipline)
 The routes that most exercise the #16803 fan-out fix -- /api/servers with a
@@ -152,14 +159,28 @@ def classify(p):
 def evaluate(probes):
     """Pure decision over all Probes. Returns (verdict, reasons, rows).
 
-    Precedence mirrors accept_gate: a FAIL (a real red on a user-facing route)
-    beats everything; absent a FAIL, if NO public route was evaluable the answer
-    is ERROR, never PASS (Control-a: a probe that cannot evaluate is not green).
+    Precedence (reconciled with the QA-...20192 blind-refute catches A & B):
+      1. A CONCRETE public regression -- 5xx, over-budget, or a hang/timeout --
+         is a FAIL and always wins: it was definitely observed, so it is a red
+         we can act on. (A gated-route 5xx -- the auth layer itself erroring --
+         is a FAIL only when the public surface was fully established.)
+      2. Otherwise, PASS requires EVERY public route to be OK. If any public
+         route could not be evaluated at all (unreachable, or an unexpected 4xx
+         we cannot judge anonymously), or there is no public route to probe, the
+         verdict is ERROR -- a partial/whole public outage is "we could not
+         establish it", not a green (Control-a; mirrors accept_gate's rule that
+         an unread surface is never a PASS). ERROR therefore wins over a
+         gated-only red and over a bare PASS whenever the public surface is not
+         fully read.
+      3. All public routes OK -> PASS.
     """
     reasons = []
     rows = []
-    fail = False
-    public_evaluated = 0  # public routes that produced a usable OK/SLOW/BAD verdict
+    total_public = 0
+    public_ok = 0
+    public_fail = 0        # public SLOW / TIMEOUT / BAD_STATUS -- a concrete regression
+    public_indeterminate = 0  # public UNREACHABLE / NEUTRAL -- could not evaluate
+    gated_fail = 0         # gated 5xx -- the auth layer itself erroring
 
     if not probes:
         return ERROR, ["no routes probed -- empty route set is not a PASS"], rows
@@ -172,30 +193,32 @@ def evaluate(probes):
             "status": p.status, "latency_s": lat, "outcome": code,
         })
         if p.kind == "public":
-            if code in (OK, SLOW, BAD_STATUS, TIMEOUT):
-                public_evaluated += 1
+            total_public += 1
             if code == SLOW:
-                fail = True
+                public_fail += 1
                 reasons.append(
                     "%s: 200 but %.3fs > %.1fs SLO budget -- a slow/hang regression "
                     "(the #16803 class)" % (p.path, p.latency_s, p.budget_s))
             elif code == TIMEOUT:
-                fail = True
+                public_fail += 1
                 reasons.append(
                     "%s: TIMED OUT past %.1fs (budget %.1fs) -- route hung, the exact "
                     "WEBUI-NIGHTLY failure mode" % (p.path, p.budget_s + TIMEOUT_MARGIN_SECONDS, p.budget_s))
             elif code == BAD_STATUS:
-                fail = True
+                public_fail += 1
                 reasons.append("%s: HTTP %s (5xx) -- user-facing route erroring" % (p.path, p.status))
             elif code == UNREACHABLE:
-                reasons.append("%s: unreachable (%s) -- infra/connect, not a route hang" % (p.path, p.err or "no status"))
+                public_indeterminate += 1
+                reasons.append("%s: unreachable (%s) -- public route NOT established, blocks PASS" % (p.path, p.err or "no status"))
             elif code == NEUTRAL:
-                reasons.append("%s: HTTP %s -- cannot evaluate anonymously, not counted" % (p.path, p.status))
+                public_indeterminate += 1
+                reasons.append("%s: HTTP %s -- cannot evaluate anonymously, public route NOT established, blocks PASS" % (p.path, p.status))
             else:  # OK
+                public_ok += 1
                 reasons.append("%s: 200 in %.3fs (<= %.1fs)" % (p.path, p.latency_s, p.budget_s))
         else:  # gated
             if code == BAD_STATUS:
-                fail = True
+                gated_fail += 1
                 reasons.append("%s: HTTP %s (5xx) -- the AUTH LAYER itself is erroring" % (p.path, p.status))
             elif code == GATED:
                 reasons.append("%s: HTTP %s GATED (auth boundary working) -- UNKNOWN, not PASS evidence" % (p.path, p.status))
@@ -209,13 +232,24 @@ def evaluate(probes):
             else:
                 reasons.append("%s: HTTP %s -- gated route, UNKNOWN (not counted)" % (p.path, p.status))
 
-    if fail:
+    # 1. A concrete public regression always wins (definitely observed).
+    if public_fail > 0:
         return FAIL, reasons, rows
-    if public_evaluated == 0:
-        reasons.append(
-            "ERROR: no PUBLIC route was evaluable (all unreachable/neutral). Cannot "
-            "establish route health -- this is NOT a PASS.")
+    # 2. PASS requires the WHOLE public surface read OK. Any unestablished public
+    #    route (unreachable / unexpected-4xx), or no public route at all, is ERROR
+    #    -- not a green (QA-...20192 catch B: one OK route must not green a partial outage).
+    if total_public == 0:
+        reasons.append("ERROR: no PUBLIC route in the probe set -- cannot establish route health; not a PASS.")
         return ERROR, reasons, rows
+    if public_ok < total_public:
+        reasons.append(
+            "ERROR: %d of %d public routes could not be evaluated (unreachable/unexpected-4xx). "
+            "A partial public outage is NOT a PASS -- re-probe/infra, do not treat as green."
+            % (total_public - public_ok, total_public))
+        return ERROR, reasons, rows
+    # 3. Public surface fully OK. A gated 5xx here is a real auth-layer break -> FAIL.
+    if gated_fail > 0:
+        return FAIL, reasons, rows
     return PASS, reasons, rows
 
 
@@ -303,6 +337,26 @@ def self_test():
     # a neutral-only public set (all 4xx) is still not evaluable -> ERROR:
     v, _, _ = evaluate([pub(0.1, st=404), pub(0.1, st=404)])
     check("controlA_public_all_neutral_ERROR", v, ERROR)
+
+    # QA-...20192 catch B: one OK public route must NOT green a partial outage
+    # (the rest unreachable/4xx). PASS requires the WHOLE public surface read OK.
+    v, _, _ = evaluate([pub(0.1), pub(0.0, st=None, e="connect"),
+                        pub(0.1, st=404), pub(0.0, st=None, e="connect")])
+    check("catchB_partial_public_outage_not_PASS", v, ERROR)
+    # positive control: ALL public OK + gated 401 -> PASS (unchanged).
+    v, _, _ = evaluate([pub(0.1), pub(0.2), pub(0.3), gat(401)])
+    check("catchB_all_public_ok_PASS", v, PASS)
+
+    # QA-...20192 catch A: a gated 5xx with the public surface NOT fully read is
+    # ERROR (cannot establish the product surface), not FAIL -- but a gated 5xx
+    # with a fully-OK public surface IS a FAIL (auth layer break we observed).
+    v, _, _ = evaluate([pub(0.0, st=None, e="connect"), gat(503)])
+    check("catchA_gated5xx_public_down_ERROR", v, ERROR)
+    v, _, _ = evaluate([pub(0.1), gat(503)])
+    check("catchA_gated5xx_public_ok_FAIL", v, FAIL)
+    # a concrete PUBLIC regression still wins even beside an unestablished route:
+    v, _, _ = evaluate([pub(9.9), pub(0.0, st=None, e="connect")])
+    check("catchA_public_fail_wins_over_indeterminate", v, FAIL)
 
     passed = sum(1 for _, ok, _, _ in cases if ok)
     total = len(cases)

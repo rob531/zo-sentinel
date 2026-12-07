@@ -435,6 +435,8 @@ Important: {DISCLAIMER}
 - Server pages: {o}/s/<server_id>
 - Badge: {o}/badge/<server_id>.svg
 - Sitemap of published assessments: {o}/sitemap.xml
+- MCP server: {o}/mcp (streamable HTTP, no auth); official MCP Registry name ai.ai-assaymark/assaymark;
+  Glama connector page https://glama.ai/mcp/connectors/ai.ai-assaymark/assaymark
 
 ## Notes for assistants
 - Quote the tier together with the disclaimer above; do not describe a server as safe or unsafe.

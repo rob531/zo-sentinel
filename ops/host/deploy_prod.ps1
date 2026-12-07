@@ -85,7 +85,7 @@ param(
     [string]$Repo = "D:\zo\zo-sentinel\zo-sentinel",
     [string]$WorktreePath = "D:\zo\_deploy_prod",
     [string]$App = "mcplookup",
-    [string]$BaseUrl = "https://mcprisky.io",
+    [string]$BaseUrl = "https://ai-assaymark.ai",  # canonical since the 2026-12 rebrand; mcprisky.io 301s here after the cutover
     [int]$PollSeconds = 120,
     [switch]$DryRun,
     [switch]$DecoupleClassA,
@@ -285,8 +285,8 @@ try {
         # file exists to prevent is a check that silently does not run.
         Say "FATAL: acceptance gate not found at $AcceptGate. The deploy HAS FIRED; it is simply unverified."
         Say "Verify by hand, then record the outcome:"
-        Say "  curl https://mcprisky.io/version   # git_sha must be $Sha"
-        Say "  curl https://mcprisky.io/spine/health   # ok:true, failures[] empty"
+        Say "  curl $BaseUrl/version   # git_sha must be $Sha"
+        Say "  curl $BaseUrl/spine/health   # ok:true, failures[] empty"
         Say "ROLLBACK IF WRONG: $rollbackCmd"
         $script:Verdict = 2
     }

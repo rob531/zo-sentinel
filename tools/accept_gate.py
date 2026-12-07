@@ -79,7 +79,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_BASE_URL = "https://mcprisky.io"
+DEFAULT_BASE_URL = "https://ai-assaymark.ai"  # canonical since the 2026-12 rebrand
 DEFAULT_TIMEOUT_SECONDS = 120
 DEFAULT_INTERVAL_SECONDS = 10
 HTTP_TIMEOUT_SECONDS = 20

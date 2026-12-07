@@ -135,8 +135,24 @@ if (-not $env:FLY_API_TOKEN) { Die "no FLY_API_TOKEN (AgentVault: python D:\agen
 # ---------------------------------------------------------------- rollback anchor
 if (-not $RollbackImage) {
     Say "reading current prod release as the rollback anchor"
-    $rel = (flyctl releases --app $App --json | ConvertFrom-Json)
-    if (-not $rel) { Die "could not read flyctl releases --app $App" }
+    # Fly's GraphQL control plane (get_app_releases_machines) intermittently returns
+    # 'graphql: EOF' or HTTP 504, interleaved with good windows (hazard flyctl-graphql-504-eof,
+    # measured 2026-12-07: a single read failed 5x consecutively over ~7min while good windows
+    # existed either side). A SINGLE no-retry read turns a transient platform blip into a
+    # refused fire -- it bails here BEFORE the deploy, so retrying is $0 and cannot double-write.
+    # Retry with linear backoff; only Die after the bounded attempts are exhausted.
+    $rel = $null
+    $maxAttempts = 6
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $raw = (flyctl releases --app $App --json 2>&1)
+        if ($LASTEXITCODE -eq 0 -and $raw) {
+            try { $rel = ($raw | ConvertFrom-Json) } catch { $rel = $null }
+            if ($rel) { break }
+        }
+        Say ("flyctl releases attempt {0}/{1} failed (rc={2}) -- Fly control-plane transient, retrying" -f $attempt, $maxAttempts, $LASTEXITCODE)
+        if ($attempt -lt $maxAttempts) { Start-Sleep -Seconds ([Math]::Min(30, 5 * $attempt)) }
+    }
+    if (-not $rel) { Die "could not read flyctl releases --app $App after $maxAttempts attempts (Fly GraphQL control-plane degraded -- hazard flyctl-graphql-504-eof; STAGE and let the next run fire when the API recovers)" }
     $RollbackImage = $rel[0].ImageRef
     Say ("current prod: v{0} {1} ({2})" -f $rel[0].Version, $rel[0].ImageRef, $rel[0].CreatedAt)
 }

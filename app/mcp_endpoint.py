@@ -213,6 +213,40 @@ async def mcp_post(request: Request):
     return JSONResponse(res)
 
 
+# --- Browser access from Hugging Face Spaces (2026-12-07) ----------------------
+# The site-wide CORSMiddleware allowlist (APP_CORS_ORIGINS) rejects other origins and
+# allows credentials. A static HF Space that looks servers up from the browser needs
+# /mcp only, and needs no cookies. So this is path-scoped and credential-less:
+#   * only the exact path /mcp;
+#   * only https origins on *.hf.space / *.static.hf.space;
+#   * Access-Control-Allow-Credentials is never sent (a page there cannot act as a
+#     signed-in user), and every other path keeps the site-wide policy unchanged.
+import re as _re  # noqa: E402
+
+PUBLIC_MCP_ORIGIN_RE = _re.compile(r"^https://[a-z0-9][a-z0-9-]{0,62}\.(?:static\.)?hf\.space$")
+_PUBLIC_MCP_HEADERS = "content-type, accept, mcp-protocol-version"
+
+
+async def public_mcp_cors(request: Request, call_next):
+    origin = request.headers.get("origin") or ""
+    if request.url.path != "/mcp" or not PUBLIC_MCP_ORIGIN_RE.match(origin):
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": _PUBLIC_MCP_HEADERS,
+            "Access-Control-Max-Age": "600",
+            "Vary": "Origin",
+        })
+    resp = await call_next(request)
+    resp.headers["Access-Control-Allow-Origin"] = origin
+    if "access-control-allow-credentials" in resp.headers:
+        del resp.headers["access-control-allow-credentials"]
+    resp.headers["Vary"] = "Origin"
+    return resp
+
+
 @router.get("/mcp", include_in_schema=False)
 def mcp_get():
     # Stateless server: no server-initiated stream. Spec says 405 here.

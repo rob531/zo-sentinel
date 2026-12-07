@@ -100,6 +100,11 @@ app.add_middleware(
     allow_origins=settings.CORS_ORIGINS or ["*"],
     allow_methods=["*"], allow_headers=["*"], allow_credentials=True,
 )
+# Registered after CORSMiddleware so it sits outside it: it answers /mcp preflights from
+# Hugging Face Spaces (credential-less) before the site-wide allowlist can reject them.
+from .mcp_endpoint import public_mcp_cors as _public_mcp_cors  # noqa: E402
+
+app.middleware("http")(_public_mcp_cors)
 
 
 @app.get("/health")

@@ -223,13 +223,14 @@ async def mcp_post(request: Request):
 #     signed-in user), and every other path keeps the site-wide policy unchanged.
 import re as _re  # noqa: E402
 
-PUBLIC_MCP_ORIGIN_RE = _re.compile(r"^https://[a-z0-9][a-z0-9-]{0,62}\.(?:static\.)?hf\.space$")
+PUBLIC_MCP_ORIGIN_RE = _re.compile(r"https://[a-z0-9][a-z0-9-]{0,62}\.(?:static\.)?hf\.space")
 _PUBLIC_MCP_HEADERS = "content-type, accept, mcp-protocol-version"
 
 
 async def public_mcp_cors(request: Request, call_next):
     origin = request.headers.get("origin") or ""
-    if request.url.path != "/mcp" or not PUBLIC_MCP_ORIGIN_RE.match(origin):
+    # fullmatch, not match: `$` in a Python regex also matches before a trailing newline.
+    if request.url.path != "/mcp" or not PUBLIC_MCP_ORIGIN_RE.fullmatch(origin):
         return await call_next(request)
     if request.method == "OPTIONS":
         return Response(status_code=204, headers={
@@ -243,7 +244,10 @@ async def public_mcp_cors(request: Request, call_next):
     resp.headers["Access-Control-Allow-Origin"] = origin
     if "access-control-allow-credentials" in resp.headers:
         del resp.headers["access-control-allow-credentials"]
-    resp.headers["Vary"] = "Origin"
+    vary = [v.strip() for v in (resp.headers.get("vary") or "").split(",") if v.strip()]
+    if not any(v.lower() == "origin" for v in vary):
+        vary.append("Origin")
+    resp.headers["Vary"] = ", ".join(vary)   # append, never drop an inner Vary (e.g. Accept-Encoding)
     return resp
 
 

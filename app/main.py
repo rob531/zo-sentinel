@@ -87,6 +87,18 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "facets periodic refresher not started; route will lazy-compute", exc_info=True
         )
+    # Auto-invite real people from the Clerk waitlist (prod runs sign_up_mode=
+    # waitlist and nobody was pressing Invite). Free Backend API only; filters
+    # junk and caps per run. One worker per machine via a file lock. Disable
+    # with WAITLIST_AUTO_INVITE=0. BEST-EFFORT: never blocks boot.
+    try:
+        from .waitlist_invite import start_background as _start_waitlist_invite
+
+        _start_waitlist_invite()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "waitlist auto-invite not started; continuing without it", exc_info=True
+        )
     try:
         yield
     finally:

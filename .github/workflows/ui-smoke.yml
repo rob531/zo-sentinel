@@ -84,16 +84,64 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # Nightly prod-perf scaffold. Skips gracefully (exit 0 + notice) when the
-  # SMOKE_CLERK_TOKEN secret is absent. TODO: replace the single curl with the
-  # full authenticated prod perf suite (treewalk timings against mcplookup.app)
-  # once a long-lived CI Clerk token exists.
+  # Nightly prod-perf. Two layers:
+  #   1. Public-surface SLO smoke (tools/post_deploy_smoke.py) -- anonymous, no
+  #      secret, so it runs EVERY night: per-route latency budgets + 5xx/hang
+  #      detection over the live public surface (the #16803 regression class
+  #      that accept_gate, by design, cannot see -- it checks git_sha + spine
+  #      import rollup, never live route behaviour under prod data/latency).
+  #      This is the "full prod perf suite" the authenticated placeholder below
+  #      was a scaffold for, for the part that needs no credential.
+  #   2. Authenticated dashboard probe (placeholder) -- still secret-gated on
+  #      SMOKE_CLERK_TOKEN; skips gracefully when the secret is absent.
+  # NOTE: the authenticated placeholder still targets the stale mcplookup.app
+  # host (a pre-rebrand domain) -- a separate, secret-gated cleanup, left
+  # untouched here so this change stays scoped to the anonymous smoke.
   # ---------------------------------------------------------------------------
   prod-perf-nightly:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Public-surface SLO smoke (anonymous, no secret)
+        run: |
+          # The per-route latency-SLO suite the authenticated placeholder below
+          # was a scaffold for -- the part that needs no credential. Probes the
+          # PUBLIC surface anonymously (gated routes record GATED==UNKNOWN, never
+          # PASS evidence), so it runs every night regardless of SMOKE_CLERK_TOKEN.
+          # Explicit --base-url so the monitored host is in the job, not a default.
+          #
+          # Exit-code contract of the tool:
+          #   0 PASS  -- every public route served within its SLO budget
+          #   1 FAIL  -- a public route 5xx'd / blew its budget / hung (the #16803
+          #              class) == a real user-facing regression
+          #   2 ERROR -- public surface not establishable ("could not tell")
+          # We fail immediately on 1 (a concrete regression) and on any UNEXPECTED
+          # rc (e.g. 127 no-python, 137 OOM -- NOT silently green). A single rc=2 is
+          # tolerated as a transient blip and retried; rc=2 sustained across 3
+          # attempts over ~1min is "prod is unreachable right now" and FAILS -- an
+          # ERROR must never go permanently green (HARNESS_DOCTRINE R3/R6).
+          rc=0
+          for i in 1 2 3; do
+            rc=0
+            python tools/post_deploy_smoke.py --once --json --base-url https://mcprisky.io || rc=$?
+            case "$rc" in
+              0) echo "post_deploy_smoke PASS (attempt $i) -- public surface within SLO"; exit 0 ;;
+              1) echo "::error::post_deploy_smoke FAIL -- a public prod route regressed (5xx / over-budget / hang)"; exit 1 ;;
+              2) echo "::warning::post_deploy_smoke ERROR (attempt $i) -- public surface not establishable; retrying"
+                 [ "$i" -lt 3 ] && sleep 30 ;;
+              *) echo "::error::post_deploy_smoke unexpected rc=$rc (interpreter/env failure, not a route verdict)"; exit "$rc" ;;
+            esac
+          done
+          echo "::error::public surface UNREACHABLE across 3 attempts over ~1min -- prod appears DOWN now, not a one-blip transient"
+          exit 1
+
       - name: Check secret
         id: gate
         env:

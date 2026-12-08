@@ -115,23 +115,32 @@ jobs:
           # was a scaffold for -- the part that needs no credential. Probes the
           # PUBLIC surface anonymously (gated routes record GATED==UNKNOWN, never
           # PASS evidence), so it runs every night regardless of SMOKE_CLERK_TOKEN.
-          #   exit 0 PASS  -- every public route served within its SLO budget
-          #   exit 1 FAIL  -- a public route 5xx'd / blew its budget / hung (the
-          #                   #16803 class) == a real user-facing regression -> fail
-          #   exit 2 ERROR -- surface not fully establishable; per the tool this is
-          #                   "could not tell", NOT a red -> notice only, do not fail
-          set +e
-          python tools/post_deploy_smoke.py --once --json
-          rc=$?
-          set -e
-          if [ "$rc" = "1" ]; then
-            echo "::error::post_deploy_smoke FAIL -- a public prod route regressed (5xx / over-budget / hang)"
-            exit 1
-          elif [ "$rc" = "2" ]; then
-            echo "::notice::post_deploy_smoke ERROR -- public surface not fully establishable; not a red, re-probe"
-            exit 0
-          fi
-          echo "post_deploy_smoke PASS -- public surface within SLO"
+          # Explicit --base-url so the monitored host is in the job, not a default.
+          #
+          # Exit-code contract of the tool:
+          #   0 PASS  -- every public route served within its SLO budget
+          #   1 FAIL  -- a public route 5xx'd / blew its budget / hung (the #16803
+          #              class) == a real user-facing regression
+          #   2 ERROR -- public surface not establishable ("could not tell")
+          # We fail immediately on 1 (a concrete regression) and on any UNEXPECTED
+          # rc (e.g. 127 no-python, 137 OOM -- NOT silently green). A single rc=2 is
+          # tolerated as a transient blip and retried; rc=2 sustained across 3
+          # attempts over ~1min is "prod is unreachable right now" and FAILS -- an
+          # ERROR must never go permanently green (HARNESS_DOCTRINE R3/R6).
+          rc=0
+          for i in 1 2 3; do
+            rc=0
+            python tools/post_deploy_smoke.py --once --json --base-url https://mcprisky.io || rc=$?
+            case "$rc" in
+              0) echo "post_deploy_smoke PASS (attempt $i) -- public surface within SLO"; exit 0 ;;
+              1) echo "::error::post_deploy_smoke FAIL -- a public prod route regressed (5xx / over-budget / hang)"; exit 1 ;;
+              2) echo "::warning::post_deploy_smoke ERROR (attempt $i) -- public surface not establishable; retrying"
+                 [ "$i" -lt 3 ] && sleep 30 ;;
+              *) echo "::error::post_deploy_smoke unexpected rc=$rc (interpreter/env failure, not a route verdict)"; exit "$rc" ;;
+            esac
+          done
+          echo "::error::public surface UNREACHABLE across 3 attempts over ~1min -- prod appears DOWN now, not a one-blip transient"
+          exit 1
 
       - name: Check secret
         id: gate

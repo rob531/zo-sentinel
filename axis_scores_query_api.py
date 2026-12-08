@@ -69,25 +69,34 @@ def _get_axis_scores(
 
     if cursor:
         cursor_data = json.loads(base64.b64decode(cursor).decode('utf-8'))
+        # Compare scored_at as a real timestamp, not as text. The cursor carries an ISO
+        # string (JSON-serializable); binding a parsed datetime makes the keyset `<`
+        # strict on BOTH Postgres (identical to the prior implicit string->timestamp
+        # cast) and sqlite (whose DateTime text is 'YYYY-MM-DD HH:MM:SS.ffffff', so a raw
+        # 'YYYY-MM-DDTHH:MM:SS' string mis-compared at the ' ' vs 'T' separator and
+        # wrongly re-admitted the cursor row on the next page). scored_at is nullable; a
+        # None cursor key keeps the prior direct comparison.
+        cursor_scored_at = cursor_data['scored_at']
+        if cursor_scored_at is not None:
+            cursor_scored_at = datetime.fromisoformat(cursor_scored_at)
         query = query.filter(
             or_(
-                McpLlmAxisScore.scored_at < cursor_data['scored_at'],
+                McpLlmAxisScore.scored_at < cursor_scored_at,
                 and_(
-                    McpLlmAxisScore.scored_at == cursor_data['scored_at'],
+                    McpLlmAxisScore.scored_at == cursor_scored_at,
                     McpLlmAxisScore.server_id < cursor_data['server_id']
                 )
             )
         )
 
     query = query.order_by(desc(McpLlmAxisScore.scored_at), McpLlmAxisScore.server_id)
+    # Fetch one lookahead row beyond the page so the caller can detect "has more" and
+    # anchor the cursor on the last RETURNED row. Trimming to the page happens uniformly
+    # on every page in get_axis_scores; the single-page sibling endpoints read the full
+    # list unchanged (they pass no cursor and never trimmed here before either).
     query = query.limit(limit + 1)
 
-    results = query.all()
-
-    if cursor and len(results) > limit:
-        results = results[:-1]
-
-    return results
+    return query.all()
 
 @router.get("/axis-scores", response_model=AxisScoresResponse)
 async def get_axis_scores(
@@ -104,8 +113,18 @@ async def get_axis_scores(
         db, server_id, axis_name, min_p_top, max_p_top, escalated, limit, cursor
     )
 
+    # One lookahead row beyond `limit` means another page exists. Trim to the page and
+    # anchor the next cursor on the LAST RETURNED row -- not the lookahead row. The prior
+    # code anchored on results[-1] (the lookahead, not in this page), so the keyset `<`
+    # filter skipped that boundary row on the next page; and it trimmed cursored pages in
+    # _get_axis_scores BEFORE this `len == limit + 1` check, so next_cursor was always
+    # None after page 2 and pagination dead-ended. Computing has_more from the untrimmed
+    # fetch fixes both, uniformly on every page.
+    has_more = len(results) > limit
+    page = results[:limit]
+
     rows = []
-    for result in results:
+    for result in page:
         row = AxisScoreRow(
             server_id=result.server_id,
             axis_name=result.axis_name,
@@ -124,8 +143,8 @@ async def get_axis_scores(
         rows.append(row)
 
     next_cursor = None
-    if len(results) == limit + 1:
-        last_result = results[-1]
+    if has_more:
+        last_result = page[-1]
         cursor_data = {
             # Must be JSON-serializable AND comparable to the scored_at column on decode
             # (Postgres casts the ISO string to timestamp). A raw datetime here made
@@ -147,7 +166,7 @@ async def get_axis_scores(
     ).scalar()
 
     return AxisScoresResponse(
-        rows=rows[:limit],
+        rows=rows,
         next_cursor=next_cursor,
         total=total
     )

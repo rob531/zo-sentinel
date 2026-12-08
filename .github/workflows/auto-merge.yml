@@ -11,11 +11,20 @@ name: auto-merge
 # smoke-ladder, frontend, pytest); enforce_admins=false keeps a manual escape hatch.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, labeled, ready_for_review]
-  # The triage bot adds triage:solid with GITHUB_TOKEN, whose events (GitHub
-  # recursion guard) do NOT re-fire the 'labeled' trigger above -- so after each
-  # pr-triage run, sweep its fresh solids and enable auto-merge here.
+  # PULL_REQUEST_TARGET REMOVED, 2026-12-08. GitHub began ENFORCING its default
+  # Actions event policy on 2026-12-02: `pull_request_target` is blocked in
+  # public repositories unless an explicit Actions policy allows it. Every
+  # pull_request_target run here (and in pr-triage.yml) has ended in
+  # startup_failure since 2026-12-03 03:13Z ("GitHub restricts
+  # `pull_request_target` on public repositories by default"), ~3 runs + one
+  # failure email per autonomous-build PR. Merges never depended on it: the two
+  # workflow_run sweeps below kept landing ~55-98 autonomous-build PRs/day
+  # throughout. The per-PR jobs it fed (autonomous-build, opt-in-land) were
+  # strict subsets of green-sweep / triage-solid-sweep and are deleted; the
+  # Dependabot job moved to dependabot-auto-merge.yml on `pull_request`.
+  # Do NOT add pull_request_target back without an explicit Actions policy.
+  #
+  # Sweep after each gating workflow completes and enable auto-merge here.
   workflow_run:
     workflows: ["pr-triage", "pr-gates", "evaluator", "no-hollow", "schema-prm", "referent-verify"]
     types: [completed]
@@ -79,135 +88,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  autonomous-build:
-    runs-on: ubuntu-latest
-    if: contains(github.event.pull_request.labels.*.name, 'autonomous-build') && contains(github.event.pull_request.labels.*.name, 'triage:solid') && github.event.pull_request.draft == false
-    steps:
-      - name: Log GraphQL rate-limit budget (FU-406)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Logs resources.graphql.used/remaining/reset so the chairman can
-          # identify which workflow actually drains the installation budget.
-          # Per FU-406 next action: the real consumer is still UNIDENTIFIED.
-          gh api graphql -f query='{ rateLimit { used remaining resetAt } }' \
-            --jq '"[rate-limit] job=autonomous-build used=\(.data.rateLimit.used) remaining=\(.data.rateLimit.remaining) resetAt=\(.data.rateLimit.resetAt)"' \
-            || echo "::warning::[rate-limit] query failed (non-fatal)"
-      - name: Convergence-freeze guard + enable auto-merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -uo pipefail
-          if ! files=$(gh pr view "$PR" -R "$REPO" --json files -q '.files[].path'); then
-            echo "::warning::cannot read changed files for #$PR -> skip auto-merge (fail-closed)"; exit 0
-          fi
-          echo "changed files:"; echo "$files"
-          # CI-SURFACE GUARD (added 2026-09-01, alongside RELANDER_TOKEN).
-          # A write-scoped PAT now exists in this PUBLIC repo, and ~90% of PRs
-          # here are machine-authored and self-landing. A builder PR that edits
-          # .github/ could therefore alter the very gates that approve it, or
-          # exfiltrate a secret, with no human in the loop. The PAT is
-          # fine-grained with Workflows:NO ACCESS so a push of workflow files
-          # under that identity is rejected by GitHub -- this guard is the
-          # second, independent layer: such PRs never reach auto-merge at all.
-          if echo "$files" | grep -Eq '^\.github/'; then
-            echo "::notice::#$PR touches .github/ (CI surface) -> NOT auto-merging; human review required"
-            gh pr edit "$PR" -R "$REPO" --add-label ci-hold || true
-            gh pr merge "$PR" -R "$REPO" --disable-auto || true
-            exit 0
-          fi
-          if echo "$files" | grep -Eiq 'trust_synthesiser|risk_ranker|enrichment|signal_analyser|mcp_llm_'; then
-            echo "::notice::#$PR touches FROZEN scoring/enrichment paths -> NOT auto-merging (convergence freeze)"
-            gh pr edit "$PR" -R "$REPO" --add-label freeze-hold || true
-            gh pr merge "$PR" -R "$REPO" --disable-auto || true
-            exit 0
-          fi
-          echo "::notice::enabling squash auto-merge for #$PR"
-          gh pr merge "$PR" -R "$REPO" --auto --squash
-
-  opt-in-land:
-    # Operator-directed landing for HAND-authored PRs (LOCO_CHAIRMAN.md §13):
-    # the label 'land-when-green' is the explicit "this PR is wanted; merge it
-    # the moment gates pass" signal, so reviewed/solid hand PRs stop sitting
-    # open on nothing but the absence of a click. Required checks still gate
-    # the actual merge via branch protection; the same convergence-freeze
-    # guard applies as for autonomous builds.
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request_target' && contains(github.event.pull_request.labels.*.name, 'land-when-green') && github.event.pull_request.draft == false
-    steps:
-      - name: Log GraphQL rate-limit budget (FU-406)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api graphql -f query='{ rateLimit { used remaining resetAt } }' \
-            --jq '"[rate-limit] job=opt-in-land used=\(.data.rateLimit.used) remaining=\(.data.rateLimit.remaining) resetAt=\(.data.rateLimit.resetAt)"' \
-            || echo "::warning::[rate-limit] query failed (non-fatal)"
-      - name: Convergence-freeze guard + enable auto-merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -uo pipefail
-          if ! files=$(gh pr view "$PR" -R "$REPO" --json files -q '.files[].path'); then
-            echo "::warning::cannot read changed files for #$PR -> skip auto-merge (fail-closed)"; exit 0
-          fi
-          # CI-SURFACE GUARD (added 2026-09-01, alongside RELANDER_TOKEN).
-          # A write-scoped PAT now exists in this PUBLIC repo, and ~90% of PRs
-          # here are machine-authored and self-landing. A builder PR that edits
-          # .github/ could therefore alter the very gates that approve it, or
-          # exfiltrate a secret, with no human in the loop. The PAT is
-          # fine-grained with Workflows:NO ACCESS so a push of workflow files
-          # under that identity is rejected by GitHub -- this guard is the
-          # second, independent layer: such PRs never reach auto-merge at all.
-          if echo "$files" | grep -Eq '^\.github/'; then
-            echo "::notice::#$PR touches .github/ (CI surface) -> NOT auto-merging; human review required"
-            gh pr edit "$PR" -R "$REPO" --add-label ci-hold || true
-            gh pr merge "$PR" -R "$REPO" --disable-auto || true
-            exit 0
-          fi
-          if echo "$files" | grep -Eiq 'trust_synthesiser|risk_ranker|enrichment|signal_analyser|mcp_llm_'; then
-            echo "::notice::#$PR touches FROZEN scoring/enrichment paths -> NOT auto-merging (convergence freeze)"
-            gh pr edit "$PR" -R "$REPO" --add-label freeze-hold || true
-            gh pr merge "$PR" -R "$REPO" --disable-auto || true
-            exit 0
-          fi
-          echo "::notice::#$PR labelled land-when-green -> enabling squash auto-merge"
-          gh pr merge "$PR" -R "$REPO" --auto --squash
-
-  dependabot:
-    runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.draft == false
-    steps:
-      - name: Fetch Dependabot metadata
-        id: meta
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: ${{ github.token }}
-      - name: Auto-merge patch + minor (major held)
-        if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          echo "::notice::Dependabot ${{ steps.meta.outputs.update-type }} for #$PR -> squash auto-merge"
-          gh pr merge "$PR" -R "$REPO" --auto --squash
-      - name: Hold majors for review
-        if: steps.meta.outputs.update-type == 'version-update:semver-major'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          echo "::notice::Dependabot MAJOR update for #$PR -> held for manual review"
-          gh pr edit "$PR" -R "$REPO" --add-label major-hold || true
-
   triage-solid-sweep:
     # Enables auto-merge on the triage bot's solids (pr-triage labels with
-    # GITHUB_TOKEN, which can't re-trigger the pull_request_target job above).
+    # GITHUB_TOKEN, whose label events can't re-trigger workflows).
     # A CANCELLED run is not a verdict.
     #
     # `workflow_run: types: [completed]` fires on cancelled and failed runs as
@@ -253,8 +136,12 @@ jobs:
           # `gh pr merge --auto` on an already-armed PR is a no-op, but the
           # `gh pr view --json files` above it costs an API call every run.
           # Filtering changes no outcome: an armed PR needs no re-arming, and
-          # the ci-hold/freeze-hold guards still run on every push via the
-          # pull_request_target `autonomous-build` job.
+          # the ci-hold/freeze-hold guards ran on every push via the
+          # pull_request_target `autonomous-build` job. KNOWN GAP since
+          # 2026-12-02 (that trigger is blocked by GitHub's default policy and
+          # the job is deleted): a push to an ALREADY-ARMED PR is not re-checked
+          # here. Mitigated by the builder PAT having Workflows:NO ACCESS, and by
+          # builder PRs being single-commit; flagged, not yet closed.
           #
           # --limit IS MANDATORY (added 2026-09-12, FU-446). The comment that
           # stood here claimed "this job is UNCAPPED (green-sweep caps at 60;
@@ -382,10 +269,10 @@ jobs:
             # Frontier-session / hand PRs (land-when-green) keep the looser
             # required-green bar via --auto -- they need gating LEAST. This INVERTS the
             # prior `CLEAN|UNSTABLE`, which let the cheap ladder ship past non-required
-            # reds. (Scope note: this is the green-sweep lever; the autonomous-build
-            # pull_request_target job and triage-solid-sweep still arm bare `--auto`,
-            # which merges on required-green -- fully enforcing CLEAN for the ladder
-            # also needs those two to gate on mergeStateStatus==CLEAN. Flagged for the
+            # reds. (Scope note: this is the green-sweep lever; triage-solid-sweep
+            # still arms bare `--auto`, which merges on required-green -- fully
+            # enforcing CLEAN for the ladder also needs it to gate on
+            # mergeStateStatus==CLEAN. Flagged for the
             # chairman's scope decision rather than smuggled in here.)
             ms=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus -q .mergeStateStatus) || continue
             case "$ms" in CLEAN) ;; *) continue ;; esac

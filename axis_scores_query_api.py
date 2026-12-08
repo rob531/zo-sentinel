@@ -79,12 +79,19 @@ def _get_axis_scores(
         cursor_scored_at = cursor_data['scored_at']
         if cursor_scored_at is not None:
             cursor_scored_at = datetime.fromisoformat(cursor_scored_at)
+        # Keyset "after the cursor" must match the ORDER BY below:
+        # desc(scored_at), server_id (ASC). So a later row has a LOWER scored_at, or the
+        # SAME scored_at and a HIGHER server_id. The server_id comparison was `<`, the
+        # wrong direction for an ASC tiebreak -> on a scored_at tie spanning a page
+        # boundary (common on prod, where batch scoring stamps rows with the same
+        # func.now()) the tied rows after the cursor were dropped and an already-seen row
+        # could reappear. Use `>` to walk the tie in ascending server_id order.
         query = query.filter(
             or_(
                 McpLlmAxisScore.scored_at < cursor_scored_at,
                 and_(
                     McpLlmAxisScore.scored_at == cursor_scored_at,
-                    McpLlmAxisScore.server_id < cursor_data['server_id']
+                    McpLlmAxisScore.server_id > cursor_data['server_id']
                 )
             )
         )

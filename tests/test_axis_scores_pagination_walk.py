@@ -111,3 +111,60 @@ def test_single_page_when_limit_covers_all(client):
     assert body["next_cursor"] is None
     assert [row["server_id"] for row in body["rows"]] == EXPECTED_ORDER
     assert len(body["rows"]) == len(_ROWS)
+
+
+# Rows that SHARE a scored_at (the common prod case: a batch score stamps every row with
+# the same func.now()). The keyset tiebreak must walk these in server_id-ASC order across
+# a page boundary. The wrong `<` direction dropped the tied rows after the cursor and
+# re-admitted an already-seen one -- distinct-timestamp rows never exercised it.
+_TIE_TS = datetime(2026, 6, 4)
+_TIED_SERVER_IDS = ["s_t1", "s_t2", "s_t3", "s_t4", "s_t5"]
+
+
+@pytest.fixture
+def tie_client():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    # insert out of server_id order; all share _TIE_TS
+    for i, sid in enumerate([_TIED_SERVER_IDS[2], _TIED_SERVER_IDS[0], _TIED_SERVER_IDS[4],
+                             _TIED_SERVER_IDS[1], _TIED_SERVER_IDS[3]], start=1):
+        db.add(McpLlmAxisScore(id=i, server_id=sid, axis_name="overall_risk",
+                               model_version="v3", label="X", label_index=1,
+                               p_top=0.5, p_critical=None, p_danger=None,
+                               escalated=None, scored_at=_TIE_TS))
+    db.commit()
+    app = FastAPI()
+    app.include_router(axis_scores_query_api.router)
+    app.dependency_overrides[get_session] = lambda: db
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("limit", [2, 3])
+def test_full_walk_over_tied_timestamps(tie_client, limit):
+    seen = _walk_rows(tie_client, limit, total=len(_TIED_SERVER_IDS))
+    assert seen == _TIED_SERVER_IDS, (
+        f"limit={limit}: equal-scored_at rows must be walked once in server_id-ASC order; "
+        f"got {seen}"
+    )
+
+
+def _walk_rows(client, limit, total):
+    seen = []
+    cursor = None
+    for _ in range(50):
+        url = f"/axis-scores?limit={limit}"
+        if cursor:
+            url += f"&cursor={cursor}"
+        r = client.get(url)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["total"] == total
+        seen.extend(row["server_id"] for row in body["rows"])
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    else:
+        pytest.fail("pagination did not terminate within the page cap (runaway next_cursor)")
+    return seen

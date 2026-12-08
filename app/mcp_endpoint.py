@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from . import public_pages as P
 from .brand import brand
@@ -121,6 +124,34 @@ def _assessment_text(p: dict) -> str:
     return "\n".join(lines)
 
 
+# --- Load guards (2026-12-07): the production DB is a small Fly Postgres. ----------
+class _TTLCache:
+    """Small in-memory result cache; repeat and no-match searches skip the DB."""
+
+    def __init__(self, ttl: float = 300.0, size: int = 2000):
+        self.ttl, self.size = ttl, size
+        self._d: dict = {}
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            hit = self._d.get(key)
+            if hit is None or time.monotonic() - hit[0] > self.ttl:
+                return None
+            return hit[1]
+
+    def put(self, key, value) -> None:
+        with self._lock:
+            if len(self._d) >= self.size:
+                self._d.clear()
+            self._d[key] = (time.monotonic(), value)
+
+
+_SEARCH_CACHE = _TTLCache()
+_SEARCH_SLOTS = threading.BoundedSemaphore(2)   # concurrent name scans per worker
+MAX_BATCH_CALLS = 5                              # tools/call messages per POST
+
+
 def call_tool(name: str, args: dict) -> dict:
     from sqlalchemy import text
 
@@ -144,13 +175,25 @@ def call_tool(name: str, args: dict) -> dict:
             limit = 5
         if len(q) < 2:
             return _tool_text("query must be at least 2 characters.", is_error=True)
-        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        with P._session() as db:
-            P._arm_timeout(db, 3000)
-            rows = db.execute(text(
-                "SELECT server_id, name, registry_source, url FROM mcp_server_registry "
-                "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
-                {"u": q, "l": like, "n": limit}).all()
+        key = (q.lower(), limit)
+        rows = _SEARCH_CACHE.get(key)
+        if rows is None:
+            # A name search is a sequential scan (no trigram index); one that matches
+            # nothing reads the whole table and runs into the statement timeout. Cap how
+            # many run at once so lookups can never hold every DB connection.
+            if not _SEARCH_SLOTS.acquire(timeout=0.5):
+                return _tool_text("Search is busy; please retry in a few seconds.", is_error=True)
+            try:
+                like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                with P._session() as db:
+                    P._arm_timeout(db, 3000)
+                    rows = [tuple(r) for r in db.execute(text(
+                        "SELECT server_id, name, registry_source, url FROM mcp_server_registry "
+                        "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
+                        {"u": q, "l": like, "n": limit}).all()]
+            finally:
+                _SEARCH_SLOTS.release()
+            _SEARCH_CACHE.put(key, rows)
         o = P._origin()
         items = [{"server_id": r[0], "name": r[1], "source": r[2], "url": r[3],
                   "page": f"{o}/s/{r[0]}"} for r in rows]
@@ -205,9 +248,20 @@ async def mcp_post(request: Request):
     except ValueError:
         return JSONResponse(_rpc_error(None, -32700, "Parse error"), status_code=400)
     if isinstance(body, list):  # batch (2025-03-26)
-        out = [x for x in (handle(m) for m in body[:20]) if x is not None]
+        msgs = body[:20]
+        calls = sum(1 for m in msgs if isinstance(m, dict) and m.get("method") == "tools/call")
+        if calls > MAX_BATCH_CALLS:
+            return JSONResponse(_rpc_error(None, -32600, f"At most {MAX_BATCH_CALLS} tool calls per batch."),
+                                status_code=400)
+        # Every tool call in a batch costs a rate-limit slot, like a separate POST.
+        for _ in range(max(0, calls - 1)):
+            if not P.LIMITER.allow(P._client(request)):
+                return PlainTextResponse("Too many requests. Please slow down.", status_code=429,
+                                         headers={"Retry-After": "60"})
+        # DB work runs off the event loop so a slow lookup never stalls the worker.
+        out = [x for x in await run_in_threadpool(lambda: [handle(m) for m in msgs]) if x is not None]
         return JSONResponse(out) if out else Response(status_code=202)
-    res = handle(body)
+    res = await run_in_threadpool(handle, body)
     if res is None:
         return Response(status_code=202)
     return JSONResponse(res)
@@ -223,13 +277,14 @@ async def mcp_post(request: Request):
 #     signed-in user), and every other path keeps the site-wide policy unchanged.
 import re as _re  # noqa: E402
 
-PUBLIC_MCP_ORIGIN_RE = _re.compile(r"^https://[a-z0-9][a-z0-9-]{0,62}\.(?:static\.)?hf\.space$")
+PUBLIC_MCP_ORIGIN_RE = _re.compile(r"https://[a-z0-9][a-z0-9-]{0,62}\.(?:static\.)?hf\.space")
 _PUBLIC_MCP_HEADERS = "content-type, accept, mcp-protocol-version"
 
 
 async def public_mcp_cors(request: Request, call_next):
     origin = request.headers.get("origin") or ""
-    if request.url.path != "/mcp" or not PUBLIC_MCP_ORIGIN_RE.match(origin):
+    # fullmatch, not match: `$` in a Python regex also matches before a trailing newline.
+    if request.url.path != "/mcp" or not PUBLIC_MCP_ORIGIN_RE.fullmatch(origin):
         return await call_next(request)
     if request.method == "OPTIONS":
         return Response(status_code=204, headers={
@@ -243,7 +298,10 @@ async def public_mcp_cors(request: Request, call_next):
     resp.headers["Access-Control-Allow-Origin"] = origin
     if "access-control-allow-credentials" in resp.headers:
         del resp.headers["access-control-allow-credentials"]
-    resp.headers["Vary"] = "Origin"
+    vary = [v.strip() for v in (resp.headers.get("vary") or "").split(",") if v.strip()]
+    if not any(v.lower() == "origin" for v in vary):
+        vary.append("Origin")
+    resp.headers["Vary"] = ", ".join(vary)   # append, never drop an inner Vary (e.g. Accept-Encoding)
     return resp
 
 

@@ -16,8 +16,10 @@ name: pr-triage
 on:
   schedule:
     - cron: "17 */6 * * *"   # every 6 hours
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  # pull_request_target REMOVED 2026-12-08: GitHub's default Actions policy
+  # blocks it in public repos (enforced 2026-12-02), so every PR-event run was a
+  # startup_failure. The 6-hourly sweep + dispatch carry triage; auto-merge's
+  # green-sweep lands green PRs regardless of triage labels.
   workflow_dispatch:
 
 # Least privilege: label PRs + upsert one digest issue. NO merge/close scope.
@@ -60,7 +62,7 @@ jobs:
     # stops the tool itself well inside this, leaving margin for the digest write.
     timeout-minutes: 25
     steps:
-      # Base-repo checkout (pull_request_target context); we never execute PR code.
+      # Base-repo checkout; we never execute PR code.
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:

@@ -1,0 +1,51 @@
+name: dependabot-auto-merge
+
+# Moved out of auto-merge.yml on 2026-12-08. It used to ride that workflow's
+# pull_request_target trigger, which GitHub's default Actions event policy has
+# blocked in public repositories since 2026-12-02 (every run = startup_failure),
+# so Dependabot PRs had silently stopped auto-merging.
+#
+# `pull_request` is the supported trigger for this (GitHub's own Dependabot
+# auto-merge recipe). For Dependabot-authored PRs the GITHUB_TOKEN is read-only
+# by default but the `permissions:` block below may raise it; fork PRs keep a
+# read-only token and are excluded by the `if:` anyway. Nothing from the PR is
+# checked out or executed -- the job only reads Dependabot metadata and arms
+# auto-merge, so branch protection's required checks still gate the merge.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  dependabot:
+    runs-on: ubuntu-latest
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.draft == false
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ github.token }}
+      - name: Auto-merge patch + minor (major held)
+        if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: |
+          echo "::notice::Dependabot $UPDATE_TYPE for #$PR -> squash auto-merge"
+          gh pr merge "$PR" -R "$REPO" --auto --squash
+      - name: Hold majors for review
+        if: steps.meta.outputs.update-type == 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "::notice::Dependabot MAJOR update for #$PR -> held for manual review"
+          gh pr edit "$PR" -R "$REPO" --add-label major-hold || true

@@ -72,7 +72,10 @@ INVOICES_URL = os.environ.get(
 ACCOUNT_INVOICES_URL = os.environ.get(
     "VAST_ACCOUNT_INVOICES_URL", "https://console.vast.ai/api/v0/invoices/")
 INSTANCES_URL = os.environ.get(
-    "VAST_INSTANCES_URL", "https://console.vast.ai/api/v0/instances/")
+    # v0 was retired 2026-12 (HTTP 410 deprecated_endpoint: "Use /api/v1/instances/
+    # instead."); v1 returns the same {"instances": [...]} shape fetch_instances
+    # parses. Invoices endpoints are a separate surface, still on v0.
+    "VAST_INSTANCES_URL", "https://console.vast.ai/api/v1/instances/")
 FETCH_SECRET = os.environ.get("AGENTVAULT_FETCH_SECRET",
                               r"D:\agentvault\fetch_secret.py")
 SECRET_NAME = "vast"

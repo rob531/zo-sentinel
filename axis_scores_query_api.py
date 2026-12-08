@@ -115,7 +115,11 @@ async def get_axis_scores(
             p_critical=result.p_critical,
             p_danger=result.p_danger,
             escalated=result.escalated,
-            scored_at=result.scored_at.isoformat()
+            # scored_at is nullable (models.py: Mapped[Optional[datetime]]); in Postgres
+            # ORDER BY scored_at DESC is NULLS FIRST, so a NULL-scored_at row lands at the
+            # top of this default query. Guard the isoformat() like the sibling handlers
+            # below (#12368-class: unguarded .isoformat() on None -> 500 on prod).
+            scored_at=result.scored_at.isoformat() if result.scored_at else None
         )
         rows.append(row)
 
@@ -123,7 +127,11 @@ async def get_axis_scores(
     if len(results) == limit + 1:
         last_result = results[-1]
         cursor_data = {
-            'scored_at': last_result.scored_at,
+            # Must be JSON-serializable AND comparable to the scored_at column on decode
+            # (Postgres casts the ISO string to timestamp). A raw datetime here made
+            # json.dumps raise -> a 500 on EVERY default request once total rows > limit
+            # (always true on prod). ISO string matches the row-output contract above.
+            'scored_at': last_result.scored_at.isoformat() if last_result.scored_at else None,
             'server_id': last_result.server_id
         }
         next_cursor = base64.b64encode(json.dumps(cursor_data).encode('utf-8')).decode('utf-8')

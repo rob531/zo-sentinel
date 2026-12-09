@@ -148,6 +148,27 @@ class _TTLCache:
 
 
 _SEARCH_CACHE = _TTLCache()
+
+
+# 2026-12-09: the name scan returns the first rows it meets, and most registry rows
+# are unassessed, so a lookup for "notion" or "postgres" showed five Unassayed cards
+# while assessed servers with the same name existed. Read a bounded candidate set
+# (the same single LIMITed scan, just a larger LIMIT) and rank in Python: exact URL
+# first, then servers with a published tier, then the rest. No ORDER BY in SQL, which
+# would force a full-table sort and run into the statement timeout.
+SEARCH_CANDIDATES = 50
+
+
+def _has_tier(risk_tier) -> bool:
+    return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unknown", "")
+
+
+def rank_search_rows(cands, q: str) -> list:
+    """(server_id, name, source, url, risk_tier) rows -> (server_id, name, source, url),
+    exact-URL match first, then assessed, keeping scan order within each group."""
+    ranked = sorted(enumerate(cands),
+                    key=lambda ir: (ir[1][3] != q, not _has_tier(ir[1][4]), ir[0]))
+    return [tuple(r[:4]) for _, r in ranked]
 _SEARCH_SLOTS = threading.BoundedSemaphore(2)   # concurrent name scans per worker
 MAX_BATCH_CALLS = 5                              # tools/call messages per POST
 
@@ -187,10 +208,12 @@ def call_tool(name: str, args: dict) -> dict:
                 like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
                 with P._session() as db:
                     P._arm_timeout(db, 3000)
-                    rows = [tuple(r) for r in db.execute(text(
-                        "SELECT server_id, name, registry_source, url FROM mcp_server_registry "
+                    cands = [tuple(r) for r in db.execute(text(
+                        "SELECT server_id, name, registry_source, url, risk_tier "
+                        "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
-                        {"u": q, "l": like, "n": limit}).all()]
+                        {"u": q, "l": like, "n": SEARCH_CANDIDATES}).all()]
+                rows = rank_search_rows(cands, q)[:limit]
             finally:
                 _SEARCH_SLOTS.release()
             _SEARCH_CACHE.put(key, rows)

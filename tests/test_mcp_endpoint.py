@@ -67,3 +67,16 @@ def test_fu1651_hybrid_payload_discloses_method():
     p = M.assessment_payload(_view(hybrid=True, tier="HIGH", model_version="v6c_x402_hybrid"))
     assert p["status"] == "assessed" and p["scoring_method"] == "hybrid_model_plus_review"
     assert "hybrid model-plus-review" in p["note"] and p["disclaimer"]
+
+
+def test_search_ranks_assessed_servers_first():
+    # 2026-12-09: lookups returned five Unassayed rows while assessed namesakes existed.
+    cands = [("a", "x-notion", "github", "u1", None),
+             ("b", "notion-mcp", "github", "u2", "unassessed"),
+             ("c", "notion", "github", "u3", "MEDIUM"),
+             ("d", "notion2", "github", "u4", "LOW"),
+             ("e", "notion3", "github", "https://exact", None)]
+    out = M.rank_search_rows(cands, "https://exact")
+    assert [r[0] for r in out] == ["e", "c", "d", "a", "b"]
+    assert all(len(r) == 4 for r in out)
+    assert [r[0] for r in M.rank_search_rows(cands, "notion")][:2] == ["c", "d"]

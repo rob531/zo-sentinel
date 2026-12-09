@@ -19,7 +19,7 @@ from app.db import get_session
 
 from .logic import volume_by_source
 
-router = APIRouter(prefix="/api/scoring", tags=["scoring"])
+router = APIRouter(prefix="/api", tags=["axis_score_volume_by_source"])
 
 
 class AxisInfo(BaseModel):
@@ -29,12 +29,12 @@ class AxisInfo(BaseModel):
 
 
 class SourceInfo(BaseModel):
-    registry_source: Optional[str] = None
+    registry_source: Optional[str]
     rows: int
     servers: int
     axes: List[AxisInfo]
-    first_scored_at: Optional[datetime] = None
-    last_scored_at: Optional[datetime] = None
+    first_scored_at: Optional[datetime]
+    last_scored_at: Optional[datetime]
 
 
 class VolumeResponse(BaseModel):
@@ -43,8 +43,8 @@ class VolumeResponse(BaseModel):
     sources: List[SourceInfo]
 
 
-@router.get("/volume-by-source", response_model=VolumeResponse)
+@router.get("/scoring/volume-by-source", response_model=VolumeResponse)
 def get_volume_by_source(db: Session = Depends(get_session)) -> VolumeResponse:
     """Return aggregated LLM axis‑score volume per registry source."""
-    result = volume_by_source(db)
-    return VolumeResponse(**result)
+    data = volume_by_source(db)
+    return VolumeResponse(**data)

@@ -39,7 +39,9 @@ def test_repeat_and_no_match_searches_are_cached(monkeypatch):
         r = _search("qqxqjz-nothing")
         assert r["structuredContent"] == {"results": []}
     _search("QQXQJZ-nothing")              # case-insensitive key
-    assert _FakeDB.calls == 1
+    # One uncached search = the scored-first query + the plain scan (2026-12-10); the
+    # four repeats and the case variant hit the cache.
+    assert _FakeDB.calls == 2
 
 
 def test_busy_when_no_search_slot(monkeypatch):

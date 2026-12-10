@@ -159,6 +159,30 @@ _SEARCH_CACHE = _TTLCache()
 SEARCH_CANDIDATES = 50
 
 
+# 2026-12-10, after the first fix deployed: the first 50 name matches for "notion",
+# "postgres" or "filesystem" are still all unassessed (heap order clusters the newer,
+# unscored registry imports), so ranking alone cannot surface assessed namesakes.
+# Ask for them directly first, on its own short-timeout session: for common names it
+# stops after `limit` hits; for rare ones it may time out, and then we just fall back
+# to the plain scan.
+
+
+def _scored_candidates(like: str, limit: int) -> list:
+    from sqlalchemy import text
+    try:
+        with P._session() as db:
+            P._arm_timeout(db, 1500)
+            return [tuple(r) for r in db.execute(text(
+                "SELECT server_id, name, registry_source, url, risk_tier "
+                "FROM mcp_server_registry "
+                "WHERE name ILIKE :l ESCAPE '\\' "
+                "AND upper(risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') LIMIT :n"),
+                {"l": like, "n": limit}).all()]
+    except Exception:  # noqa: BLE001 -- timeout or DB hiccup: fall back to the plain scan
+        log.info("scored-first search fell back", exc_info=True)
+        return []
+
+
 def _has_tier(risk_tier) -> bool:
     return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unknown", "")
 
@@ -168,7 +192,12 @@ def rank_search_rows(cands, q: str) -> list:
     exact-URL match first, then assessed, keeping scan order within each group."""
     ranked = sorted(enumerate(cands),
                     key=lambda ir: (ir[1][3] != q, not _has_tier(ir[1][4]), ir[0]))
-    return [tuple(r[:4]) for _, r in ranked]
+    out, seen = [], set()
+    for _, r in ranked:
+        if r[0] not in seen:
+            seen.add(r[0])
+            out.append(tuple(r[:4]))
+    return out
 _SEARCH_SLOTS = threading.BoundedSemaphore(2)   # concurrent name scans per worker
 MAX_BATCH_CALLS = 5                              # tools/call messages per POST
 
@@ -206,9 +235,10 @@ def call_tool(name: str, args: dict) -> dict:
                 return _tool_text("Search is busy; please retry in a few seconds.", is_error=True)
             try:
                 like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                scored = _scored_candidates(like, limit)
                 with P._session() as db:
                     P._arm_timeout(db, 3000)
-                    cands = [tuple(r) for r in db.execute(text(
+                    cands = scored + [tuple(r) for r in db.execute(text(
                         "SELECT server_id, name, registry_source, url, risk_tier "
                         "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),

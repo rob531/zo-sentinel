@@ -80,3 +80,16 @@ def test_search_ranks_assessed_servers_first():
     assert [r[0] for r in out] == ["e", "c", "d", "a", "b"]
     assert all(len(r) == 4 for r in out)
     assert [r[0] for r in M.rank_search_rows(cands, "notion")][:2] == ["c", "d"]
+
+
+def test_search_dedupes_scored_prefetch_and_falls_back(monkeypatch):
+    cands = [("c", "notion", "github", "u3", "MEDIUM"),
+             ("a", "x-notion", "github", "u1", None),
+             ("c", "notion", "github", "u3", "MEDIUM")]
+    assert [r[0] for r in M.rank_search_rows(cands, "notion")] == ["c", "a"]
+
+    class Boom:
+        def __enter__(self): raise RuntimeError("statement timeout")
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(M.P, "_session", lambda: Boom())
+    assert M._scored_candidates("%notion%", 5) == []

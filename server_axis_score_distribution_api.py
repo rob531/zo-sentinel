@@ -17,7 +17,7 @@ class AxisDistribution(BaseModel):
     band_counts: List[int]
 
 @router.get("/servers/axis-distribution", response_model=AxisDistributionResponse)
-async def get_axis_distribution(
+def get_axis_distribution(
     axis: Optional[str] = None,
     band_count: int = 5,
     session: Session = Depends(get_session)

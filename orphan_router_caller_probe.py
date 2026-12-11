@@ -23,7 +23,7 @@ def get_call_graph(db: Session = Depends(get_session)):
     }
 
 @router.get("/probes/routers/callers", response_model=UncalledRouterResponse)
-async def get_uncalled_routers(db: Session = Depends(get_session)):
+def get_uncalled_routers(db: Session = Depends(get_session)):
     routing_registry = get_routing_registry(db)
     call_graph = get_call_graph(db)
 

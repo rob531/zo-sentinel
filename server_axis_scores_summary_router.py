@@ -28,7 +28,7 @@ class ServerAxisScoresSummary(BaseModel):
     fetched_at: str
 
 @router.get("/servers/{server_id}/axis-scores-summary", response_model=ServerAxisScoresSummary)
-async def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
+def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
     # DB-direct (was an HTTP hop + f-string SQL to the :8772 write-service that isn't
     # running in prod -> 500, zo-sentinel #12368). Parameterized ORM, no injection.
     rows = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()

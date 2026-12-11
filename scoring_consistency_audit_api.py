@@ -56,7 +56,7 @@ def compute_consistency(sft_tier: str, derived_tier: int, override_tier: Optiona
     return max(0.0, 1.0 - penalty - override_penalty)
 
 @router.get("/servers/{server_id}/scoring-consistency", response_model=ScoringConsistencyResponse)
-async def get_scoring_consistency(server_id: str, session=Depends(get_session)):
+def get_scoring_consistency(server_id: str, session=Depends(get_session)):
     stmt = select(McpServerRegistry).where(McpServerRegistry.server_id == server_id)
     result = session.execute(stmt)
     server = result.scalar_one_or_none()
@@ -96,7 +96,7 @@ async def get_scoring_consistency(server_id: str, session=Depends(get_session)):
     )
 
 @router.get("/scoring/consistency-anomalies", response_model=AnomalyListResponse)
-async def get_consistency_anomalies(
+def get_consistency_anomalies(
     min_severity: str = Query("low", description="Minimum severity: low, medium, high, critical"),
     limit: int = Query(50, ge=1, le=500),
     session=Depends(get_session)

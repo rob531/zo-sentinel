@@ -106,7 +106,7 @@ def _get_axis_scores(
     return query.all()
 
 @router.get("/axis-scores", response_model=AxisScoresResponse)
-async def get_axis_scores(
+def get_axis_scores(
     server_id: Optional[str] = Query(None),
     axis_name: Optional[str] = Query(None),
     min_p_top: Optional[float] = Query(None),
@@ -179,7 +179,7 @@ async def get_axis_scores(
     )
 
 @router.get("/axis-scores/servers/{server_id}", response_model=AxisScoresResponse)
-async def get_server_axis_scores(
+def get_server_axis_scores(
     server_id: str,
     db: Session = Depends(get_session)
 ):
@@ -209,7 +209,7 @@ async def get_server_axis_scores(
     )
 
 @router.get("/axis-scores/summary/{server_id}", response_model=SummaryResponse)
-async def get_server_axis_summary(
+def get_server_axis_summary(
     server_id: str,
     db: Session = Depends(get_session)
 ):

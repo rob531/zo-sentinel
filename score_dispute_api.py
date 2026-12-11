@@ -40,7 +40,7 @@ class DisputeDecision(BaseModel):
     admin_note: Optional[str] = None
 
 @router.post('/disputes')
-async def create_dispute(
+def create_dispute(
     dispute: DisputeCreate,
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_session)
@@ -96,7 +96,7 @@ async def create_dispute(
     return {'status': 'submitted', 'id': new_dispute.id}
 
 @router.get('/disputes/mine')
-async def get_my_disputes(
+def get_my_disputes(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_session)
 ):
@@ -107,7 +107,7 @@ async def get_my_disputes(
     return disputes
 
 @router.get('/admin/disputes')
-async def get_disputes(
+def get_disputes(
     status: str = 'pending',
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_session)
@@ -127,7 +127,7 @@ async def get_disputes(
     return disputes
 
 @router.post('/admin/disputes/{dispute_id}')
-async def resolve_dispute(
+def resolve_dispute(
     dispute_id: int,
     decision: DisputeDecision,
     principal: Principal = Depends(require_admin),

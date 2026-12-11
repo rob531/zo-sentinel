@@ -39,7 +39,6 @@ SET and we can assert it fired) and raises the chosen OperationalError on the re
 whether the handler reads via the ORM Query API (.count()/.all()/.first()) or Core
 db.execute().
 """
-import asyncio
 import json
 import os
 
@@ -161,13 +160,13 @@ def test_org_entity_search_non_timeout_is_reraised():
         pass
 
 
-# --------------------------- /servers/search (server_registry_search_api, async) ---------------
+# --------------------------- /servers/search (server_registry_search_api, sync) ----------------
 
 def test_server_registry_search_timeout_becomes_503():
     sess = _FakeSession(_op_timeout())
     try:
-        asyncio.run(sapi.search_servers(name="stripe", registry_source=None,
-                                        risk_tier=None, limit=10, db_session=sess))
+        sapi.search_servers(name="stripe", registry_source=None,
+                            risk_tier=None, limit=10, db_session=sess)
         assert False, "expected HTTPException, got a normal return"
     except HTTPException as he:
         assert he.status_code == 503, he.status_code
@@ -177,8 +176,8 @@ def test_server_registry_search_timeout_becomes_503():
 def test_server_registry_search_non_timeout_is_reraised():
     sess = _FakeSession(_op_other())
     try:
-        asyncio.run(sapi.search_servers(name="stripe", registry_source=None,
-                                        risk_tier=None, limit=10, db_session=sess))
+        sapi.search_servers(name="stripe", registry_source=None,
+                            risk_tier=None, limit=10, db_session=sess)
         assert False, "expected the OperationalError to propagate"
     except HTTPException as he:  # pragma: no cover - would be the bug
         assert False, f"a non-timeout DB fault must not become {he.status_code}, must stay a 500"
@@ -243,11 +242,11 @@ def test_happy_path_sqlite_unchanged():
     assert out.total_servers == 2, out.total_servers
     assert len(out.servers) == 2, out.servers
 
-    # /servers/search (async): same no-op arm, LIMIT path returns rows.
+    # /servers/search (sync): same no-op arm, LIMIT path returns rows.
     sess2 = TS()
     try:
-        res = asyncio.run(sapi.search_servers(name="rando", registry_source=None,
-                                              risk_tier=None, limit=10, db_session=sess2))
+        res = sapi.search_servers(name="rando", registry_source=None,
+                                  risk_tier=None, limit=10, db_session=sess2)
     finally:
         sess2.close()
     assert res["count"] == 2, res

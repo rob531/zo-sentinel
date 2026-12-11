@@ -42,7 +42,7 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
     return {"axes": axes}
 
 @router.get("/servers/{server_id}/risk_axes", response_model=RiskAxesResponse)
-async def read_server_risk_axes(
+def read_server_risk_axes(
     server_id: str,
     version: Optional[str] = Query(None),
     db_session=Depends(get_session)

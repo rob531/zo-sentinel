@@ -91,19 +91,52 @@ def get_axis_attribution(
 
     changes: list[AxisChange] = []
 
-    for server_id in multi_version_servers:
-        # Get all model versions for this server, ordered
-        ver_rows = db.execute(
-            select(McpLlmAxisScore.model_version)
-            .where(
-                McpLlmAxisScore.server_id == server_id,
-                McpLlmAxisScore.axis_name.in_(axes_to_check),
-            )
-            .group_by(McpLlmAxisScore.model_version)
-            .order_by(func.min(McpLlmAxisScore.scored_at).asc())
-        ).scalars().all()
+    # Bulk-load every axis-score row and registry row for the candidate servers in
+    # TWO queries, replacing the former per-server N+1 (one version query, one
+    # registry get, and an old/new label query per version-pair per axis -- up to
+    # ~limit * pairs * len(axes) * 2 round-trips, measured as 100 per-server
+    # round-trips on prod). This is RESULT-IDENTICAL: uq_axis_scores_natural
+    # (server_id, axis_name, model_version) guarantees at most one row per
+    # (server, axis, version), so the former `.first()` label lookups are exactly a
+    # dict keyed on that triple, and the per-server version list is the distinct
+    # model_versions seen for the checked axes ordered by min(scored_at).
+    score_rows = db.execute(
+        select(
+            McpLlmAxisScore.server_id,
+            McpLlmAxisScore.axis_name,
+            McpLlmAxisScore.model_version,
+            McpLlmAxisScore.label,
+            McpLlmAxisScore.scored_at,
+        ).where(
+            McpLlmAxisScore.server_id.in_(multi_version_servers),
+            McpLlmAxisScore.axis_name.in_(axes_to_check),
+        )
+    ).all()
 
-        versions = list(ver_rows)
+    label_by: dict[tuple[str, str, str], Optional[str]] = {}
+    ver_min_scored: dict[str, dict[str, Optional[datetime]]] = {}
+    for sid, ax_name, mv, lbl, sat in score_rows:
+        label_by[(sid, ax_name, mv)] = lbl
+        vm = ver_min_scored.setdefault(sid, {})
+        if mv not in vm:
+            vm[mv] = sat
+        else:
+            cur = vm[mv]
+            if sat is not None and (cur is None or sat < cur):
+                vm[mv] = sat
+
+    reg_rows = db.execute(
+        select(McpServerRegistry.server_id, McpServerRegistry.name, McpServerRegistry.url)
+        .where(McpServerRegistry.server_id.in_(multi_version_servers))
+    ).all()
+    reg_by = {sid: (nm, u) for sid, nm, u in reg_rows}
+
+    for server_id in multi_version_servers:
+        vm = ver_min_scored.get(server_id, {})
+        # Versions present for the checked axes, ordered by min(scored_at) ascending
+        # with NULL mins last -- matches the former
+        # `GROUP BY model_version ORDER BY min(scored_at)` under Postgres (NULLS LAST).
+        versions = sorted(vm.keys(), key=lambda v: (vm[v] is None, vm[v]))
         if len(versions) < 2:
             continue
 
@@ -120,30 +153,12 @@ def get_axis_attribution(
             # Compare adjacent versions
             pairs = [(versions[i - 1], versions[i]) for i in range(1, len(versions))]
 
-        reg = db.get(McpServerRegistry, server_id)
-        name = reg.name if reg else None
-        url = reg.url if reg else None
+        name, url = reg_by.get(server_id, (None, None))
 
         for old_ver, new_ver in pairs:
             for ax in axes_to_check:
-                old_row = db.execute(
-                    select(McpLlmAxisScore).where(
-                        McpLlmAxisScore.server_id == server_id,
-                        McpLlmAxisScore.axis_name == ax,
-                        McpLlmAxisScore.model_version == old_ver,
-                    )
-                ).scalars().first()
-
-                new_row = db.execute(
-                    select(McpLlmAxisScore).where(
-                        McpLlmAxisScore.server_id == server_id,
-                        McpLlmAxisScore.axis_name == ax,
-                        McpLlmAxisScore.model_version == new_ver,
-                    )
-                ).scalars().first()
-
-                old_label = old_row.label if old_row else None
-                new_label = new_row.label if new_row else None
+                old_label = label_by.get((server_id, ax, old_ver))
+                new_label = label_by.get((server_id, ax, new_ver))
 
                 if old_label != new_label:
                     attribution = _attribution_sources(server_id, ax, new_label)
@@ -256,4 +271,149 @@ if __name__ == "__main__":
     r5 = c.get("/api/probes/axes/attribution?limit=0")
     assert r5.status_code == 400, r5.text
 
-    print("PASS")
+    # ------------------------------------------------------------------ #
+    # EQUIVALENCE HARNESS (two-pole anti-vanity).                          #
+    # The optimized bulk handler must return an AttributionResponse        #
+    # IDENTICAL to the original per-row algorithm across a parameter       #
+    # matrix on a richer fixture (distinct scored_at, 3-version chains,    #
+    # an axis absent from a middle version, a multi-version server with no #
+    # label change, a single-version server excluded by HAVING, and a      #
+    # server with no registry row). This is the reference oracle: if the   #
+    # rewrite ever diverges from the original semantics the matrix fails.  #
+    # ------------------------------------------------------------------ #
+    from datetime import timedelta as _td
+
+    def _reference_attribution(rdb, since_version, axis, limit):
+        """The ORIGINAL per-server/per-row algorithm, frozen here as the oracle."""
+        axl = (axis,) if axis else AXES
+        rsubq = (
+            select(McpLlmAxisScore.server_id,
+                   func.count(func.distinct(McpLlmAxisScore.model_version)).label("vc"))
+            .where(McpLlmAxisScore.axis_name.in_(axl))
+            .group_by(McpLlmAxisScore.server_id)
+            .having(func.count(func.distinct(McpLlmAxisScore.model_version)) > 1)
+            .subquery()
+        )
+        multi = [r[0] for r in rdb.execute(select(rsubq.c.server_id).limit(limit)).all()]
+        out: list[AxisChange] = []
+        for sid in multi:
+            vrows = rdb.execute(
+                select(McpLlmAxisScore.model_version)
+                .where(McpLlmAxisScore.server_id == sid,
+                       McpLlmAxisScore.axis_name.in_(axl))
+                .group_by(McpLlmAxisScore.model_version)
+                .order_by(func.min(McpLlmAxisScore.scored_at).asc())
+            ).scalars().all()
+            vers = list(vrows)
+            if len(vers) < 2:
+                continue
+            if since_version:
+                si = -1
+                for i, v in enumerate(vers):
+                    if v == since_version:
+                        si = i
+                        break
+                if si < 0:
+                    continue
+                prs = [(vers[i - 1], vers[i]) for i in range(si + 1, len(vers))]
+            else:
+                prs = [(vers[i - 1], vers[i]) for i in range(1, len(vers))]
+            rreg = rdb.get(McpServerRegistry, sid)
+            nm = rreg.name if rreg else None
+            u = rreg.url if rreg else None
+            for ov, nv in prs:
+                for ax in axl:
+                    orow = rdb.execute(select(McpLlmAxisScore).where(
+                        McpLlmAxisScore.server_id == sid,
+                        McpLlmAxisScore.axis_name == ax,
+                        McpLlmAxisScore.model_version == ov)).scalars().first()
+                    nrow = rdb.execute(select(McpLlmAxisScore).where(
+                        McpLlmAxisScore.server_id == sid,
+                        McpLlmAxisScore.axis_name == ax,
+                        McpLlmAxisScore.model_version == nv)).scalars().first()
+                    ol = orow.label if orow else None
+                    nl = nrow.label if nrow else None
+                    if ol != nl:
+                        out.append(AxisChange(
+                            server_id=sid, server_name=nm, url=u, axis_name=ax,
+                            old_label=ol, new_label=nl, old_model_version=ov,
+                            new_model_version=nv,
+                            attribution_sources=_attribution_sources(sid, ax, nl)))
+        return AttributionResponse(changes=out, total=len(out), since_version=since_version)
+
+    eng2 = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                         poolclass=StaticPool)
+    Base.metadata.create_all(eng2)
+    TS2 = sessionmaker(bind=eng2, autoflush=False, autocommit=False)
+    base_ts = datetime(2026, 1, 1, 0, 0, 0)
+    s2 = TS2()
+    s2.add(McpServerRegistry(server_id="srvA", name="A MCP", url="https://ex/a"))
+    s2.add(McpServerRegistry(server_id="srvB", name="B MCP", url="https://ex/b"))
+    s2.add(McpServerRegistry(server_id="srvC", name="C MCP", url="https://ex/c"))
+    # srvD intentionally has NO registry row (name/url must come back None).
+    _i = [0]
+    def _add(sid, ax, lbl, ver, day):
+        _i[0] += 1
+        s2.add(McpLlmAxisScore(id=_i[0], server_id=sid, axis_name=ax, label=lbl,
+                               model_version=ver, scored_at=base_ts + _td(days=day)))
+    # srvA: 3 versions, distinct scored_at. overall_risk LOW->MEDIUM->HIGH (two changes);
+    # auth_strength WEAK->WEAK->STRONG (one change, v2->v3); maintainer_trust present only
+    # in v1 (NEW) and v3 (ESTABLISHED) -- absent from v2 (exercises None old/new label).
+    _add("srvA", "overall_risk", "LOW", "v1", 1)
+    _add("srvA", "auth_strength", "WEAK", "v1", 1)
+    _add("srvA", "maintainer_trust", "NEW", "v1", 1)
+    _add("srvA", "overall_risk", "MEDIUM", "v2", 2)
+    _add("srvA", "auth_strength", "WEAK", "v2", 2)
+    _add("srvA", "overall_risk", "HIGH", "v3", 3)
+    _add("srvA", "auth_strength", "STRONG", "v3", 3)
+    _add("srvA", "maintainer_trust", "ESTABLISHED", "v3", 3)
+    # srvB: 2 versions, identical labels -> multi-version candidate but zero changes.
+    _add("srvB", "overall_risk", "LOW", "v1", 1)
+    _add("srvB", "overall_risk", "LOW", "v2", 2)
+    # srvC: single version -> excluded by HAVING count>1.
+    _add("srvC", "overall_risk", "HIGH", "v1", 1)
+    # srvD: 2 versions, a change, but no registry row -> name/url None.
+    _add("srvD", "data_sensitivity", "LOW", "v1", 1)
+    _add("srvD", "data_sensitivity", "HIGH", "v2", 2)
+    s2.commit(); s2.close()
+
+    app2 = FastAPI(); app2.include_router(router)
+    def _override_session2():
+        d = TS2()
+        try:
+            yield d
+        finally:
+            d.close()
+    app2.dependency_overrides[get_session] = _override_session2
+    c2 = TestClient(app2)
+
+    matrix = [
+        {}, {"axis": "overall_risk"}, {"axis": "auth_strength"},
+        {"axis": "maintainer_trust"}, {"axis": "data_sensitivity"},
+        {"since_version": "v1"}, {"since_version": "v2"}, {"since_version": "v99"},
+        {"limit": 1}, {"axis": "overall_risk", "since_version": "v2"},
+    ]
+    for params in matrix:
+        q = "&".join(f"{k}={v}" for k, v in params.items())
+        url_ = "/api/probes/axes/attribution" + (f"?{q}" if q else "")
+        got = c2.get(url_)
+        assert got.status_code == 200, f"{url_}: {got.status_code} {got.text}"
+        rs = TS2()
+        try:
+            ref = _reference_attribution(rs,
+                                         params.get("since_version"),
+                                         params.get("axis"),
+                                         params.get("limit", 100))
+        finally:
+            rs.close()
+        assert got.json() == ref.model_dump(), (
+            f"DIVERGENCE on {url_}:\n optimized={got.json()}\n reference={ref.model_dump()}")
+
+    # Non-degenerate: the matrix must actually exercise changes (not a vacuous pass).
+    base_total = c2.get("/api/probes/axes/attribution").json()["total"]
+    assert base_total >= 5, f"fixture too thin to be a real test: total={base_total}"
+    # Anti-vanity (a): an unreachable since_version returns EMPTY, never fabricated.
+    assert c2.get("/api/probes/axes/attribution?since_version=v99").json() == {
+        "changes": [], "total": 0, "since_version": "v99"}
+
+    print(f"PASS (equivalence matrix {len(matrix)} cases; base_total={base_total})")

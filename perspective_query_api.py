@@ -199,25 +199,66 @@ def conditional_facet_counts(db: Session, filters: dict,
                                    {"value": "false", "count": n_clean}]
 
     if model_version:
-        for axis in AXES:
+        # FU-1722: the 7 axis facets are the dominant cost of this fan-out -- each
+        # is an EXISTS GROUP-BY over mcp_llm_axis_scores (~4.7M rows on the Fly PG),
+        # and 7 of them in series are what push a curated perspective past the
+        # request read budget -> HTTP 503 ("this perspective is too large to serve
+        # right now", WEBUI-NIGHTLY 503s on "High & Critical risk" / "Official &
+        # established"). When NO axis facet is selected, exclude-own-group is a
+        # no-op for every axis (there is no `axis:` key to exclude), so all 7 share
+        # ONE identical predicate and collapse into a SINGLE `GROUP BY axis_name,
+        # label` scan -- result-identical (count(distinct server_id) within each
+        # axis_name partition == the per-axis count) but one statement, not seven.
+        # When an axis facet IS selected the exclude-own-group predicate differs
+        # per axis, so the merge is unsound there -> keep the per-axis loop.
+        axis_selected = any(k.startswith("axis:") and k[len("axis:"):] in AXES
+                            for k in filters)
+        if not axis_selected:
             _arm()
-            gkey = f"axis:{axis}"
-            preds = compile_filters(filters, model_version, exclude=gkey,
+            # No axis key present, so exclude=<any axis> leaves the shared
+            # registry/trust/cve predicate unchanged -- identical for all 7 axes.
+            preds = compile_filters(filters, model_version,
+                                    exclude="axis:" + AXES[0],
                                     trust_bounds=trust_bounds)
             member = select(McpServerRegistry.server_id).where(
                 McpServerRegistry.server_id == McpLlmAxisScore.server_id)
             if preds:
                 member = member.where(and_(*preds))
-            q = (select(McpLlmAxisScore.label,
+            q = (select(McpLlmAxisScore.axis_name, McpLlmAxisScore.label,
                         func.count(func.distinct(McpLlmAxisScore.server_id)))
                  .where(McpLlmAxisScore.model_version == model_version,
-                        McpLlmAxisScore.axis_name == axis,
+                        McpLlmAxisScore.axis_name.in_(AXES),
                         McpLlmAxisScore.label.is_not(None),
                         exists(member))
-                 .group_by(McpLlmAxisScore.label))
-            counts[gkey] = sorted(
-                ({"value": str(v), "count": int(c)} for v, c in db.execute(q)),
-                key=lambda d: -d["count"])
+                 .group_by(McpLlmAxisScore.axis_name, McpLlmAxisScore.label))
+            by_axis: Dict[str, list] = {a: [] for a in AXES}
+            for axis_name, label, c in db.execute(q):
+                if axis_name in by_axis and label is not None:
+                    by_axis[axis_name].append(
+                        {"value": str(label), "count": int(c)})
+            for axis in AXES:
+                counts[f"axis:{axis}"] = sorted(by_axis[axis],
+                                                key=lambda d: -d["count"])
+        else:
+            for axis in AXES:
+                _arm()
+                gkey = f"axis:{axis}"
+                preds = compile_filters(filters, model_version, exclude=gkey,
+                                        trust_bounds=trust_bounds)
+                member = select(McpServerRegistry.server_id).where(
+                    McpServerRegistry.server_id == McpLlmAxisScore.server_id)
+                if preds:
+                    member = member.where(and_(*preds))
+                q = (select(McpLlmAxisScore.label,
+                            func.count(func.distinct(McpLlmAxisScore.server_id)))
+                     .where(McpLlmAxisScore.model_version == model_version,
+                            McpLlmAxisScore.axis_name == axis,
+                            McpLlmAxisScore.label.is_not(None),
+                            exists(member))
+                     .group_by(McpLlmAxisScore.label))
+                counts[gkey] = sorted(
+                    ({"value": str(v), "count": int(c)} for v, c in db.execute(q)),
+                    key=lambda d: -d["count"])
     return counts
 
 
@@ -458,12 +499,112 @@ if __name__ == "__main__":
     spy = _SpyDeadline()
     _facets = conditional_facet_counts(
         s, {"risk_tier": ["HIGH"]}, "v3", _trust_bounds(s), deadline=spy)
-    expected_fanout = len(REGISTRY_FACETS) + 1 + 2 + len(AXES)  # vuln on, hi>lo, mv set
+    # FU-1722: with NO axis facet selected, the 7 per-axis EXISTS GROUP-BYs merge
+    # into ONE `GROUP BY axis_name, label` statement, so the axis fan-out costs 1
+    # arm, not len(AXES). Still armed per-statement (the FU-1665 property holds),
+    # just fewer statements -- which is the fix for the read-budget 503.
+    expected_fanout = len(REGISTRY_FACETS) + 1 + 2 + 1  # vuln on, hi>lo, mv set, axes merged
     assert spy.arms == expected_fanout, (spy.arms, expected_fanout)
     assert spy.arms > 1, "the whole fan-out must be armed per-statement, not once"
     # The fan-out counts are identical with (spy) and without (pre-FU-1665 call
     # shape, deadline=None) the deadline -- the guard bounds time, never a count.
     _plain = conditional_facet_counts(s, {"risk_tier": ["HIGH"]}, "v3", _trust_bounds(s))
     assert _facets == _plain, "arming must not alter any facet count"
+    # FU-1722: when an axis facet IS selected, exclude-own-group differs per axis,
+    # so the merge is unsound and we keep the per-axis loop -- len(AXES) arms.
+    spy_ax = _SpyDeadline()
+    conditional_facet_counts(s, {"axis:auth_strength": ["WEAK"]}, "v3",
+                             _trust_bounds(s), deadline=spy_ax)
+    assert spy_ax.arms == len(REGISTRY_FACETS) + 1 + 2 + len(AXES), spy_ax.arms
+
+    # ------------------------------------------------------------------ FU-1722
+    # Two-pole result-identity for the axis-fan-out merge, on a FRESH engine with
+    # heterogeneous rows whose labels OVERLAP ACROSS AXES (real axis scores share
+    # a label vocabulary -- CRITICAL/HIGH appear in many axes). The ORACLE is the
+    # byte-faithful per-axis loop this change replaces; the merged path must equal
+    # it exactly (as {value: count} per axis). Cross-axis label overlap is what
+    # gives the check teeth: a merge that groups by label WITHOUT partitioning by
+    # axis_name conflates CRITICAL-in-overall_risk with CRITICAL-in-auth_strength,
+    # so the oracle must disagree (verified live: that mutation fails this block).
+    def _oracle_per_axis(db, filters, mv, bounds):
+        out = {}
+        for axis in AXES:
+            gkey = f"axis:{axis}"
+            preds = compile_filters(filters, mv, exclude=gkey, trust_bounds=bounds)
+            member = select(R.server_id).where(R.server_id == A.server_id)
+            if preds:
+                member = member.where(and_(*preds))
+            q = (select(A.label, func.count(func.distinct(A.server_id)))
+                 .where(A.model_version == mv, A.axis_name == axis,
+                        A.label.is_not(None), exists(member))
+                 .group_by(A.label))
+            out[gkey] = {str(v): int(c) for v, c in db.execute(q)}
+        return out
+
+    def _as_maps(fc):
+        return {k: {d["value"]: d["count"] for d in v}
+                for k, v in fc.items() if k.startswith("axis:")}
+
+    eng2 = create_engine("sqlite://")
+    Base.metadata.create_all(eng2)
+    s2 = sessionmaker(bind=eng2)()
+    # 3 servers, 3 axes. Label CRITICAL appears in BOTH overall_risk and
+    # auth_strength; HIGH appears in BOTH overall_risk and network_egress. Plus a
+    # NULL-label row (excluded) and a non-latest model_version row (excluded).
+    s2.add_all([
+        R(server_id="a", name="srv-a", risk_tier="CRITICAL", verdict="CRITICAL",
+          registry_source="github", trust_score=20.0),
+        R(server_id="b", name="srv-b", risk_tier="CRITICAL", verdict="CRITICAL",
+          registry_source="npm", trust_score=40.0),
+        R(server_id="c", name="srv-c", risk_tier="HIGH", verdict="HIGH",
+          registry_source="github", trust_score=60.0),
+        A(id=10, server_id="a", axis_name="overall_risk", label="CRITICAL", model_version="v9"),
+        A(id=11, server_id="b", axis_name="overall_risk", label="CRITICAL", model_version="v9"),
+        A(id=12, server_id="c", axis_name="overall_risk", label="HIGH", model_version="v9"),
+        A(id=13, server_id="a", axis_name="auth_strength", label="CRITICAL", model_version="v9"),
+        A(id=14, server_id="b", axis_name="auth_strength", label="WEAK", model_version="v9"),
+        A(id=15, server_id="c", axis_name="auth_strength", label=None, model_version="v9"),
+        A(id=16, server_id="a", axis_name="network_egress", label="HIGH", model_version="v9"),
+        A(id=17, server_id="b", axis_name="network_egress", label="NARROW", model_version="v9"),
+        A(id=18, server_id="a", axis_name="overall_risk", label="LOW", model_version="v-old"),
+    ])
+    s2.commit()
+    bounds2 = _trust_bounds(s2)
+
+    # Pole A (GREEN): no axis facet selected -> merged path == per-axis oracle.
+    # (An EMPTY filter is the cached global-universe path, not the merge, so it is
+    # excluded here; the merge only runs for a non-empty, axis-free filter -- which
+    # is exactly the curated-perspective case that 503s.)
+    for filt in ({"risk_tier": ["CRITICAL"]}, {"registry_source": ["github"]}):
+        _, _, fc = query_perspective_servers(s2, filt)
+        got = _as_maps(fc)
+        want = _oracle_per_axis(s2, filt, "v9", bounds2)
+        assert got == want, (filt, got, want)
+    # the merge counted something non-trivial with CROSS-AXIS label overlap:
+    _, _, fc_crit = query_perspective_servers(s2, {"risk_tier": ["CRITICAL"]})
+    crit = _as_maps(fc_crit)
+    assert crit["axis:overall_risk"] == {"CRITICAL": 2}, crit["axis:overall_risk"]
+    assert crit["axis:auth_strength"] == {"CRITICAL": 1, "WEAK": 1}, crit["axis:auth_strength"]
+    assert crit["axis:network_egress"] == {"HIGH": 1, "NARROW": 1}, crit["axis:network_egress"]
+
+    # Pole B (RED): a merge that forgets to partition by axis_name (groups by
+    # label only) conflates the same label across axes -> the oracle must DISAGREE,
+    # proving the equality check above is discriminating, not trivially satisfiable.
+    def _broken_merge(db, mv, bounds):
+        q = (select(A.label, func.count(func.distinct(A.server_id)))
+             .where(A.model_version == mv, A.axis_name.in_(AXES),
+                    A.label.is_not(None))
+             .group_by(A.label))
+        flat = {str(v): int(c) for v, c in db.execute(q)}
+        return {f"axis:{axis}": dict(flat) for axis in AXES}
+    broken = _broken_merge(s2, "v9", bounds2)
+    oracle_all = _oracle_per_axis(s2, {}, "v9", bounds2)
+    assert broken != oracle_all, "Pole B: a non-partitioned merge must be caught by the oracle"
+
+    # Control: excluded rows stay excluded -- no NULL label leaks, no stale
+    # model_version leaks (overall_risk LOW@v-old must be absent at v9).
+    assert "LOW" not in oracle_all["axis:overall_risk"], oracle_all["axis:overall_risk"]
+    assert _as_maps(query_perspective_servers(
+        s2, {"risk_tier": ["CRITICAL"]})[2])["axis:overall_risk"] == {"CRITICAL": 2}
 
     print("PASS")

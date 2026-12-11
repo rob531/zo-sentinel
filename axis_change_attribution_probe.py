@@ -136,7 +136,11 @@ def get_axis_attribution(
         # Versions present for the checked axes, ordered by min(scored_at) ascending
         # with NULL mins last -- matches the former
         # `GROUP BY model_version ORDER BY min(scored_at)` under Postgres (NULLS LAST).
-        versions = sorted(vm.keys(), key=lambda v: (vm[v] is None, vm[v]))
+        # model_version is a deterministic secondary key so an exact min(scored_at)
+        # tie is ordered predictably (the former bare ORDER BY min(scored_at) left
+        # ties undefined); in practice each rescore wave stamps a distinct scored_at
+        # so ties do not arise across versions.
+        versions = sorted(vm.keys(), key=lambda v: (vm[v] is None, vm[v], v))
         if len(versions) < 2:
             continue
 

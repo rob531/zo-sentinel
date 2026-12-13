@@ -61,16 +61,77 @@ def live_tier(origin: str, server_id: str, timeout: float = 15.0):
     return None, False
 
 
+def canonical_map(cur, server_ids) -> dict:
+    """{server_id: canonical server_id} via app/identity (migration 0018), on this psycopg2 cursor.
+
+    Same rules as the live site: honours IDENTITY_RESOLVE=0, only counts a canonical whose registry
+    row exists, and fails open to the id itself when server_identity is empty, missing or unreadable
+    (a SAVEPOINT keeps an error from poisoning the guard's transaction)."""
+    ids = sorted({s for s in server_ids if s})
+    m = {s: s for s in ids}
+    if not ids:
+        return m
+    try:
+        from app import identity as ID
+    except ImportError:
+        return m
+    if not ID.enabled():
+        return m
+    try:
+        cur.execute("SAVEPOINT guard_identity")
+        cur.execute(ID._CANON_SQL.format(pred="= ANY(%s)"), (ids,))
+        rows = cur.fetchall()
+        cur.execute("RELEASE SAVEPOINT guard_identity")
+    except Exception:  # noqa: BLE001 -- fail open, exactly like the site
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT guard_identity")
+        except Exception:  # noqa: BLE001
+            pass
+        return m
+    m.update({a: (c or a) for a, c, _ in rows})
+    return m
+
+
+def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
+    """Pure core of the live sample. live = {sampled id: served tier, None = hidden}; cmap = {sampled
+    id: canonical}; registry / planned = {canonical id: stored risk_tier / planner target}.
+
+    The live site answers for an alias with its canonical's assessment, so each sampled id is judged
+    against its CANONICAL's registry tier and planner target. Alias rows keep their own tier in the
+    registry (identity never writes risk_tier); the full recompute still checks every row on its own."""
+    mism, planner_mism, hidden, aliases = 0, 0, 0, 0
+    examples, planner_examples = [], []
+    for sid, t in live.items():
+        canon = cmap.get(sid, sid)
+        if canon != sid:
+            aliases += 1
+        if t is None:
+            hidden += 1
+            continue
+        reg = registry.get(canon)
+        if reg != t:                   # exact, as registry readers compare
+            mism += 1
+            if len(examples) < 5:
+                examples.append({"server_id": sid, "canonical": canon, "registry": reg, "served": t})
+        target = planned.get(canon)
+        if target is not None and target != t:
+            planner_mism += 1
+            if len(planner_examples) < 5:
+                planner_examples.append({"server_id": sid, "canonical": canon, "planner": target,
+                                         "served": t})
+    return {"mismatch": mism, "hidden_skipped": hidden, "aliases_resolved": aliases,
+            "examples": examples, "planner_vs_live_mismatch": planner_mism,
+            "planner_examples": planner_examples}
+
+
 def sample(conn, n: int, origin: str) -> dict:
     cur = conn.cursor()
-    cur.execute("SELECT server_id, risk_tier FROM mcp_server_registry TABLESAMPLE SYSTEM (0.5) LIMIT %s",
-                (n * 3,))
-    rows = cur.fetchall()
+    cur.execute("SELECT server_id FROM mcp_server_registry TABLESAMPLE SYSTEM (0.5) LIMIT %s", (n * 3,))
+    rows = [r[0] for r in cur.fetchall()]
     random.shuffle(rows)
-    checked, mism, errors, hidden, examples = 0, 0, 0, 0, []
-    live = {}
-    for sid, reg in rows:
-        if checked >= n:
+    errors, live = 0, {}
+    for sid in rows:
+        if len(live) >= n:
             break
         try:
             t, ok = live_tier(origin, sid)
@@ -82,35 +143,28 @@ def sample(conn, n: int, origin: str) -> dict:
         if not ok:
             errors += 1
             continue
-        checked += 1
         live[sid] = t
-        if t is None:
-            hidden += 1
-            continue
-        if reg != t:                   # exact, as registry readers compare
-            mism += 1
-            if len(examples) < 5:
-                examples.append({"server_id": sid, "registry": reg, "served": t})
-    # Planner parity (Argon cond. 2): does the tower's derivation give what Fly serves for the same
-    # servers? A mismatch here means the derivations differ (e.g. SERVING_FULL_MODEL_ALLOWLIST armed on
-    # Fly but not on the tower), which a registry-vs-live check alone would not separate from drift.
-    planner_mism, planner_examples = 0, []
-    ids = [s for s, t in live.items() if t is not None]
-    if ids:
+    # Resolve aliases first (the live lookup already did), then judge against the canonical.
+    cmap = canonical_map(cur, live)
+    canon_ids = sorted(set(cmap.values()))
+    registry, planned = {}, {}
+    if canon_ids:
+        # Planner parity (Argon cond. 2): does the tower's derivation give what Fly serves? A mismatch
+        # here means the derivations differ (e.g. the serving allowlist differs between Fly and the
+        # tower), which a registry-vs-live check alone would not separate from drift.
         mv_filter, mv_params = ("", [])
         allow = B._allowlist()
         if allow:
             mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow])
-        cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter), [ids] + mv_params)
+        cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
+                    [canon_ids] + mv_params)
         for r in cur.fetchall():
+            registry[r[0]] = r[4]
             target, _ = B.plan_row(*r)
-            if target is not None and target != live[r[0]]:
-                planner_mism += 1
-                if len(planner_examples) < 5:
-                    planner_examples.append({"server_id": r[0], "planner": target, "served": live[r[0]]})
-    return {"checked": checked, "mismatch": mism, "hidden_skipped": hidden, "errors": errors,
-            "examples": examples, "planner_vs_live_mismatch": planner_mism,
-            "planner_examples": planner_examples}
+            planned[r[0]] = target
+    out = {"checked": len(live), "errors": errors}
+    out.update(compare_live(live, cmap, registry, planned))
+    return out
 
 
 def alert(summary: dict) -> None:

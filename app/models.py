@@ -265,3 +265,17 @@ class McpUnauthAccess(Base):
     source: Mapped[Optional[str]] = mapped_column(String(40))
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True),
                                                            server_default=func.now())
+
+
+class ServerIdentity(Base):
+    """One canonical identity per server across directory listings (0018).
+    Written by tools/canonical/identity_sync.py; read by app/identity.py."""
+    __tablename__ = "server_identity"
+    server_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    base_key: Mapped[str] = mapped_column(String(700), index=True)
+    identity_key: Mapped[str] = mapped_column(String(900), index=True)
+    identity_class: Mapped[str] = mapped_column(String(32))
+    canonical_server_id: Mapped[str] = mapped_column(String(128), index=True)
+    rule: Mapped[str] = mapped_column(String(32))
+    set_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())

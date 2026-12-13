@@ -73,7 +73,7 @@ def sample(conn, n: int, origin: str) -> dict:
             break
         try:
             t, ok = live_tier(origin, sid)
-        except Exception as e:  # noqa: BLE001 -- counted, never silent
+        except Exception:  # noqa: BLE001 -- counted, never silent
             errors += 1
             if errors > n // 2:
                 break
@@ -129,12 +129,10 @@ def main(argv=None) -> int:
         cur = conn.cursor()
         cur.execute(f"SET statement_timeout = {B.STATEMENT_TIMEOUT_MS}")
         if not a.skip_full:
-            changes, stats = [], {}
             from collections import Counter
             st = Counter()
             for batch in B.iter_rows(cur, None):
-                ch, s = B.plan(batch)
-                changes += ch
+                _, s = B.plan(batch)
                 st.update(s)
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],
                                "held_back_untouched": st["held_back_untouched"],

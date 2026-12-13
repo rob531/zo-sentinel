@@ -198,6 +198,37 @@ def rank_search_rows(cands, q: str) -> list:
             seen.add(r[0])
             out.append(tuple(r[:4]))
     return out
+
+
+def collapse_to_identity(db, cands, q=None) -> list:
+    """One search row per server identity: every alias listing is replaced by its
+    canonical listing (fetched if the scan did not return it), keeping first-seen order."""
+    from sqlalchemy import bindparam, text
+
+    from .identity import canonical_map
+    cmap = canonical_map(db, [c[0] for c in cands])
+    have = {c[0]: tuple(c) for c in cands}
+    missing = sorted({cmap.get(c[0], c[0]) for c in cands} - set(have))
+    if missing:
+        try:
+            with db.begin_nested():
+                for r in db.execute(text(
+                        "SELECT server_id, name, registry_source, url, risk_tier "
+                        "FROM mcp_server_registry WHERE server_id IN :ids")
+                        .bindparams(bindparam("ids", expanding=True)), {"ids": missing}).all():
+                    have[r[0]] = tuple(r)
+        except Exception:  # noqa: BLE001 -- fall back to the alias row itself
+            log.info("canonical row fetch failed open", exc_info=True)
+    out = []
+    for c in cands:
+        row = have.get(cmap.get(c[0], c[0])) or tuple(c)
+        if q is not None and c[3] == q and row[3] != q:
+            # the searched URL is this alias's listing: keep the exact-URL rank
+            row = (row[0], row[1], row[2], q, row[4])
+        out.append(row)
+    return out
+
+
 _SEARCH_SLOTS = threading.BoundedSemaphore(2)   # concurrent name scans per worker
 MAX_BATCH_CALLS = 5                              # tools/call messages per POST
 
@@ -209,12 +240,19 @@ def call_tool(name: str, args: dict) -> dict:
         sid = str(args.get("server_id", "")).strip()
         if not P._SAFE_ID.match(sid):
             return _tool_text("server_id is not valid.", is_error=True)
+        from .identity import canonical_of
         with P._session() as db:
             P._arm_timeout(db, 4000)
-            view = P.load_public_view(db, sid)
+            canon = canonical_of(db, sid)
+            view = P.load_public_view(db, canon)
         if view is None:
             return _tool_text(f"No server with id {sid}. Use search_servers first.", is_error=True)
         p = assessment_payload(view)
+        if canon != sid:
+            # Another listing of the same server: answer with the server's one assessment.
+            p["requested_server_id"] = sid
+            p["note_identity"] = ("This id is another directory listing of the same server; "
+                                  "the assessment shown is the server's single assessment.")
         return _tool_text(_assessment_text(p), p)
 
     if name == "search_servers":
@@ -243,6 +281,7 @@ def call_tool(name: str, args: dict) -> dict:
                         "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
                         {"u": q, "l": like, "n": SEARCH_CANDIDATES}).all()]
+                    cands = collapse_to_identity(db, cands, q)
                 rows = rank_search_rows(cands, q)[:limit]
             finally:
                 _SEARCH_SLOTS.release()

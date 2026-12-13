@@ -61,17 +61,18 @@ def registry_target(model_version: Optional[str], labels: Mapping, url: Optional
                     name: Optional[str], description: Optional[str]) -> Optional[str]:
     """What mcp_server_registry.risk_tier must hold for this server.
 
-    * no score at all                      -> 'unassessed'
     * held-back payments pool (not hybrid) -> None: LEAVE THE CURRENT VALUE UNTOUCHED. The pool is
       under recalibration and its labels are hidden publicly; a cache sync must neither release
-      nor change them.
+      nor change them. Checked FIRST, as the page does: a pool server with no servable score is
+      still shown as under recalibration, not as unassessed.
+    * no score at all                      -> 'unassessed'
     * otherwise                            -> the published tier, or 'unassessed' when the newest
       model_version has no publishable overall label.
     """
-    if model_version is None:
-        return UNASSESSED
     if is_hidden(name, description, url, model_version):
         return None
+    if model_version is None:
+        return UNASSESSED
     return published_tier(url, name, labels) or UNASSESSED
 
 

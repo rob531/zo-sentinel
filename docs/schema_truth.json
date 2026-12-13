@@ -5,7 +5,7 @@
     "app/db.py"
   ],
   "app_models": {
-    "count": 16,
+    "count": 17,
     "classes": [
       "Org",
       "User",
@@ -22,7 +22,8 @@
       "ThreatIntelRef",
       "CadenceJobRun",
       "FreshnessStat",
-      "McpUnauthAccess"
+      "McpUnauthAccess",
+      "ServerIdentity"
     ],
     "detail": [
       {
@@ -298,6 +299,23 @@
           "source",
           "updated_at"
         ]
+      },
+      {
+        "class": "ServerIdentity",
+        "tablename": "server_identity",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "server_id",
+          "base_key",
+          "identity_key",
+          "identity_class",
+          "canonical_server_id",
+          "rule",
+          "set_at",
+          "updated_at"
+        ]
       }
     ],
     "public_names": [
@@ -323,6 +341,7 @@
       "Perspective",
       "PerspectiveEvent",
       "PerspectiveSnapshot",
+      "ServerIdentity",
       "String",
       "Text",
       "ThreatIntelRef",

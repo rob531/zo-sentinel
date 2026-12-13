@@ -473,17 +473,20 @@ def server_page(server_id: str, request: Request):
         return HTMLResponse(render_not_found(server_id), status_code=404)
     from fastapi.responses import RedirectResponse
 
-    from .identity import also_listed, canonical_of
+    from .identity import also_listed, canonical_info
     with _session() as db:
         _arm_timeout(db, 4000)
-        canon = canonical_of(db, server_id)
+        canon, settled = canonical_info(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
             # One server, one page: every other listing of it points here.
             # Same-origin by construction: a fixed "/s/" prefix and the id fully
             # percent-encoded, so no stored value can turn it into an off-site URL.
+            # Permanent only once the canonical carries a published tier; until
+            # then the canonical may still be re-picked, so don't let caches pin it.
             from urllib.parse import quote
-            return RedirectResponse("/s/" + quote(canon, safe=""), status_code=301,
-                                    headers={"Cache-Control": "public, max-age=600"})
+            return RedirectResponse(
+                "/s/" + quote(canon, safe=""), status_code=301 if settled else 302,
+                headers={"Cache-Control": "public, max-age=600" if settled else "no-store"})
         view = load_public_view(db, server_id)
         if view is not None:
             view["also_listed"] = also_listed(db, server_id)
@@ -565,14 +568,18 @@ def sitemap_shards(db) -> dict:
 
     from sqlalchemy import text
 
-    from .identity import NOT_ALIAS_SQL
+    from .identity import not_alias_sql
     _arm_timeout(db, 60000)
-    rows = db.execute(text(
-        "SELECT server_id FROM mcp_server_registry r "
-        "WHERE upper(risk_tier) IN ('LOW','MEDIUM') "
-        "AND NOT (coalesce(name,'')||' '||coalesce(description,'')||' '||coalesce(url,'')) ~* :p "
-        "AND " + NOT_ALIAS_SQL.format(col="r.server_id")),
-        {"p": _HELD_BACK_SQL}).all()
+    base = ("SELECT server_id FROM mcp_server_registry r "
+            "WHERE upper(risk_tier) IN ('LOW','MEDIUM') "
+            "AND NOT (coalesce(name,'')||' '||coalesce(description,'')||' '||coalesce(url,'')) ~* :p")
+    try:
+        with db.begin_nested():
+            rows = db.execute(text(base + " AND " + not_alias_sql("r.server_id")),
+                              {"p": _HELD_BACK_SQL}).all()
+    except Exception:  # noqa: BLE001 -- identity overlay unreadable: per-listing sitemap, never none
+        log.warning("sitemap identity filter failed open", exc_info=True)
+        rows = db.execute(text(base), {"p": _HELD_BACK_SQL}).all()
     shards: dict = {s: [] for s in SHARDS}
     for (sid,) in rows:
         if sid and _SAFE_ID.match(sid):

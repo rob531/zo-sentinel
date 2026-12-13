@@ -35,26 +35,43 @@ def _not_alias():
                            ServerIdentity.canonical_server_id != ServerIdentity.server_id)
 
 
+def _na(per_server: bool) -> tuple:
+    return (_not_alias(),) if per_server else ()
+
+
 def compute_summary(db: Session) -> Dict:
+    """Per-server counts; falls back to per-listing counts if the identity
+    overlay (server_identity) is unreadable, so the dashboard never 500s on it."""
+    import os
+    if os.environ.get("IDENTITY_RESOLVE", "1") == "0":
+        return _compute(db, per_server=False)
+    try:
+        with db.begin_nested():
+            return _compute(db, per_server=True)
+    except Exception:  # noqa: BLE001
+        return _compute(db, per_server=False)
+
+
+def _compute(db: Session, per_server: bool) -> Dict:
     # Server counts are per identity (one server listed by several directories
     # counts once); `listings_total` keeps the raw per-listing row count.
     listings_total = db.execute(
         select(func.count()).select_from(McpServerRegistry)).scalar() or 0
     registry_total = db.execute(
-        select(func.count()).select_from(McpServerRegistry).where(_not_alias())).scalar() or 0
+        select(func.count()).select_from(McpServerRegistry).where(*_na(per_server))).scalar() or 0
     scored = db.execute(
         select(func.count()).select_from(McpServerRegistry)
         .where(
             McpServerRegistry.risk_tier.is_not(None),
             func.lower(McpServerRegistry.risk_tier) != "unassessed",
-            _not_alias(),
+            *_na(per_server),
         )).scalar() or 0
     dist_rows = db.execute(
         select(McpServerRegistry.risk_tier, func.count())
         .where(
             McpServerRegistry.risk_tier.is_not(None),
             func.lower(McpServerRegistry.risk_tier) != "unassessed",
-            _not_alias(),
+            *_na(per_server),
         )
         .group_by(McpServerRegistry.risk_tier)).all()
     risk_distribution = {str(t).upper(): int(c) for t, c in dist_rows if t}

@@ -227,10 +227,10 @@ def test_public_surfaces_resolve_through_identity():
     me = (ROOT / "app" / "mcp_endpoint.py").read_text()
     mn = (ROOT / "app" / "main.py").read_text()
     ds = (ROOT / "dashboard_summary_api.py").read_text()
-    assert pp.count("canonical_of(") >= 2, "server page + badge must resolve the canonical id"
-    assert 'NOT_ALIAS_SQL.format(col="r.server_id")' in pp, "sitemap must exclude alias listings"
+    assert "canonical_info(" in pp and "canonical_of(" in pp, "server page + badge must resolve"
+    assert 'not_alias_sql("r.server_id")' in pp, "sitemap must exclude alias listings"
     assert "canonical_of(" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
-    assert "NOT_ALIAS_SQL" in mn, "landing scored count must be per server"
+    assert "not_alias_sql" in mn, "landing scored count must be per server"
     assert "_not_alias()" in ds, "dashboard counts must be per server"
 
 
@@ -328,3 +328,55 @@ def test_v22_repo_rows_not_pulled_into_a_fork_package():
     assert a["gl"].canonical_server_id == a["g"].canonical_server_id == a["o"].canonical_server_id
     assert a["g"].identity_key != a["f"].identity_key
     assert R.name_sig("octocode-ai-linux-x64-baseline") == R.name_sig("octocode-ai")
+
+
+def test_v23_collection_repo_with_one_child_package_keeps_repo_rows_apart():
+    repo = "https://github.com/kindrat86/agentmail"
+    ls = [L("g", "github", "kindrat86/agentmail", repo, tier="LOW"),
+          L("p", "npm", "sanctions-mcp", meta={"name": "sanctions-mcp", "repository": repo}, tier="HIGH"),
+          L("gl", "glama", "Sanctions MCP", repo)]
+    a = by_id(R.assign(ls))
+    assert a["g"].canonical_server_id == "g" and a["p"].canonical_server_id == "p"
+    assert a["gl"].canonical_server_id == "p"
+
+
+def test_v23_redirect_302_until_canonical_scored_and_missing_canonical_fails_open(db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import models as Mo
+    from app import public_pages as P
+    from app.identity import canonical_of
+    with db() as s:
+        s.add(Mo.McpServerRegistry(server_id="u", registry_source="github", name="u"))
+        s.add(Mo.McpServerRegistry(server_id="ua", registry_source="glama", name="u"))
+        s.add(Mo.ServerIdentity(server_id="u", base_key="ku", identity_key="ku", identity_class="merged",
+                                canonical_server_id="u", rule="t"))
+        s.add(Mo.ServerIdentity(server_id="ua", base_key="ku", identity_key="ku", identity_class="merged",
+                                canonical_server_id="u", rule="t"))
+        s.add(Mo.ServerIdentity(server_id="z2", base_key="kx", identity_key="kx", identity_class="merged",
+                                canonical_server_id="gone", rule="t"))
+        s.commit()
+        assert canonical_of(s, "z2") == "z2"            # canonical vanished -> self
+    monkeypatch.setattr(P, "load_public_view", lambda d, sid: None)
+    app = FastAPI()
+    app.include_router(P.router)
+    c = TestClient(app)
+    r = c.get("/s/ua", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["cache-control"] == "no-store"
+    assert c.get("/s/gl", follow_redirects=False).status_code == 301
+
+
+def test_v23_kill_switch_and_dashboard_fail_open(db, monkeypatch):
+    import dashboard_summary_api as D
+    from app.identity import canonical_of
+    monkeypatch.setenv("IDENTITY_RESOLVE", "0")
+    with db() as s:
+        assert canonical_of(s, "gl") == "gl"
+        assert D.compute_summary(s)["registry_total"] == 3
+    monkeypatch.delenv("IDENTITY_RESOLVE")
+    eng = create_engine("sqlite://")
+    from app import models as Mo
+    Mo.McpServerRegistry.__table__.create(eng)      # registry only, no identity table
+    with sessionmaker(bind=eng)() as s:
+        s.add(Mo.McpServerRegistry(server_id="a", risk_tier="LOW")); s.commit()
+        assert D.compute_summary(s)["registry_total"] == 1

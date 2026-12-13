@@ -536,10 +536,7 @@ def main():
         _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
                                           "..", "tools", "canonical"))
         import identity_sync as _ids
-        from identity_rules import assign as _assign
-        _ls, _ = _ids.load_incremental(con)
-        _n = _ids.write(con, _assign(_ls, _ids.current_canonicals(con)))
-        log("identity: considered=%d changed=%d" % (len(_ls), _n))
+        log("identity: %s" % _ids.sync_incremental(con))
     except Exception as e:  # noqa: BLE001
         con.rollback()
         log("identity sync deferred to hourly task (%s)" % e)

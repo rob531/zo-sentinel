@@ -180,13 +180,13 @@ def _get_scored_server_count() -> int | None:
             # One count per server identity (0018): alias listings of a server
             # that is already counted are excluded. Fails open to the per-row
             # count if the identity table is unreadable.
-            from .identity import NOT_ALIAS_SQL as _NOT_ALIAS
+            from .identity import not_alias_sql as _not_alias_sql
             try:
                 with db.begin_nested():
                     n = db.execute(_text(
                         "SELECT count(*) FROM mcp_server_registry r "
                         "WHERE r.risk_tier IS NOT NULL AND lower(r.risk_tier) <> 'unassessed' "
-                        "AND " + _NOT_ALIAS.format(col="r.server_id"))).scalar()
+                        "AND " + _not_alias_sql("r.server_id"))).scalar()
             except Exception:  # noqa: BLE001
                 n = db.execute(
                     _select(_func.count())

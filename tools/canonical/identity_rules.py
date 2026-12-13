@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.2"
+RULES_VERSION = "identity-v2.3"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -322,7 +322,9 @@ def _split_group(bkey: str, members: list) -> dict:
     rsig = _repo_sig(bkey)
     osig = "".join(own[:-1]) if own else ""
     roots = (rsig, name_sig(rsig, own), osig)
-    if len(psigs) >= 2:
+    # A lone package whose name is not the repo's (a collection repo publishing one
+    # child) is treated like a multi-package repo: it does not absorb the repo rows.
+    if len(psigs) >= 2 or (len(psigs) == 1 and not _same(psigs[0], roots)):
         for m in members:
             sig = psig(m) if m.package else nsig(m)
             # Repo-level rows stay on the bare repo key unless a package's signature

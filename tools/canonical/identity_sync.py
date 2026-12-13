@@ -20,8 +20,9 @@ Modes
   --from-csv PATH    offline: run the rules over a registry export (no DB).
 
 Idempotent: a write touches only rows whose assignment changed, so a second
-run reports changed=0. Rollback: TRUNCATE server_identity (every id then
-resolves to itself on every public surface, no deploy).
+run reports changed=0. Writers share one advisory lock; upserts go in server_id
+order. Rollback without a deploy: create IDENTITY_SYNC_OFF (KILL_FILE) so nothing
+repopulates, then DELETE FROM server_identity: every id resolves to itself.
 
 DB access follows materialize_canonical_family.py: tower-side, fly proxy,
 --dsn-file. Never writes mcp_server_registry.
@@ -47,6 +48,11 @@ DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
                               r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
                               if os.name == "nt" else "/tmp/IDENTITY_GUARD_FIRE.json")
 UNASSIGNED_GRACE_H = 3
+MAX_GROUP = 100              # an identity bigger than this is treated as an over-merge
+LOCK_KEY = 7_270_018         # pg advisory lock shared by the importer hook and the hourly task
+KILL_FILE = os.environ.get("IDENTITY_SYNC_OFF",
+                           r"D:\zo\runs\identity\IDENTITY_SYNC_OFF" if os.name == "nt"
+                           else "/tmp/IDENTITY_SYNC_OFF")
 
 _ROW_SQL = ("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier "
             "FROM mcp_server_registry r ")
@@ -109,6 +115,14 @@ def load_incremental(con):
                 "LEFT JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
                 "WHERE c.server_id IS NULL")
     keys |= {k for (k,) in cur.fetchall()}
+    # self-heal: identities with two canonicals, and alias chains
+    cur.execute("SELECT DISTINCT base_key FROM server_identity WHERE identity_key IN ("
+                "SELECT identity_key FROM server_identity GROUP BY identity_key "
+                "HAVING count(DISTINCT canonical_server_id) > 1)")
+    keys |= {k for (k,) in cur.fetchall()}
+    cur.execute("SELECT DISTINCT a.base_key FROM server_identity a JOIN server_identity c "
+                "ON c.server_id = a.canonical_server_id WHERE c.canonical_server_id <> c.server_id")
+    keys |= {k for (k,) in cur.fetchall()}
     if not keys:
         return new, keys
     seen = {l.server_id for l in new}
@@ -143,7 +157,7 @@ def write(con, assignments) -> int:
                 "canonical_server_id varchar(128), rule varchar(32)) ON COMMIT DROP")
     buf = io.StringIO()
     w = csv.writer(buf)
-    for a in assignments:
+    for a in sorted(assignments, key=lambda x: x.server_id):   # stable lock order
         w.writerow([a.server_id, a.base_key[:700], a.identity_key[:900], a.identity_class,
                     a.canonical_server_id, a.rule])
     buf.seek(0)
@@ -159,8 +173,31 @@ def write(con, assignments) -> int:
         "IS DISTINCT FROM (EXCLUDED.base_key, EXCLUDED.identity_key, EXCLUDED.identity_class, "
         "EXCLUDED.canonical_server_id, EXCLUDED.rule)")
     n = cur.rowcount
+    # identity rows whose listing left the registry (append-only, so rare)
+    cur.execute("DELETE FROM server_identity si WHERE NOT EXISTS "
+                "(SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.server_id)")
+    n += cur.rowcount
     con.commit()
     return n
+
+
+def sync_incremental(con) -> dict:
+    """The importer hook and the hourly task: locked, incremental, idempotent."""
+    if os.path.exists(KILL_FILE):
+        return {"skipped": "kill switch " + KILL_FILE}
+    cur = con.cursor()
+    cur.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,))
+    if not cur.fetchone()[0]:
+        return {"skipped": "another identity sync holds the lock"}
+    try:
+        ls, _ = load_incremental(con)
+        n = write(con, assign(ls, current_canonicals(con)))
+        return {"considered": len(ls), "changed": n}
+    finally:
+        con.rollback()
+        cur = con.cursor()
+        cur.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+        con.commit()
 
 
 # --------------------------------------------------------------------------- numbers
@@ -220,6 +257,9 @@ CHECKS = {
         "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
         "WHERE upper(c.risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
         "GROUP BY si.identity_key HAVING count(DISTINCT upper(c.risk_tier)) > 1) x",
+    "identities_over_max_group":
+        f"SELECT count(*) FROM (SELECT identity_key FROM server_identity GROUP BY identity_key "
+        f"HAVING count(*) > {MAX_GROUP}) x",
     "unscored_canonical_with_scored_member":
         "SELECT count(*) FROM (SELECT DISTINCT si.identity_key FROM server_identity si "
         "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
@@ -239,6 +279,14 @@ INFO = {
         "JOIN mcp_server_registry m ON m.server_id = si.server_id "
         "WHERE upper(m.risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
         "GROUP BY si.identity_key HAVING count(DISTINCT upper(m.risk_tier)) > 1) x",
+    "largest_identity":
+        "SELECT coalesce(max(n), 0) FROM (SELECT count(*) n FROM server_identity GROUP BY identity_key) x",
+    "alias_tier_two_steps_from_canonical":
+        "SELECT count(*) FROM server_identity si JOIN mcp_server_registry a ON a.server_id = si.server_id "
+        "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
+        "WHERE si.server_id <> si.canonical_server_id AND abs("
+        "array_position(ARRAY['LOW','MEDIUM','HIGH','CRITICAL'], upper(a.risk_tier)) - "
+        "array_position(ARRAY['LOW','MEDIUM','HIGH','CRITICAL'], upper(c.risk_tier))) >= 2",
     "public_scored_count":
         "SELECT count(*) FROM mcp_server_registry r WHERE r.risk_tier IS NOT NULL "
         "AND lower(r.risk_tier) <> 'unassessed' AND NOT EXISTS (SELECT 1 FROM server_identity si "
@@ -263,11 +311,13 @@ def run_check(con, flag_path) -> int:
     print(json.dumps(out))
     if fails:
         os.makedirs(os.path.dirname(flag_path) or ".", exist_ok=True)
-        with open(flag_path, "w", encoding="utf-8") as f:
+        tmp = flag_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"count": len(fails), "scripts": [f"{k}={out[k]}" for k in fails],
                        "recipe": "server identity invariant broken: run tools/canonical/identity_sync.py "
                                  "--apply, then --check; see docs in identity_rules.py",
                        "detail": out}, f, indent=1)
+        os.replace(tmp, flag_path)   # atomic: the watcher never reads half a file
         return 2
     if os.path.exists(flag_path):
         os.remove(flag_path)
@@ -319,12 +369,17 @@ def main(argv=None):
     rc = 0
     if a.apply or a.dry_run:
         t = time.time()
-        if a.full:
+        if not a.full and a.apply and not a.dry_run:
+            print(json.dumps({"mode": "incremental", **sync_incremental(con),
+                              "seconds": round(time.time() - t, 1)}))
+            ls = None
+        elif a.full:
             ls = load_all(con)
             cur_c = current_canonicals(con)
         else:
             ls, _ = load_incremental(con)
             cur_c = current_canonicals(con)
+    if (a.apply or a.dry_run) and ls is not None:
         asg = assign(ls, cur_c)
         res = {"mode": "full" if a.full else "incremental", "listings_considered": len(ls),
                "assignments": len(asg)}
@@ -335,7 +390,17 @@ def main(argv=None):
                 for x in asg:
                     f.write(json.dumps(x.__dict__) + "\n")
         if a.apply and not a.dry_run:
-            res["changed"] = write(con, asg)
+            if os.path.exists(KILL_FILE):
+                res["skipped"] = "kill switch " + KILL_FILE
+            else:
+                cur = con.cursor()
+                cur.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
+                try:
+                    res["changed"] = write(con, asg)
+                finally:
+                    cur = con.cursor()
+                    cur.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+                    con.commit()
         res["seconds"] = round(time.time() - t, 1)
         print(json.dumps(res))
     if a.check or a.report:

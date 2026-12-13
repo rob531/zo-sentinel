@@ -142,3 +142,24 @@ def test_held_back_server_with_no_servable_score_is_left_untouched_like_the_page
     target, change = B.plan_row("x1", "x402-pay-gateway", "x402 payments", "https://github.com/a/x402-pay",
                                 "HIGH", None, None, None)
     assert target is None and change is None
+def test_allowlist_is_one_checked_in_setting_env_overrides(tmp_path, monkeypatch):
+    f = tmp_path / "a.txt"
+    f.write_text("# c\nv3.0_x\n\nv5_y  # note\nv3.0_x\n", encoding="utf-8")
+    assert B._allowlist_from_file(f) == ["v3.0_x", "v5_y"]
+    assert B._allowlist_from_file(tmp_path / "missing.txt") is None
+    monkeypatch.delenv("SERVING_FULL_MODEL_ALLOWLIST", raising=False)
+    assert B._allowlist() == B._allowlist_from_file()
+    assert B._allowlist() and "v6c_x402_hybrid" not in B._allowlist()
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v9_z")
+    assert B._allowlist() == ["v9_z"]
+
+
+def test_allowlist_file_never_changes_what_fly_serves(monkeypatch):
+    # The Fly app's serving read uses serving_model_allowlist() (env only). The checked-in file is read
+    # only by the tower tools, so with the env unset Fly stays unfiltered whatever the file says.
+    from serving_model_allowlist import serving_model_allowlist
+    monkeypatch.delenv("SERVING_FULL_MODEL_ALLOWLIST", raising=False)
+    assert B._allowlist_from_file() is not None
+    assert serving_model_allowlist() is None
+    src = open(os.path.join(_ROOT, "serving_model_allowlist.py"), encoding="utf-8").read()
+    assert "serving_allowlist.txt" not in src

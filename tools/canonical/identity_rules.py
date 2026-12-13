@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.5"
+RULES_VERSION = "identity-v2.7"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -52,13 +52,19 @@ SOURCE_PRIORITY = {
 }
 
 # Re-publishers: packages that repackage someone else's repo. Never merged.
-MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-",
+MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-", "iflow-mcp_",
                    "@mcpflow.io/", "@pseem/", "@mcp-registry/")
 
 # Directory / package-index hosts: their URLs are listing pages, never a server endpoint.
 DIRECTORY_HOSTS = ("registry.modelcontextprotocol.io", "glama.ai", "pulsemcp.com", "smithery.ai",
                    "npmjs.com", "npmjs.org", "pypi.org", "mcp.so", "mcpservers.org", "github.com",
                    "gitlab.com", "bitbucket.org", "codeberg.org")
+
+# Endpoint hosts that many unrelated servers share in their docs (never an identity).
+_PLACEHOLDER_HOSTS = {"localhost", "0.0.0.0", "example.com", "example.org", "example.net",
+                      "host.docker.internal"}
+_PLACEHOLDER_SUFFIXES = (".example.com", ".example", ".localhost", ".local", ".test",
+                         ".invalid")
 
 # Platform-binary package suffixes (mcp-cron-linux-arm64, jira-mcp-server-win32-x64).
 _PLATFORM = re.compile(r"[-_.](?:linux|darwin|win32|windows|macos|freebsd|android)"
@@ -141,6 +147,13 @@ def norm_endpoint(u) -> Optional[str]:
     path = path.rstrip("/")
     if not host or any(host == d or host.endswith("." + d) for d in DIRECTORY_HOSTS):
         return None
+    hostname = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+    if hostname in _PLACEHOLDER_HOSTS or hostname.endswith(_PLACEHOLDER_SUFFIXES) \
+            or re.match(r"^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)",
+                        hostname) \
+            or hostname in ("::1", "::", "0.0.0.0") \
+            or re.search(r"(^|[.-])(your|example|placeholder)[-.]", hostname):
+        return None             # loopback / docs placeholder: shared by unrelated servers
     looks_mcp = (host.startswith("mcp.") or re.search(r"(^|[/._-])(mcp|sse)($|[/._-])", path))
     if not path or not looks_mcp:
         return None
@@ -171,9 +184,16 @@ def name_sig(name, drop=()) -> str:
     s = s.lstrip("@")
     s = _PLATFORM.sub("", s)
     toks = _tokens(s)
+    if not toks:
+        # Non-ASCII names ('天气助手') used to collapse to "" and match every root.
+        raw = re.sub(r"\s+", " ", s).strip()
+        return ("u:" + raw) if raw else ""
     kept = [t for t in toks if t not in _NAME_NOISE and t not in drop]
     if not kept:
         kept = [t for t in toks if t not in _NAME_NOISE]
+    if not kept and re.search(r"[^\x00-\x7f]", s):
+        # 'mcp 天气助手': the distinguishing part is the non-ASCII text, not 'mcp'
+        return "u:" + re.sub(r"\s+", " ", s).strip()
     return "".join(kept or toks)
 
 
@@ -244,6 +264,21 @@ def _package_of(source: str, name: str, meta: dict) -> Optional[str]:
     return f"{eco}/{pname}"
 
 
+_FORK_MARK = re.compile(r"(fork|forked|clone|mirror|copy)")
+
+
+def _scope_matches_owner(a: str, b: str) -> bool:
+    """npm scope vs repo owner, alphanumerics only. Equal, or one a prefix of the other
+    when the shorter is >= 3 chars and the extra part is not a fork marker."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return (len(short) >= 3 and long_.startswith(short)
+            and not _FORK_MARK.search(long_[len(short):]))
+
+
 def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=None) -> Listing:
     source = (registry_source or "").strip().lower()
     meta = _meta(metadata)
@@ -266,7 +301,7 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         scope = package[len("npm/@"):].split("/", 1)[0]
         owner = repo.split("/")[1] if repo.count("/") >= 2 else ""
         a, b = re.sub(r"[^a-z0-9]", "", scope), re.sub(r"[^a-z0-9]", "", owner)
-        if not (a and b and (a == b or a.startswith(b) or b.startswith(a))):
+        if not _scope_matches_owner(a, b):
             claimed, repo = repo, None
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
@@ -275,8 +310,9 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
 
 
 def base_key(l: Listing) -> str:
-    if l.mirror and l.package:
-        return "pkg:" + l.package
+    if l.mirror:
+        # A re-publisher never joins the original's repo, with or without a package.
+        return ("pkg:" + l.package) if l.package else "self:" + l.server_id
     if l.repo:
         return l.repo
     if l.package:
@@ -322,8 +358,9 @@ def _split_group(bkey: str, members: list) -> dict:
         pname = m.package.split("/", 1)[1]
         drop = own + _scope_tokens(m.package)
         bare = pname.split("/")[-1]
-        rest = [t for t in _tokens(_PLATFORM.sub("", bare)) if t not in drop]
-        if m.package.startswith("npm/@") and all(t in _SERVER_GENERIC for t in rest):
+        toks = _tokens(_PLATFORM.sub("", bare))
+        rest = [t for t in toks if t not in drop]
+        if toks and m.package.startswith("npm/@") and all(t in _SERVER_GENERIC for t in rest):
             # '@railway/mcp-server': nothing but the owner and server words -> the owner's server
             # ('@kubb/plugin-ts' has library words, so it keeps its own signature)
             return rsig0
@@ -385,24 +422,48 @@ def _split_group(bkey: str, members: list) -> dict:
 
 
 def _lone_child(bkey, members, psig, roots, own) -> bool:
-    """A repo's only package is a separate server (collection repo) only when its
-    name is not the repo's, it is not owner-scoped, and it shares no meaningful
-    word with the repo or its owner. Otherwise it is the repo's own package."""
+    """Is a repo's only package a separate server (a collection repo publishing one
+    child)? It stays the repo's own package when its signature is the repo's, when it
+    is owner-scoped (scoped, with a meaningful non-library word), or when every
+    meaningful word of its name comes from the repo or owner. A package made only of
+    library words ('@acme/api') is compared without the repo's library words, so it
+    stands apart as a sibling library.
+    Recovery: when the only extra words are a leading owner stem ('lazymac' for owner
+    'lazymac2x') or a 'cli' / 'sdk'-beside-'mcp' wrapper word, it is still the repo's
+    package, but only if it also shares a word with the repo name (an org-level
+    'aws-cli' must not attach to one aws/bedrock-mcp server)."""
     if _same(psig, roots):
         return False
     repo_tail = bkey.split("//", 1)[-1].rsplit("/", 1)[-1]
-    repo_words = {t for t in _tokens(repo_tail) if t not in _SERVER_GENERIC} | set(own)
+    tail_raw = _tokens(repo_tail)
+    owner_raw = re.sub(r"[^a-z0-9]", "", bkey.split("/")[1]) if bkey.count("/") >= 2 else ""
     for m in members:
-        if m.package and not m.mirror:
-            toks = _tokens(m.package.split("/", 1)[1].split("/")[-1])
-            words = {t for t in toks if t not in _NAME_NOISE}
-            library_only = not words
-            if library_only:
-                words = {t for t in toks if t not in _SERVER_GENERIC}
-            if m.package.startswith("npm/@") and not library_only:
-                return False            # scoped packages left attached are owner-scoped
-            if words <= repo_words:
-                return False            # every meaningful word comes from the repo/owner
+        if not m.package or m.mirror:
+            continue
+        bare = m.package.split("/", 1)[1].split("/")[-1]
+        toks = _tokens(_PLATFORM.sub("", bare))
+        if all(t in _SERVER_GENERIC for t in toks):
+            toks = _tokens(bare)        # 'mcp-macos': the OS word IS the name
+        words = {t for t in toks if t not in _NAME_NOISE}
+        library_only = not words
+        if library_only:
+            words = {t for t in toks if t not in _SERVER_GENERIC}
+            tail_words = {t for t in tail_raw if t not in _NAME_NOISE}
+        else:
+            tail_words = {t for t in tail_raw if t not in _SERVER_GENERIC}
+        if m.package.startswith("npm/@") and not library_only:
+            return False                # scoped packages left attached are owner-scoped
+        if not words:
+            continue
+        repo_words = tail_words | set(own)
+        extra = words - repo_words
+        if not extra:
+            return False                # every meaningful word comes from the repo/owner
+        extra = {t for t in extra
+                 if not (len(t) >= 4 and owner_raw.startswith(t))
+                 and t != "cli" and not (t == "sdk" and "mcp" in toks)}
+        if not extra and words & tail_words:
+            return False                # owner-stem / cli / sdk wrapper of this repo's server
     return True
 
 

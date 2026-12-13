@@ -115,12 +115,36 @@ def _connect(a):
     return conn
 
 
+ALLOWLIST_FILE = Path(__file__).resolve().parent / "serving_allowlist.txt"
+
+
+def _allowlist_from_file(path: Path = ALLOWLIST_FILE) -> Optional[list]:
+    """The checked-in copy of Fly's SERVING_FULL_MODEL_ALLOWLIST: one model_version per line, '#'
+    comments. Missing or empty -> None (no filter), the same meaning as an unset env var."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    out = []
+    for line in text.splitlines():
+        v = line.split("#", 1)[0].strip()
+        if v and v not in out:
+            out.append(v)
+    return out or None
+
+
 def _allowlist() -> Optional[list]:
+    """The model_versions the live site serves. One setting for every tower reader of the served
+    tier (the weekly rescore's backfill step, the hourly sync, the drift guard): the env var when set
+    (same parser as the Fly app), else tools/rescore/serving_allowlist.txt. The Fly app never reads that file (its serving read,
+    serving_model_allowlist(), is env-only), so it can never change what Fly serves; when Fly's env and
+    this file disagree, the guard's planner_vs_live_mismatch reports it."""
     try:
         from serving_model_allowlist import serving_model_allowlist
-        return serving_model_allowlist()
+        env = serving_model_allowlist()
     except ImportError:
-        return None
+        env = None
+    return env if env is not None else _allowlist_from_file()
 
 
 _SELECT = """

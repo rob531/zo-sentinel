@@ -224,7 +224,10 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
     if allowlist is not None:
         q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
     row = db.execute(
-        q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
+        # Tie-break on model_version so the served pick is deterministic and identical to the
+        # registry planner's (tools/rescore/apply_risk_tier_backfill._SELECT). Argon cond. 2.
+        q.order_by(McpLlmAxisScore.scored_at.desc().nulls_last(),
+                   McpLlmAxisScore.model_version.desc()).limit(1)
     ).first()
     return row[0] if row else None
 

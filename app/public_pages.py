@@ -479,7 +479,10 @@ def server_page(server_id: str, request: Request):
         canon = canonical_of(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
             # One server, one page: every other listing of it points here.
-            return RedirectResponse(f"/s/{canon}", status_code=301,
+            # Same-origin by construction: a fixed "/s/" prefix and the id fully
+            # percent-encoded, so no stored value can turn it into an off-site URL.
+            from urllib.parse import quote
+            return RedirectResponse("/s/" + quote(canon, safe=""), status_code=301,
                                     headers={"Cache-Control": "public, max-age=600"})
         view = load_public_view(db, server_id)
         if view is not None:

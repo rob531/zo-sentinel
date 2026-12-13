@@ -99,3 +99,9 @@ def test_live_lookup_gives_up_after_the_retries(monkeypatch):
     import pytest
     with pytest.raises(OSError):
         G.live_tier_paced("https://x", "s1", sleep=lambda s: None)
+
+
+def test_guard_full_pass_has_its_own_longer_timeout():
+    import inspect
+    src = inspect.getsource(G.main)
+    assert "full_timeout_s" in src and "B.STATEMENT_TIMEOUT_MS" not in src

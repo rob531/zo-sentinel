@@ -210,6 +210,8 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-full", action="store_true", help="live sample only (fast)")
     ap.add_argument("--status-out", default=None, help="write the JSON summary here")
     ap.add_argument("--alert", action="store_true")
+    ap.add_argument("--full-timeout-s", type=float, default=600.0,
+                    help="statement_timeout for the guard's read-only queries (default 600s)")
     a = ap.parse_args(argv)
 
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
@@ -218,7 +220,10 @@ def main(argv=None) -> int:
         ba = B.parse_args(["--dsn-file", a.dsn_file, "--host", a.host, "--port", str(a.port)])
         conn = B._connect(ba)            # read-only session (no --apply)
         cur = conn.cursor()
-        cur.execute(f"SET statement_timeout = {B.STATEMENT_TIMEOUT_MS}")
+        # The full pass is read-only and runs once a day, so it gets a longer bound than the sync's
+        # 120s: on 2026-12-13 the live app's own count(*) scans held the DB IO-bound and one chunk of
+        # the recompute (which the same day's dry-run finished) blew 120s twice -> verdict UNKNOWN.
+        cur.execute(f"SET statement_timeout = {int(a.full_timeout_s * 1000)}")
         if not a.skip_full:
             from collections import Counter
             st = Counter()

@@ -79,11 +79,11 @@ def test_held_back_regex_unchanged_from_the_page():
 def test_second_run_writes_zero_rows():
     rows = [row("a", current="MEDIUM", overall="HIGH"), row("b", current="HIGH", overall="HIGH"),
             row("c", current="unassessed", mv=None, overall=None),
-            row("d", current="high", overall="HIGH"),                     # case only: not a change
+            row("d", current="high", overall="HIGH"),                     # lowercase IS a change
             row("e", name="x402 pay", current="LOW", overall="CRITICAL")]  # held back
     changes, st = B.plan(rows)
-    assert [c[0] for c in changes] == ["a"]
-    assert st["held_back_untouched"] == 1 and st["unchanged"] == 3
+    assert [c[0] for c in changes] == ["a", "d"]
+    assert st["held_back_untouched"] == 1 and st["unchanged"] == 2
     applied = {sid: new for sid, _, new in changes}
     rows2 = [r[:4] + (applied.get(r[0], r[4]),) + r[5:] for r in rows]
     changes2, _ = B.plan(rows2)
@@ -120,3 +120,17 @@ def test_weekly_rescore_runs_this_backfill():
 def test_served_tier_module_ships_in_the_image():
     df = open(os.path.join(_ROOT, "Dockerfile"), encoding="utf-8").read()
     assert " served_tier.py " in df
+
+
+# ---------------------------------------------------------------- Argon QA-20261213T181233Z-20520 conditions
+def test_lowercase_registry_value_is_rewritten_because_readers_compare_literally():
+    # sitemap_shards uses upper(risk_tier) but other readers use IN ('LOW','MEDIUM') literally
+    t, ch = B.plan_row(*row(current="medium", overall="MEDIUM"))
+    assert ch == ("s1", "medium", "MEDIUM")
+
+
+def test_newest_version_pick_has_the_same_deterministic_tie_break_on_both_paths():
+    import verdict_breakdown_api as V
+    src = inspect.getsource(V._latest_model_version)
+    assert "scored_at.desc().nulls_last()" in src and "model_version.desc()" in src
+    assert "scored_at DESC NULLS LAST, s.model_version DESC" in B._SELECT

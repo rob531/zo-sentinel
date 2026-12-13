@@ -68,6 +68,7 @@ def sample(conn, n: int, origin: str) -> dict:
     rows = cur.fetchall()
     random.shuffle(rows)
     checked, mism, errors, hidden, examples = 0, 0, 0, 0, []
+    live = {}
     for sid, reg in rows:
         if checked >= n:
             break
@@ -82,15 +83,34 @@ def sample(conn, n: int, origin: str) -> dict:
             errors += 1
             continue
         checked += 1
+        live[sid] = t
         if t is None:
             hidden += 1
             continue
-        if ST.norm_registry_tier(reg) != ST.norm_registry_tier(t):
+        if reg != t:                   # exact, as registry readers compare
             mism += 1
             if len(examples) < 5:
                 examples.append({"server_id": sid, "registry": reg, "served": t})
+    # Planner parity (Argon cond. 2): does the tower's derivation give what Fly serves for the same
+    # servers? A mismatch here means the derivations differ (e.g. SERVING_FULL_MODEL_ALLOWLIST armed on
+    # Fly but not on the tower), which a registry-vs-live check alone would not separate from drift.
+    planner_mism, planner_examples = 0, []
+    ids = [s for s, t in live.items() if t is not None]
+    if ids:
+        mv_filter, mv_params = ("", [])
+        allow = B._allowlist()
+        if allow:
+            mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow])
+        cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter), [ids] + mv_params)
+        for r in cur.fetchall():
+            target, _ = B.plan_row(*r)
+            if target is not None and target != live[r[0]]:
+                planner_mism += 1
+                if len(planner_examples) < 5:
+                    planner_examples.append({"server_id": r[0], "planner": target, "served": live[r[0]]})
     return {"checked": checked, "mismatch": mism, "hidden_skipped": hidden, "errors": errors,
-            "examples": examples}
+            "examples": examples, "planner_vs_live_mismatch": planner_mism,
+            "planner_examples": planner_examples}
 
 
 def alert(summary: dict) -> None:
@@ -147,7 +167,8 @@ def main(argv=None) -> int:
         if ls["checked"] < max(10, a.sample // 3):
             summary["verdict"] = "UNKNOWN (live sample too small)"
             rc = 3
-        drift = summary.get("full", {}).get("drift_rows", 0) + ls["mismatch"]
+        drift = (summary.get("full", {}).get("drift_rows", 0) + ls["mismatch"]
+                 + ls["planner_vs_live_mismatch"])
         if drift:
             summary["verdict"] = "DRIFT"
             rc = 2

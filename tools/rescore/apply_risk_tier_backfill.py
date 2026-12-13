@@ -64,7 +64,7 @@ def plan_row(server_id: str, name, description, url, current: Optional[str],
     target = ST.registry_target(model_version, labels, url, name, description)
     if target is None:
         return None, None
-    if ST.norm_registry_tier(current) == ST.norm_registry_tier(target):
+    if current == target:          # exact: a lowercase 'high' is rewritten to 'HIGH' (Argon cond. 1)
         return target, None
     return target, (server_id, current, target)
 
@@ -130,7 +130,7 @@ lm AS (
   SELECT DISTINCT ON (s.server_id) s.server_id, s.model_version
   FROM mcp_llm_axis_scores s JOIN reg USING (server_id)
   {mv_filter}
-  ORDER BY s.server_id, s.scored_at DESC NULLS LAST)
+  ORDER BY s.server_id, s.scored_at DESC NULLS LAST, s.model_version DESC)
 SELECT reg.server_id, reg.name, reg.description, reg.url, reg.risk_tier, lm.model_version,
        o.label, m.label
 FROM reg

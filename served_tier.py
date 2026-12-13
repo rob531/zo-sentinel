@@ -76,6 +76,8 @@ def registry_target(model_version: Optional[str], labels: Mapping, url: Optional
 
 
 def norm_registry_tier(value: Optional[str]) -> str:
-    """Compare registry values case-insensitively ('high' and 'HIGH' are the same tier)."""
+    """Display form for reports only (transition labels). NEVER use it to decide whether a row
+    is in sync: registry readers compare literally (sitemap `IN ('LOW','MEDIUM')`), so 'high' and
+    'HIGH' are NOT the same stored value (Argon QA-20261213T181233Z-20520, condition 1)."""
     v = (value or "").strip()
     return v.upper() if v.upper() in TIERS else (v.lower() or UNASSESSED)

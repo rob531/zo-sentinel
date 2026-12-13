@@ -24,12 +24,15 @@ harsher label than the signed-in app.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Request
@@ -60,6 +63,72 @@ HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model
 HELD_BACK_RE = re.compile(
     r"\bx402\b|\bap2\b|agent payments? protocol|universal commerce protocol|\bucp\b|"
     r"agentic (commerce|payments?)|agent (commerce|payments?)", re.I)
+
+# WAG-WATCH (FU-1653): a passive, periodic read of remote MCP servers' OAuth authorization-server
+# metadata (RFC 8414 / OIDC) and RFC 9728 protected-resource metadata. Observed-metadata counts only,
+# never an input to any score, label, badge or feed; no per-tier split and no host names in public copy.
+# The snapshot is a committed file, refreshed per weekly sweep from the latest wag_history row.
+_WAG_JSON = Path(__file__).with_name("wag_readiness.json")
+
+
+@lru_cache(maxsize=1)
+def _wag_readiness() -> Optional[dict]:
+    """Latest grant-readiness sweep counts, or None if absent/degenerate.
+
+    Control-a (anti-vanity): a missing file, malformed JSON, a non-positive AS-metadata
+    denominator, or a missing as_of/count yields None, so the public surfaces emit nothing
+    rather than a fabricated "0 adopters". A WAG count of 0 is honest ONLY alongside its
+    AS-metadata denominator, which this guarantees.
+    """
+    try:
+        d = json.loads(_WAG_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    try:
+        as_of = str(d["as_of"]).strip()
+        counts = {k: int(d[k]) for k in
+                  ("n_remote", "as_meta", "wag_profile", "id_jag", "jwt_bearer", "token_exchange")}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not as_of or counts["as_meta"] <= 0 or counts["n_remote"] <= 0:
+        return None
+    return {"as_of": as_of, **counts}
+
+
+def wag_readiness_llms_block() -> str:
+    """The counts-only grant-readiness section for /llms.txt, or "" when there is no sound snapshot."""
+    d = _wag_readiness()
+    if not d:
+        return ""
+    return (
+        f"\n## Agent-authorization grant readiness (observed metadata, as_of {d['as_of']})\n"
+        "A passive, periodic read of what remote MCP servers advertise in their OAuth "
+        "authorization-server metadata (RFC 8414 / OIDC) and RFC 9728 protected-resource metadata; "
+        "no authentication and no token calls are made. These are observed-metadata counts, never an "
+        "input to any risk label. Grant-profile counts are measured against the authorization-server "
+        "metadata denominator (servers publishing such a document), not the total host count.\n"
+        f"- Remote MCP hosts read: {d['n_remote']}\n"
+        f"- Published authorization-server metadata: {d['as_meta']}\n"
+        f"- Workload Authorization Grant (draft-carleton WAG) profile: {d['wag_profile']}\n"
+        f"- Identity-Assertion JWT Authorization Grant (id-jag): {d['id_jag']}\n"
+        f"- JWT bearer (RFC 7523): {d['jwt_bearer']}\n"
+        f"- Token exchange (RFC 8693): {d['token_exchange']}\n"
+    )
+
+
+def wag_readiness_line() -> str:
+    """A single counts-only informational line for a server page, or "" when there is no sound snapshot."""
+    d = _wag_readiness()
+    if not d:
+        return ""
+    return (
+        '<p class="note">Agent-authorization grant readiness across the remote MCP surface '
+        f'(observed metadata, as_of {_esc(d["as_of"])}): of {d["as_meta"]} servers publishing OAuth '
+        f'authorization-server metadata (from {d["n_remote"]} hosts read), {d["wag_profile"]} advertise the '
+        f'draft Workload Authorization Grant (WAG) profile and {d["id_jag"]} id-jag. Observed metadata, not a '
+        'score. <a href="/llms.txt">Details</a>.</p>'
+    )
+
 
 AXES = ("overall_risk", "auth_strength", "capability_breadth", "data_sensitivity",
         "network_egress", "maintainer_trust", "exploit_surface")
@@ -312,6 +381,7 @@ def render_page(view: dict) -> str:
 {desc}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
 <p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
+{wag_readiness_line()}
 <p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg">Badge</a></p>
 </main>
 <div id="ack" role="dialog" aria-modal="true" aria-labelledby="ackt"><div class="box">
@@ -430,7 +500,7 @@ def llms_txt():
 breadth, data sensitivity, network reach, maintainer record and attack surface.
 
 Important: {DISCLAIMER}
-
+{wag_readiness_llms_block()}
 ## Look up a server
 - Server pages: {o}/s/<server_id>
 - Badge: {o}/badge/<server_id>.svg

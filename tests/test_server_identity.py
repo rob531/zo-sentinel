@@ -238,3 +238,13 @@ def test_no_tier_written_to_alias_rows():
     """#1471 invariant: identity never copies a tier onto another row."""
     src = (ROOT / "tools" / "canonical" / "identity_sync.py").read_text().lower()
     assert "update mcp_server_registry" not in src and "insert into mcp_server_registry" not in src
+
+
+def test_prod_source_names_npm_official_and_candidate_promoter():
+    ls = [L("o", "npm_official", "@acme/foo-mcp", meta={"name": "@acme/foo-mcp"}),
+          L("n", "npm", "@acme/foo-mcp", meta={"name": "@acme/foo-mcp"}, tier="LOW"),
+          L("c", "candidate_promoter", "acme/foo-mcp"),
+          L("g", "github", "acme/foo-mcp", "https://github.com/acme/foo-mcp", tier="MEDIUM")]
+    a = by_id(R.assign(ls))
+    assert a["o"].canonical_server_id == "n"            # same package, no repo link
+    assert a["c"].canonical_server_id == "g"            # owner/repo slug -> the repo

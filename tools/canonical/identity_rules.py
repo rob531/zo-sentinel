@@ -45,13 +45,14 @@ SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 # the scorer reads; package listings are thinner.
 SOURCE_PRIORITY = {
     "github": 1, "mcp_registry": 2, "official": 2, "mcp-registry": 2, "registry": 2,
-    "glama": 3, "pulsemcp": 4, "smithery": 5, "npm": 6, "pypi": 7,
+    "glama": 3, "pulsemcp": 4, "smithery": 5, "npm": 6, "npm_official": 6, "pypi": 7,
+    "candidate_promoter": 8,
 }
 
 # Re-publishers: packages that repackage someone else's repo. Never merged.
 MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-")
 
-PACKAGE_SOURCES = {"npm": "npm", "pypi": "pypi"}
+PACKAGE_SOURCES = {"npm": "npm", "npm_official": "npm", "pypi": "pypi"}
 
 _FORGE = re.compile(r"^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/#?\s]+)/([^/#?\s]+)(.*)$")
 _TREE = re.compile(r"^/(?:tree|blob|src)/[^/]+/(.+)$")
@@ -184,6 +185,10 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         directory = repo_field.get("directory") or repo_field.get("subfolder")
         repo_field = repo_field.get("url") or repo_field.get("source")
     repo = norm_repo(repo_field, directory) or norm_repo(url)
+    if not repo and source == "candidate_promoter":
+        slug = (url or name or "").strip()
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
+            repo = norm_repo("https://github.com/" + slug)
     package = _package_of(source, name or "", meta)
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,

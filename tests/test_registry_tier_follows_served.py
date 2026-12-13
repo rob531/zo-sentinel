@@ -134,3 +134,11 @@ def test_newest_version_pick_has_the_same_deterministic_tie_break_on_both_paths(
     src = inspect.getsource(V._latest_model_version)
     assert "scored_at.desc().nulls_last()" in src and "model_version.desc()" in src
     assert "scored_at DESC NULLS LAST, s.model_version DESC" in B._SELECT
+
+
+def test_held_back_server_with_no_servable_score_is_left_untouched_like_the_page():
+    # Live: an x402 pool server whose only score is off the serving allowlist is shown as
+    # under_recalibration (held_back is checked before status), so the sync must not touch it.
+    target, change = B.plan_row("x1", "x402-pay-gateway", "x402 payments", "https://github.com/a/x402-pay",
+                                "HIGH", None, None, None)
+    assert target is None and change is None

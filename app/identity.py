@@ -94,6 +94,8 @@ def not_alias_sql(col: str) -> str:
 
 def also_listed(db, canonical_id: str, limit: int = 12) -> list:
     """Other listings of the same server: [(source, url)] for the server page."""
+    if not enabled():
+        return []
     rows = _q(db,
               "SELECT r.registry_source, r.url FROM server_identity si "
               "JOIN mcp_server_registry r ON r.server_id = si.server_id "

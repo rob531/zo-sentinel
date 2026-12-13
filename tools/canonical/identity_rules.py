@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.3"
+RULES_VERSION = "identity-v2.4"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -310,9 +310,18 @@ def _split_group(bkey: str, members: list) -> dict:
         return {"groups": out, "cls": cls}
     own = _owner_tokens(bkey)
 
+    rsig0 = _repo_sig(bkey)
+
     def psig(m):
-        return (name_sig(m.package.split("/", 1)[1], own + _scope_tokens(m.package))
-                if m.package else None)
+        if not m.package:
+            return None
+        pname = m.package.split("/", 1)[1]
+        drop = own + _scope_tokens(m.package)
+        bare = pname.split("/")[-1]
+        if not any(t not in _NAME_NOISE and t not in drop for t in _tokens(_PLATFORM.sub("", bare))):
+            # '@railway/mcp-server': nothing but the owner and noise words -> the owner's server
+            return rsig0
+        return name_sig(pname, drop)
 
     def nsig(m):
         return name_sig(m.name, own)
@@ -324,7 +333,7 @@ def _split_group(bkey: str, members: list) -> dict:
     roots = (rsig, name_sig(rsig, own), osig)
     # A lone package whose name is not the repo's (a collection repo publishing one
     # child) is treated like a multi-package repo: it does not absorb the repo rows.
-    if len(psigs) >= 2 or (len(psigs) == 1 and not _same(psigs[0], roots)):
+    if len(psigs) >= 2 or (len(psigs) == 1 and _lone_child(bkey, members, psigs[0], roots, own)):
         for m in members:
             sig = psig(m) if m.package else nsig(m)
             # Repo-level rows stay on the bare repo key unless a package's signature
@@ -367,6 +376,24 @@ def _split_group(bkey: str, members: list) -> dict:
             out.setdefault(k, []).append(m)
             cls[k] = "distinct_name"
     return {"groups": out, "cls": cls}
+
+
+def _lone_child(bkey, members, psig, roots, own) -> bool:
+    """A repo's only package is a separate server (collection repo) only when its
+    name is not the repo's, it is not owner-scoped, and it shares no meaningful
+    word with the repo or its owner. Otherwise it is the repo's own package."""
+    if _same(psig, roots):
+        return False
+    repo_tail = bkey.split("//", 1)[-1].rsplit("/", 1)[-1]
+    repo_words = {t for t in _tokens(repo_tail) if t not in _NAME_NOISE} | set(own)
+    for m in members:
+        if m.package and not m.mirror:
+            if m.package.startswith("npm/@"):
+                return False            # scoped packages left attached are owner-scoped
+            words = {t for t in _tokens(m.package.split("/", 1)[1]) if t not in _NAME_NOISE}
+            if words & repo_words:
+                return False
+    return True
 
 
 def _pick_canonical(members: list, current: Optional[str]) -> str:

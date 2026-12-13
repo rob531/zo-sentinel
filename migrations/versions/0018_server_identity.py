@@ -18,8 +18,10 @@ This table is the identity map the serving path reads:
   rule                 rules version that wrote the row
 
 Kept OUT of mcp_server_registry on purpose: the registry is the tier thread's
-write target (risk_tier resync), and a separate table rolls back with one
-TRUNCATE (every id then resolves to itself) and no registry rewrite.
+write target (risk_tier resync), and a separate table rolls back without a
+registry rewrite: create the IDENTITY_SYNC_OFF kill file on the tower, then
+DELETE FROM server_identity (every id resolves to itself); app switch
+IDENTITY_RESOLVE=0.
 
 Writers: tools/canonical/identity_sync.py (importer hook + hourly).
 Readers: app/identity.py (pages, badges, /mcp, sitemap, counts), as mcplookup_app.

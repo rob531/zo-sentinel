@@ -380,3 +380,43 @@ def test_v23_kill_switch_and_dashboard_fail_open(db, monkeypatch):
     with sessionmaker(bind=eng)() as s:
         s.add(Mo.McpServerRegistry(server_id="a", risk_tier="LOW")); s.commit()
         assert D.compute_summary(s)["registry_total"] == 1
+
+
+def test_v24_owner_scoped_and_shared_word_packages_stay_with_their_repo():
+    for repo, pkg in [("https://github.com/railwayapp/railway-mcp-server", "@railway/mcp-server"),
+                      ("https://github.com/truval/truval", "@truval/mcp-server"),
+                      ("https://github.com/taylorwilsdon/google_workspace_mcp", "workspace-mcp")]:
+        ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="LOW"),
+              L("p", "npm", pkg, meta={"name": pkg, "repository": repo}),
+              L("gl", "glama", "Some Display Name", repo)]
+        assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}, pkg
+
+
+def test_v24_sitemap_fails_open_and_also_listed_honours_switch(db, monkeypatch):
+    from app import public_pages as P
+    from app.identity import also_listed
+
+    class FakeDb:
+        calls = []
+        bind = None
+
+        def begin_nested(self):
+            class Ctx:
+                def __enter__(s): return s
+                def __exit__(s, *a): return False
+            return Ctx()
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            self.calls.append(sql)
+            if "server_identity" in sql:
+                raise RuntimeError("relation server_identity does not exist")
+
+            class R:
+                def all(s): return [("abc",)]
+            return R()
+    shards = P.sitemap_shards(FakeDb())
+    assert sum(len(v) for v in shards.values()) == 1
+    monkeypatch.setenv("IDENTITY_RESOLVE", "0")
+    with db() as s:
+        assert also_listed(s, "gh") == []

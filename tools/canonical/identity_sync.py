@@ -48,7 +48,8 @@ DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
                               r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
                               if os.name == "nt" else "/tmp/IDENTITY_GUARD_FIRE.json")
 UNASSIGNED_GRACE_H = 3
-MAX_GROUP = 100              # an identity bigger than this is treated as an over-merge
+MAX_GROUP = 100
+INCREMENTAL_CAP = 20_000     # more unassigned listings than this = a backfill, never unattended              # an identity bigger than this is treated as an over-merge
 LOCK_KEY = 7_270_018         # pg advisory lock shared by the importer hook and the hourly task
 KILL_FILE = os.environ.get("IDENTITY_SYNC_OFF",
                            r"D:\zo\runs\identity\IDENTITY_SYNC_OFF" if os.name == "nt"
@@ -98,10 +99,12 @@ def load_incremental(con):
     """Rows to (re)assign: unassigned listings + groups needing a canonical re-pick,
     each expanded to its complete base-key group."""
     from identity_rules import base_key
+    scur = con.cursor(name="identity_new")
+    scur.itersize = 5000
+    new = _listings(_stream(scur, _ROW_SQL + "LEFT JOIN server_identity si ON si.server_id = r.server_id "
+                                             "WHERE si.server_id IS NULL"))
+    scur.close()
     cur = con.cursor()
-    cur.execute(_ROW_SQL + "LEFT JOIN server_identity si ON si.server_id = r.server_id "
-                "WHERE si.server_id IS NULL")
-    new = _listings(cur.fetchall())
     keys = {base_key(l) for l in new}
     cur.execute(
         "SELECT DISTINCT si.base_key FROM server_identity si "
@@ -149,8 +152,6 @@ def current_canonicals(con, identity_keys=None):
 
 
 def write(con, assignments) -> int:
-    if not assignments:
-        return 0
     cur = con.cursor()
     cur.execute("CREATE TEMP TABLE IF NOT EXISTS _si_new (server_id varchar(128), base_key varchar(700), "
                 "identity_key varchar(900), identity_class varchar(32), "
@@ -161,7 +162,8 @@ def write(con, assignments) -> int:
         w.writerow([a.server_id, a.base_key[:700], a.identity_key[:900], a.identity_class,
                     a.canonical_server_id, a.rule])
     buf.seek(0)
-    cur.copy_expert("COPY _si_new FROM STDIN WITH (FORMAT csv)", buf)
+    if assignments:
+        cur.copy_expert("COPY _si_new FROM STDIN WITH (FORMAT csv)", buf)
     cur.execute(
         "INSERT INTO server_identity AS s (server_id, base_key, identity_key, identity_class, "
         "canonical_server_id, rule) SELECT DISTINCT ON (server_id) server_id, base_key, identity_key, "
@@ -188,8 +190,17 @@ def sync_incremental(con) -> dict:
     cur = con.cursor()
     cur.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,))
     if not cur.fetchone()[0]:
-        return {"skipped": "another identity sync holds the lock"}
+        con.rollback()
+        return {"skipped": "another identity sync holds the lock", "locked": True}
     try:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM server_identity)")
+        if not cur.fetchone()[0]:
+            return {"skipped": "server_identity is empty: run --full --apply (attended backfill) first"}
+        cur.execute("SELECT count(*) FROM mcp_server_registry r WHERE NOT EXISTS "
+                    "(SELECT 1 FROM server_identity si WHERE si.server_id = r.server_id)")
+        pending = cur.fetchone()[0]
+        if pending > INCREMENTAL_CAP:
+            return {"skipped": f"{pending} unassigned listings > cap {INCREMENTAL_CAP}: run --full --apply"}
         ls, _ = load_incremental(con)
         n = write(con, assign(ls, current_canonicals(con)))
         return {"considered": len(ls), "changed": n}
@@ -367,13 +378,27 @@ def main(argv=None):
         con.set_session(readonly=True)   # dry-run / check / report can never write
     con.cursor().execute("SET statement_timeout = '900s'")
     rc = 0
+    locked_out = False
+    full_lock = False
+    if os.path.exists(KILL_FILE) and (a.apply or a.check):
+        print(json.dumps({"skipped": "kill switch " + KILL_FILE}))
+        if os.path.exists(a.flag):
+            os.remove(a.flag)      # a deliberate rollback must not page every hour
+        con.close()
+        return 0
     if a.apply or a.dry_run:
         t = time.time()
         if not a.full and a.apply and not a.dry_run:
-            print(json.dumps({"mode": "incremental", **sync_incremental(con),
-                              "seconds": round(time.time() - t, 1)}))
+            res = sync_incremental(con)
+            locked_out = bool(res.get("locked"))
+            print(json.dumps({"mode": "incremental", **res, "seconds": round(time.time() - t, 1)}))
             ls = None
         elif a.full:
+            if a.apply and not a.dry_run:
+                cur = con.cursor()
+                cur.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))   # before load: no race
+                con.commit()
+                full_lock = True
             ls = load_all(con)
             cur_c = current_canonicals(con)
         else:
@@ -390,20 +415,19 @@ def main(argv=None):
                 for x in asg:
                     f.write(json.dumps(x.__dict__) + "\n")
         if a.apply and not a.dry_run:
-            if os.path.exists(KILL_FILE):
-                res["skipped"] = "kill switch " + KILL_FILE
-            else:
-                cur = con.cursor()
-                cur.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
-                try:
-                    res["changed"] = write(con, asg)
-                finally:
+            try:
+                res["changed"] = write(con, asg)
+            finally:
+                con.rollback()
+                if full_lock:
                     cur = con.cursor()
                     cur.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
                     con.commit()
         res["seconds"] = round(time.time() - t, 1)
         print(json.dumps(res))
-    if a.check or a.report:
+    if a.check and locked_out:
+        print(json.dumps({"check": "skipped: another sync was writing; next run checks"}))
+    elif a.check or a.report:
         rc = run_check(con, a.flag) if a.check else 0
         if a.report and not a.check:
             cur = con.cursor()

@@ -177,14 +177,25 @@ def _get_scored_server_count() -> int | None:
         with _SessionLocal() as db:
             if db.bind is not None and db.bind.dialect.name == "postgresql":
                 db.execute(_text("SELECT set_config('statement_timeout', '1500', true)"))
-            n = db.execute(
-                _select(_func.count())
-                .select_from(_McpServerRegistry)
-                .where(
-                    _McpServerRegistry.risk_tier.is_not(None),
-                    _func.lower(_McpServerRegistry.risk_tier) != "unassessed",
-                )
-            ).scalar()
+            # One count per server identity (0018): alias listings of a server
+            # that is already counted are excluded. Fails open to the per-row
+            # count if the identity table is unreadable.
+            from .identity import not_alias_sql as _not_alias_sql
+            try:
+                with db.begin_nested():
+                    n = db.execute(_text(
+                        "SELECT count(*) FROM mcp_server_registry r "
+                        "WHERE r.risk_tier IS NOT NULL AND lower(r.risk_tier) <> 'unassessed' "
+                        "AND " + _not_alias_sql("r.server_id"))).scalar()
+            except Exception:  # noqa: BLE001
+                n = db.execute(
+                    _select(_func.count())
+                    .select_from(_McpServerRegistry)
+                    .where(
+                        _McpServerRegistry.risk_tier.is_not(None),
+                        _func.lower(_McpServerRegistry.risk_tier) != "unassessed",
+                    )
+                ).scalar()
         val = int(n) if n and int(n) > 0 else None
     except Exception as exc:  # noqa: BLE001 -- SSR fallback must never crash HTML routes
         _logging.getLogger(__name__).debug("ssr scored-count fallback: %s", exc)

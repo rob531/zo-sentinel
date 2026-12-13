@@ -123,6 +123,9 @@ def load_incremental(con):
 
 def current_canonicals(con, identity_keys=None):
     cur = con.cursor()
+    cur.execute("SELECT to_regclass('server_identity') IS NOT NULL")
+    if not cur.fetchone()[0]:
+        return {}   # before 0018 is deployed: nothing stored yet (dry run only)
     if identity_keys is None:
         cur.execute("SELECT DISTINCT identity_key, canonical_server_id FROM server_identity")
     else:

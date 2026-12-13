@@ -64,8 +64,8 @@ def pg_conn(dsn_file, port=15432):
     import psycopg2
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if os.environ.get("IDENTITY_NO_PROXY") != "1":
-        from fly_token import ensure_proxy
-        ensure_proxy(port, "mcplookup-db",
+        from fly_token import ensure_live_proxy
+        port, _ = ensure_live_proxy(port, "mcplookup-db",
                      os.path.join(os.environ.get("TEMP", "/tmp"), "_flyctl_proxy_identity.err"),
                      log=lambda m: print(m, file=sys.stderr, flush=True))
     dsn = open(dsn_file).read().strip()

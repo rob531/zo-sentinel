@@ -445,25 +445,69 @@ def test_a_dead_flyctl_is_not_waited_out(wr, tmp_path, monkeypatch):
     assert slept["n"] == 1
 
 
-def test_a_live_proxy_short_circuits_before_spawning_anything(wr, monkeypatch):
-    """An already-listening proxy must be reused, not duplicated onto a taken port."""
+def _sock_factory(listening, answering):
+    """Fake sockets: `listening` / `answering` are sets of ports that accept / answer SSLRequest."""
     class _Sock:
+        port = None
+
         def settimeout(self, *_a):
             pass
 
-        def connect(self, *_a):
-            return None
+        def connect(self, addr):
+            if addr[1] not in listening:
+                raise OSError("refused")
+            self.port = addr[1]
+
+        def sendall(self, data):
+            assert data == b"\x00\x00\x00\x08\x04\xd2\x16\x2f"   # SSLRequest
+
+        def recv(self, n):
+            if self.port in answering:
+                return b"N"
+            raise OSError("server closed the connection unexpectedly")
 
         def close(self):
             pass
+    return lambda *a, **kw: _Sock()
 
-    monkeypatch.setattr(wr.socket, "socket", lambda *a, **kw: _Sock())
+
+def test_a_live_proxy_short_circuits_before_spawning_anything(wr, monkeypatch):
+    """An already-live proxy must be reused, not duplicated onto a taken port."""
+    port = wr.PROXY_PORT
+    monkeypatch.setattr(wr.socket, "socket", _sock_factory({port}, {port}))
 
     def boom(*a, **kw):
         raise AssertionError("spawned a second proxy over a live one")
 
     monkeypatch.setattr(wr.subprocess, "Popen", boom)
     assert wr.ensure_proxy() is None
+    assert wr.PROXY_PORT == port
+
+
+def test_a_half_dead_proxy_is_left_alone_and_the_run_moves_to_a_fresh_port(wr, tmp_path, monkeypatch):
+    """Live shape 2026-12-13: 15432 listened after the reboot but its tunnel was dead, so every
+    PostgreSQL connect was accepted then dropped. Listening is not alive: start a fresh proxy on the
+    next free port (never kill the old one, it may be another job's) and point this run at it."""
+    monkeypatch.setattr(wr, "RUNS_ROOT", tmp_path)
+    monkeypatch.setattr(wr.time, "sleep", lambda *_a: None)
+    old = wr.PROXY_PORT
+    monkeypatch.setattr(wr, "PROXY_PORT", old)          # restored after the test
+    listening, answering = {old}, set()
+    monkeypatch.setattr(wr.socket, "socket", _sock_factory(listening, answering))
+    monkeypatch.setattr(wr, "hydrate_fly_token", lambda *a, **kw: (False, "test: no vault"))
+    spawned = []
+
+    def popen(cmd, **kw):
+        spawned.append(cmd)
+        new = int(cmd[2].split(":")[0])
+        listening.add(new)
+        answering.add(new)
+        return _FakeProc(rc=None)
+
+    monkeypatch.setattr(wr.subprocess, "Popen", popen)
+    assert wr.ensure_proxy() is None
+    assert wr.PROXY_PORT == old + 1
+    assert spawned == [["flyctl", "proxy", f"{old + 1}:5432", "-a", wr.FLY_PG_APP]]
 
 # ------------------------------------------------------------------ 2026-08-31
 def test_a_terminal_failure_verdict_with_released_spend_is_not_stranded(wr, tmp_path):

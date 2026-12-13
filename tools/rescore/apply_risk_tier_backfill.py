@@ -1,116 +1,233 @@
 #!/usr/bin/env python3
-"""apply_risk_tier_backfill.py -- stamp mcp_server_registry.risk_tier (+ last_assessed)
-from student axis scores. Phase-1 council roadmap deliverable: the registry was
-100% 'unassessed' because nothing ever aggregated axis scores into a tier.
+"""apply_risk_tier_backfill.py -- make mcp_server_registry.risk_tier equal the SERVED tier.
 
-Tier rule (mirrors gate_rule_v1_2026-06-16, the production decision rule):
-  * escalated CRITICAL  (P_crit >= 0.40)          -> CRITICAL
-  * otherwise           argmax overall_risk label -> LOW | MEDIUM | HIGH | CRITICAL
-  * REVIEW escalation does NOT change the stored tier (it is a queue signal,
-    not a verdict); it is visible via mcp_llm_axis_scores.escalated_to.
+REGISTRY-TIER-RESYNC (2026-12-13). Until this version the script stamped the registry from ONE pinned
+model_version (`--model-version`, default v3.0_40974559, passed by weekly_rescore's ph_backfill) with
+its own rule (escalated CRITICAL, else the raw overall_risk label) and no trust_gate, while the public
+page derives its tier from the server's NEWEST model_version + trust_gate. The weekly wave of
+2026-12-08 re-stamped 403,451 rows from v3.0 over newer v5/v3.4/v6c scores: 63,155 registry rows
+disagreed with their page (sitemap, search ranking, exports and the dataset read the registry).
 
-URL propagation: scoring runs on distinct-URL representatives (65,552 of
-80,539 rows). Every registry row sharing a scored row's URL inherits its tier.
+Now the registry is a cache of the served tier, derived by served_tier.registry_target(), the same
+function the page uses (app/public_pages.load_public_view -> served_tier.published_tier):
+  * newest model_version per server, picked exactly as the serving read picks it
+    (scored_at DESC, restricted to SERVING_FULL_MODEL_ALLOWLIST when that env is armed);
+  * trust_gate cap (verified publisher -> MEDIUM), no escalation override (the page has none);
+  * no score at all -> 'unassessed';
+  * held-back agent-payments pool (labels hidden publicly, not hybrid-released) -> NOT TOUCHED.
 
-Writes to the DB reached via --host/--port (default: the fly proxy at
-127.0.0.1:15432). DEFAULT IS DRY-RUN; pass --apply to write.
+Properties:
+  * version-agnostic: --model-version is accepted for the weekly caller and IGNORED;
+  * idempotent: only rows whose value differs are written, guarded by the value read
+    (UPDATE ... WHERE risk_tier IS NOT DISTINCT FROM <old>), so a second run writes 0 rows;
+  * reversible: --apply writes <out>/rollback_<utc>.sql (restores every changed row) BEFORE writing;
+  * never writes mcp_llm_axis_scores or anything the page reads for its tier: served scores unchanged;
+  * last_assessed is left as it is.
+DEFAULT IS DRY-RUN; pass --apply to write.
 
 Usage:
-    fly proxy 15432:5432 -a mcplookup-db
-    python apply_risk_tier_backfill.py --dsn-file <path> [--apply]
-        [--model-version v3.0_40974559]
+    python tools/rescore/apply_risk_tier_backfill.py --dsn-file <path> [--apply]
+        [--since-hours N] [--out DIR] [--json]
 """
+from __future__ import annotations
+
 import argparse
-import datetime
+import datetime as _dt
+import json
+import os
 import re
 import sys
+from collections import Counter
+from pathlib import Path
+from typing import Iterable, Iterator, Optional
 
-import psycopg2
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+import served_tier as ST  # noqa: E402
+
+CHUNKS = 48
+STATEMENT_TIMEOUT_MS = 120000
 
 
-def parse_args():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dsn-file", required=True,
-                    help="file containing the postgres:// DSN (user/pass/db taken from it)")
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=15432)
-    ap.add_argument("--model-version", default="v3.0_40974559")
-    ap.add_argument("--apply", action="store_true", help="actually write (default dry-run)")
-    return ap.parse_args()
+# ---------------------------------------------------------------------------- pure core (unit-tested)
+def plan_row(server_id: str, name, description, url, current: Optional[str],
+             model_version: Optional[str], overall: Optional[str], maintainer: Optional[str]):
+    """(target, change) for one registry row. target None = held back (leave untouched);
+    change is (server_id, old, new) when the stored value must change, else None."""
+    labels = {}
+    if overall:
+        labels["overall_risk"] = overall
+    if maintainer:
+        labels["maintainer_trust"] = maintainer
+    target = ST.registry_target(model_version, labels, url, name, description)
+    if target is None:
+        return None, None
+    if ST.norm_registry_tier(current) == ST.norm_registry_tier(target):
+        return target, None
+    return target, (server_id, current, target)
 
 
-def main():
-    a = parse_args()
+def transition(old: Optional[str], new: str) -> str:
+    return f"{ST.norm_registry_tier(old)}->{ST.norm_registry_tier(new)}"
+
+
+def plan(rows: Iterable[tuple]) -> tuple[list, Counter]:
+    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer)."""
+    changes, stats = [], Counter()
+    for r in rows:
+        target, ch = plan_row(*r)
+        if target is None:
+            stats["held_back_untouched"] += 1
+        elif ch is None:
+            stats["unchanged"] += 1
+        else:
+            changes.append(ch)
+            stats["changed"] += 1
+            stats["t:" + transition(ch[1], ch[2])] += 1
+    return changes, stats
+
+
+def rollback_sql(changes: list) -> str:
+    def lit(v):
+        return "NULL" if v is None else "'" + str(v).replace("'", "''") + "'"
+    out = ["-- rollback for apply_risk_tier_backfill (restores risk_tier only where it still holds our value)",
+           "BEGIN;"]
+    for sid, old, new in changes:
+        out.append(f"UPDATE mcp_server_registry SET risk_tier = {lit(old)} "
+                   f"WHERE server_id = {lit(sid)} AND risk_tier IS NOT DISTINCT FROM {lit(new)};")
+    out.append("COMMIT;")
+    return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------------------- DB
+def _connect(a):
+    import psycopg2
     dsn = open(a.dsn_file).read().strip()
     m = re.match(r"postgres(?:ql)?://([^:]+):([^@]+)@[^/]+/(\w+)", dsn)
     if not m:
-        print("FATAL: unparseable DSN")
-        return 2
-    conn = psycopg2.connect(host=a.host, port=a.port, dbname=m.group(3),
-                            user=m.group(1), password=m.group(2))
+        raise SystemExit("FATAL: unparseable DSN")
+    conn = psycopg2.connect(host=a.host, port=a.port, dbname=m.group(3), user=m.group(1),
+                            password=m.group(2), connect_timeout=15)
+    if not a.apply:
+        conn.set_session(readonly=True)
+    return conn
+
+
+def _allowlist() -> Optional[list]:
+    try:
+        from serving_model_allowlist import serving_model_allowlist
+        return serving_model_allowlist()
+    except ImportError:
+        return None
+
+
+_SELECT = """
+WITH reg AS (
+  SELECT server_id, name, description, url, risk_tier FROM mcp_server_registry WHERE {where}),
+lm AS (
+  SELECT DISTINCT ON (s.server_id) s.server_id, s.model_version
+  FROM mcp_llm_axis_scores s JOIN reg USING (server_id)
+  {mv_filter}
+  ORDER BY s.server_id, s.scored_at DESC NULLS LAST)
+SELECT reg.server_id, reg.name, reg.description, reg.url, reg.risk_tier, lm.model_version,
+       o.label, m.label
+FROM reg
+LEFT JOIN lm ON lm.server_id = reg.server_id
+LEFT JOIN mcp_llm_axis_scores o ON o.server_id = lm.server_id AND o.model_version = lm.model_version
+                                AND o.axis_name = 'overall_risk'
+LEFT JOIN mcp_llm_axis_scores m ON m.server_id = lm.server_id AND m.model_version = lm.model_version
+                                AND m.axis_name = 'maintainer_trust'
+"""
+
+
+def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
+    """Yield batches of registry rows joined to their newest model_version labels."""
+    allow = _allowlist()
+    mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
+    if since_hours is not None:
+        cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s",
+                    (_dt.datetime.utcnow() - _dt.timedelta(hours=since_hours),))
+        ids = sorted(r[0] for r in cur.fetchall())
+        for i in range(0, len(ids), 5000):
+            cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
+                        [ids[i:i + 5000]] + mv_params)
+            yield cur.fetchall()
+        return
+    cur.execute("SELECT server_id FROM mcp_server_registry ORDER BY server_id")
+    ids = [r[0] for r in cur.fetchall()]
+    edges = [None] + [ids[i * len(ids) // CHUNKS] for i in range(1, CHUNKS)] + [None]
+    for lo, hi in zip(edges, edges[1:]):
+        conds, params = [], []
+        if lo is not None:
+            conds.append("server_id >= %s"); params.append(lo)
+        if hi is not None:
+            conds.append("server_id < %s"); params.append(hi)
+        cur.execute(_SELECT.format(where=" AND ".join(conds) or "TRUE", mv_filter=mv_filter),
+                    params + mv_params)
+        yield cur.fetchall()
+
+
+def run(a) -> dict:
+    conn = _connect(a)
     cur = conn.cursor()
+    cur.execute(f"SET statement_timeout = {STATEMENT_TIMEOUT_MS}")
+    changes, stats = [], Counter()
+    for batch in iter_rows(cur, a.since_hours):
+        ch, st = plan(batch)
+        changes += ch
+        stats.update(st)
+    if not a.apply:
+        conn.rollback()
+    report = {"mode": "apply" if a.apply else "dry-run", "since_hours": a.since_hours,
+              "allowlist": _allowlist(), "ignored_model_version_arg": a.model_version,
+              "rows_seen": stats["changed"] + stats["unchanged"] + stats["held_back_untouched"],
+              "changed": stats["changed"], "unchanged": stats["unchanged"],
+              "held_back_untouched": stats["held_back_untouched"],
+              "transitions": {k[2:]: v for k, v in sorted(stats.items()) if k.startswith("t:")}}
+    if a.apply and changes:
+        out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+        stamp = _dt.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        rb = out / f"rollback_{stamp}.sql"
+        rb.write_text(rollback_sql(changes), encoding="utf-8")       # written BEFORE any UPDATE
+        report["rollback_sql"] = str(rb)
+        from psycopg2.extras import execute_batch
+        written = 0
+        for i in range(0, len(changes), 2000):
+            part = changes[i:i + 2000]
+            execute_batch(cur, "UPDATE mcp_server_registry SET risk_tier = %s "
+                               "WHERE server_id = %s AND risk_tier IS NOT DISTINCT FROM %s",
+                          [(new, sid, old) for sid, old, new in part], page_size=500)
+            conn.commit()
+            written += len(part)
+        report["written"] = written
+    conn.close()
+    return report
 
-    # tier per scored server: escalated CRITICAL wins, else argmax label
-    cur.execute("""
-        select s.server_id,
-               case when s.escalated and s.escalated_to = 'CRITICAL' then 'CRITICAL'
-                    else upper(s.label) end as tier
-        from mcp_llm_axis_scores s
-        where s.axis_name = 'overall_risk' and s.model_version = %s
-    """, (a.model_version,))
-    tiers = dict(cur.fetchall())
-    print(f"[backfill] scored servers with overall_risk: {len(tiers)}")
-    if not tiers:
-        print("FATAL: no scores to backfill from")
-        return 1
 
-    dist = {}
-    for t in tiers.values():
-        dist[t] = dist.get(t, 0) + 1
-    print("[backfill] tier distribution (scored representatives):", dict(sorted(dist.items())))
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--dsn-file", required=True)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=15432)
+    ap.add_argument("--model-version", default=None,
+                    help="IGNORED (kept for the weekly caller): the tier follows the newest served version")
+    ap.add_argument("--since-hours", type=float, default=None,
+                    help="only servers with a score row newer than this (incremental sync)")
+    ap.add_argument("--out", default=os.path.join(os.getcwd(), "registry_tier_sync"),
+                    help="where --apply writes its rollback SQL")
+    ap.add_argument("--apply", action="store_true", help="actually write (default dry-run)")
+    ap.add_argument("--json", action="store_true")
+    return ap.parse_args(argv)
 
-    now = datetime.datetime.utcnow()
 
-    # 1) direct stamp for scored server_ids
-    # 2) URL propagation: rows sharing a URL with a scored row inherit its tier
-    if a.apply:
-        cur.execute("create temp table _tier_stage (server_id varchar primary key, tier varchar)")
-        from psycopg2.extras import execute_values
-        execute_values(cur, "insert into _tier_stage (server_id, tier) values %s",
-                       list(tiers.items()))
-        cur.execute("""
-            update mcp_server_registry r
-            set risk_tier = t.tier, last_assessed = %s
-            from _tier_stage t where r.server_id = t.server_id
-        """, (now,))
-        n_direct = cur.rowcount
-
-        # Retro-revert: any row still wearing a tier it never earned (no direct
-        # axis scores) goes back to 'unassessed'. 'unassessed' -- NOT NULL --
-        # because it is already the discovery-time default and every consumer
-        # handles it. This un-asserts the 14,015 fabricated tiers.
-        cur.execute("""
-            update mcp_server_registry r
-            set risk_tier = 'unassessed'
-            where (r.risk_tier is not null and r.risk_tier <> 'unassessed')
-              and not exists (
-                select 1 from mcp_llm_axis_scores s where s.server_id = r.server_id
-              )
-        """)
-        n_unasserted = cur.rowcount
-        conn.commit()
-        print(f"[backfill] APPLIED direct={n_direct} un-asserted={n_unasserted} "
-              f"(url-propagation DELETED -- CofC 2026-07-14)")
-    else:
-        cur.execute("""
-            select count(*) from mcp_server_registry
-            where server_id = any(%s)
-        """, (list(tiers.keys()),))
-        print(f"[backfill] DRY-RUN would stamp {cur.fetchone()[0]} rows directly "
-              f"(+ URL propagation for the remainder). Re-run with --apply.")
-
-    cur.execute("select risk_tier, count(*) from mcp_server_registry group by 1 order by 2 desc")
-    print("[backfill] registry tier distribution now:", cur.fetchall())
+def main(argv=None) -> int:
+    a = parse_args(argv)
+    if a.model_version:
+        print(f"[backfill] note: --model-version {a.model_version} ignored; tier follows the served version")
+    r = run(a)
+    print(json.dumps(r, indent=None if a.json else 1, default=str))
     return 0
 
 

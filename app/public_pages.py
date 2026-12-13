@@ -52,17 +52,13 @@ INDEXABLE_TIERS = {"LOW", "MEDIUM"}
 STALE_DAYS = 90
 SHARDS = "0123456789abcdef"
 
-# FU-1651 hybrid (Robin approved 2026-12-06 20:17Z): v6c model + Argon-4 reviewer floor (reviewer-labelled
-# real-risk payment servers are never shown below HIGH). Servers whose latest served version is one of these are
-# no longer held back; every other agent-payments match still is.
-HYBRID_MODEL_VERSIONS = frozenset({"v6c_x402_hybrid"})
+# FU-1651 hybrid set, the held-back pool regex and the tier derivation live in served_tier.py, the one
+# derivation shared with the registry writer (tools/rescore/apply_risk_tier_backfill.py). REGISTRY-TIER-RESYNC.
+from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
+import served_tier as _served  # noqa: E402
+
 HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model, with a reviewer floor that keeps "
                "payment servers flagged as spending, signing or holding funds at HIGH or above.")
-
-# Agent-payments pool: over-scored while FU-1651 (charge-only servers) is open.
-HELD_BACK_RE = re.compile(
-    r"\bx402\b|\bap2\b|agent payments? protocol|universal commerce protocol|\bucp\b|"
-    r"agentic (commerce|payments?)|agent (commerce|payments?)", re.I)
 
 # WAG-WATCH (FU-1653): a passive, periodic read of remote MCP servers' OAuth authorization-server
 # metadata (RFC 8414 / OIDC) and RFC 9728 protected-resource metadata. Observed-metadata counts only,
@@ -187,10 +183,6 @@ def _origin() -> str:
     return f"https://{host}" if host else brand().get("canonical_origin", "https://ai-assaymark.ai")
 
 
-def held_back(name: Optional[str], description: Optional[str], url: Optional[str]) -> bool:
-    return bool(HELD_BACK_RE.search(" ".join(x or "" for x in (name, description, url))))
-
-
 def label_phrase(axis: str, label: Optional[str]) -> str:
     if not label:
         return brand().get("unknown_word", "Unassayed")
@@ -242,7 +234,6 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     from sqlalchemy import select
 
     from .models import McpLlmAxisScore, McpServerRegistry
-    from trust_gating_override import trust_gate
     from verdict_breakdown_api import _latest_model_version
 
     reg = db.get(McpServerRegistry, server_id)
@@ -264,13 +255,12 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         McpLlmAxisScore.server_id == server_id,
         McpLlmAxisScore.model_version == mv)).scalars().all()
     labels = {r.axis_name: r.label for r in rows if r.label}
-    gate = trust_gate(reg.url, reg.name, labels)
-    published = (gate.get("published_overall_risk") or labels.get("overall_risk") or "")
-    published = published.upper() or None
+    gate = _served.gate(reg.url, reg.name, labels)
+    published = _served.published_tier(reg.url, reg.name, labels, gate)
     ts = max((r.scored_at for r in rows if r.scored_at), default=None) or reg.last_assessed
     overall = next((r for r in rows if r.axis_name == "overall_risk"), None)
     view.update({
-        "status": "scored", "tier": published if published in TIER_PHRASES else None,
+        "status": "scored", "tier": published,
         "evidence": (overall.p_top if overall and overall.p_top is not None else None),
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),

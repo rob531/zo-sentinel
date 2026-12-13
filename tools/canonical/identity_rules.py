@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.1"
+RULES_VERSION = "identity-v2.2"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -63,7 +63,7 @@ DIRECTORY_HOSTS = ("registry.modelcontextprotocol.io", "glama.ai", "pulsemcp.com
 # Platform-binary package suffixes (mcp-cron-linux-arm64, jira-mcp-server-win32-x64).
 _PLATFORM = re.compile(r"[-_.](?:linux|darwin|win32|windows|macos|freebsd|android)"
                        r"(?:[-_.](?:x64|arm64|ia32|x86|x86_64|amd64|arm|armv7l))?"
-                       r"(?:[-_.](?:gnu|musl|msvc|gnueabihf))?$")
+                       r"(?:[-_.](?:gnu|musl|msvc|gnueabihf))?(?:[-_.]baseline)?$")
 
 PACKAGE_SOURCES = {"npm": "npm", "npm_official": "npm", "pypi": "pypi"}
 
@@ -189,16 +189,9 @@ def _scope_tokens(pkg: Optional[str]) -> tuple:
 
 
 def _same(sig: str, roots) -> bool:
-    if not sig:
-        return True
-    for r in roots:
-        if not r:
-            continue
-        if sig == r:
-            return True
-        if len(sig) >= 4 and len(r) >= 4 and (sig in r or r in sig):
-            return True
-    return False
+    """Exact signature match only. Containment ("pare-docker" contains "pare") merged
+    monorepo children into their root in the v2.1 review, so it is not used."""
+    return (not sig) or sig in {r for r in roots if r}
 
 
 def is_mirror(pkg_name: Optional[str]) -> bool:
@@ -332,9 +325,10 @@ def _split_group(bkey: str, members: list) -> dict:
     if len(psigs) >= 2:
         for m in members:
             sig = psig(m) if m.package else nsig(m)
-            hit = sig if sig in psigs else next((p for p in psigs if _same(sig, (p,))), None)
-            if m.package or hit:
-                k = f"{bkey}#pkg:{sig if m.package else hit}"
+            # Repo-level rows stay on the bare repo key unless a package's signature
+            # equals theirs exactly; never pulled into some other child package.
+            if m.package or sig in psigs:
+                k = f"{bkey}#pkg:{sig}"
                 out.setdefault(k, []).append(m)
                 cls[k] = "multi_package"
             elif _same(sig, roots):

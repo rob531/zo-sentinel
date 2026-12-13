@@ -308,3 +308,23 @@ def test_v21_platform_binary_never_canonical():
             tier="LOW"),
           L("m", "npm", "@startrust/trustcode", meta={**meta, "name": "@startrust/trustcode"}, tier="LOW")]
     assert {x.canonical_server_id for x in R.assign(ls)} == {"m"}
+
+
+def test_v22_monorepo_children_do_not_join_root_by_containment():
+    url = "https://github.com/dave-london/pare"
+    ls = [L("g", "github", "Dave-London/Pare", url, tier="LOW")] + \
+         [L(f"r{i}", "mcp_registry", f"pare-{n}", url) for i, n in enumerate(["docker", "git", "npm"])]
+    a = R.assign(ls)
+    assert len({x.identity_key for x in a}) == 4
+
+
+def test_v22_repo_rows_not_pulled_into_a_fork_package():
+    repo = "https://github.com/microsoft/playwright-mcp"
+    ls = [L("g", "github", "microsoft/playwright-mcp", repo, tier="LOW"),
+          L("gl", "glama", "Playwright MCP Server", repo),
+          L("f", "npm", "playwright-lf-mcp", meta={"name": "playwright-lf-mcp", "repository": repo}, tier="HIGH"),
+          L("o", "npm", "@microsoft/playwright-mcp", meta={"name": "@microsoft/playwright-mcp", "repository": repo})]
+    a = by_id(R.assign(ls))
+    assert a["gl"].canonical_server_id == a["g"].canonical_server_id == a["o"].canonical_server_id
+    assert a["g"].identity_key != a["f"].identity_key
+    assert R.name_sig("octocode-ai-linux-x64-baseline") == R.name_sig("octocode-ai")

@@ -310,6 +310,8 @@ def main(argv=None):
     if not a.dsn_file:
         ap.error("--dsn-file is required unless --from-csv")
     con = pg_conn(a.dsn_file)
+    if a.dry_run or (not a.apply):
+        con.set_session(readonly=True)   # dry-run / check / report can never write
     con.cursor().execute("SET statement_timeout = '900s'")
     rc = 0
     if a.apply or a.dry_run:
@@ -325,6 +327,10 @@ def main(argv=None):
                "assignments": len(asg)}
         if a.full:
             res["stats"] = stats(ls, asg)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                for x in asg:
+                    f.write(json.dumps(x.__dict__) + "\n")
         if a.apply and not a.dry_run:
             res["changed"] = write(con, asg)
         res["seconds"] = round(time.time() - t, 1)

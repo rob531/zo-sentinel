@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -110,6 +111,42 @@ def probe(env=None, runner=None):
         return True, "authenticated live as %s [%s]" % (first, note)
     return False, "flyctl rc=%s: %s [%s]" % (p.returncode, first, note)
 
+# PostgreSQL SSLRequest: length 8, code 80877103. Any PostgreSQL server answers it with one byte, 'S' or
+# 'N', before authentication -- so it proves the tunnel reaches PostgreSQL without needing credentials.
+_PG_SSL_REQUEST = struct.pack("!ii", 8, 80877103)
+
+
+def pg_alive(port, host="127.0.0.1", timeout=3):
+    """True only if a PostgreSQL server answers THROUGH the port.
+
+    port_open() is not enough: after the 2026-12-13 reboot the tower's proxy on 15432 kept listening
+    while its tunnel was dead (flyctl's agent had not come back), so every connect was accepted and then
+    dropped ("server closed the connection unexpectedly") and every caller reused it. Never raises."""
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+    except OSError:
+        return False
+    try:
+        s.settimeout(timeout)
+        s.sendall(_PG_SSL_REQUEST)
+        return s.recv(1) in (b"S", b"N")
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def free_port(after, host="127.0.0.1", tries=20):
+    """The first port above `after` with nothing listening."""
+    for p in range(after + 1, after + 1 + tries):
+        if not port_open(p, host=host, timeout=0.5):
+            return p
+    raise RuntimeError(f"no free port in {after + 1}..{after + tries}")
+
+
 def port_open(port, host="127.0.0.1", timeout=2):
     """True if something is already listening. A live proxy is reused, never duplicated."""
     try:
@@ -176,7 +213,7 @@ def wait_for_proxy(proc, port, err_path, timeout_s=60, poll_s=2, host="127.0.0.1
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         time.sleep(poll_s)
-        if port_open(port, host=host):
+        if pg_alive(port, host=host):
             return True
         if proc is not None and proc.poll() is not None:
             break
@@ -185,14 +222,36 @@ def wait_for_proxy(proc, port, err_path, timeout_s=60, poll_s=2, host="127.0.0.1
         + proxy_error_detail(proc, err_path))
 
 
-def ensure_proxy(port, app, err_path, timeout_s=60, log=None, host="127.0.0.1"):
-    """Idempotent: reuse a live proxy, else hydrate + spawn + wait. Converges."""
+def ensure_live_proxy(port, app, err_path, timeout_s=60, log=None, host="127.0.0.1"):
+    """-> (port, proc). Reuse a proxy only if PostgreSQL answers through it.
+
+    A port that listens but does not reach PostgreSQL (a half-dead tunnel) is left alone -- it may
+    belong to another job or task -- and a fresh proxy is started on the next free port, whose
+    number is returned. proc is None when an existing proxy was reused."""
     if port_open(port, host=host):
-        return None
-    if log:
+        if pg_alive(port, host=host):
+            return port, None
+        new = free_port(port, host=host)
+        if log:
+            log(f"proxy on {port} listens but PostgreSQL does not answer through it (half-dead "
+                f"tunnel); leaving it alone, starting a fresh fly proxy on {new}")
+        port = new
+    elif log:
         log(f"starting fly proxy {port}:5432 -a {app}")
     proc = start_proxy(port, app, err_path, log=log)
     wait_for_proxy(proc, port, err_path, timeout_s=timeout_s, host=host)
+    return port, proc
+
+
+def ensure_proxy(port, app, err_path, timeout_s=60, log=None, host="127.0.0.1"):
+    """Fixed-port form: reuse a LIVE proxy, else hydrate + spawn + wait. Returns proc (None = reused).
+
+    A half-dead proxy on `port` cannot be replaced in place without killing someone else's process,
+    so this raises naming the problem; callers that can follow a port should use ensure_live_proxy."""
+    got, proc = ensure_live_proxy(port, app, err_path, timeout_s=timeout_s, log=log, host=host)
+    if got != port:
+        raise RuntimeError(f"proxy on {port} is half-dead; a live one is now on {got} -- "
+                           f"use ensure_live_proxy() to follow it")
     return proc
 
 

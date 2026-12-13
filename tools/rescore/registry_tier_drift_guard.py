@@ -23,6 +23,7 @@ import json
 import random
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +36,22 @@ import apply_risk_tier_backfill as B  # noqa: E402
 
 ISSUE_TITLE = "[ALERT] registry tier drift"
 REPO = "rob531/zo-sentinel"
+
+
+LIVE_PACE_S = 0.6          # between live lookups: unpaced, ~40% of calls failed (2026-12-13)
+LIVE_RETRIES = 3           # extra attempts per server, backing off 2s, 4s, 6s
+
+
+def live_tier_paced(origin: str, server_id: str, sleep=time.sleep):
+    """live_tier() with pacing and retries. The public MCP endpoint throttles bursts: an unpaced
+    120-server sample lost 61 lookups, a paced one lost 0 of 220. Raises the last error."""
+    for attempt in range(LIVE_RETRIES + 1):
+        sleep(LIVE_PACE_S + 2 * attempt)
+        try:
+            return live_tier(origin, server_id)
+        except Exception:  # noqa: BLE001
+            if attempt == LIVE_RETRIES:
+                raise
 
 
 def live_tier(origin: str, server_id: str, timeout: float = 15.0):
@@ -134,7 +151,7 @@ def sample(conn, n: int, origin: str) -> dict:
         if len(live) >= n:
             break
         try:
-            t, ok = live_tier(origin, sid)
+            t, ok = live_tier_paced(origin, sid)
         except Exception:  # noqa: BLE001 -- counted, never silent
             errors += 1
             if errors > n // 2:
@@ -193,6 +210,8 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-full", action="store_true", help="live sample only (fast)")
     ap.add_argument("--status-out", default=None, help="write the JSON summary here")
     ap.add_argument("--alert", action="store_true")
+    ap.add_argument("--full-timeout-s", type=float, default=600.0,
+                    help="statement_timeout for the guard's read-only queries (default 600s)")
     a = ap.parse_args(argv)
 
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
@@ -201,7 +220,10 @@ def main(argv=None) -> int:
         ba = B.parse_args(["--dsn-file", a.dsn_file, "--host", a.host, "--port", str(a.port)])
         conn = B._connect(ba)            # read-only session (no --apply)
         cur = conn.cursor()
-        cur.execute(f"SET statement_timeout = {B.STATEMENT_TIMEOUT_MS}")
+        # The full pass is read-only and runs once a day, so it gets a longer bound than the sync's
+        # 120s: on 2026-12-13 the live app's own count(*) scans held the DB IO-bound and one chunk of
+        # the recompute (which the same day's dry-run finished) blew 120s twice -> verdict UNKNOWN.
+        cur.execute(f"SET statement_timeout = {int(a.full_timeout_s * 1000)}")
         if not a.skip_full:
             from collections import Counter
             st = Counter()

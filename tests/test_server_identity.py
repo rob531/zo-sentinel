@@ -435,4 +435,56 @@ def test_v25_library_word_siblings_stand_apart_server_words_still_merge():
     ls = [L("g", "github", "railwayapp/railway-mcp-server", repo, tier="LOW"),
           L("p", "npm", "@railway/mcp-server", meta={"name": "@railway/mcp-server", "repository": repo})]
     assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}
-    assert R.RULES_VERSION == "identity-v2.5"
+
+
+def _canon(ls):
+    return {a.server_id: a.canonical_server_id for a in R.assign(ls)}
+
+
+def test_v26_owner_stem_and_cli_sdk_suffix_recover_the_repos_own_package():
+    for repo, pkg in [("https://github.com/lazymac2x/weather-api", "lazymac-mcp-weather"),
+                      ("https://github.com/raalarcon9705/jira-mcp", "raalarcon-jira-mcp-server"),
+                      ("https://github.com/acme/memoir", "memoir-cli"),
+                      ("https://github.com/hcengineering/huly", "huly-mcp-sdk")]:
+        ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="LOW"),
+              L("p", "npm", pkg, meta={"name": pkg, "repository": repo})]
+        assert set(_canon(ls).values()) == {"g"}, pkg
+    # a fork-named package still stands apart
+    repo = "https://github.com/google/adk-python"
+    ls = [L("g", "github", "google/adk-python", repo, tier="LOW"),
+          L("p", "pypi", "adk-fork-tools", meta={"name": "adk-fork-tools", "repository": repo})]
+    assert _canon(ls) == {"g": "g", "p": "p"}
+
+
+def test_v26_library_only_package_vs_library_word_repo_and_empty_words():
+    repo = "https://github.com/acme/widget-api-mcp"
+    ls = [L("g", "github", "acme/widget-api-mcp", repo, tier="LOW"),
+          L("p", "npm", "@acme/api", meta={"name": "@acme/api", "repository": repo}, tier="HIGH")]
+    assert _canon(ls) == {"g": "g", "p": "p"}
+    # an unscoped package made only of server words is not vacuously the repo's
+    repo = "https://github.com/acme/widget"
+    ls = [L("g", "github", "acme/widget", repo, tier="LOW"),
+          L("p", "pypi", "mcp-server", meta={"name": "mcp-server", "repository": repo})]
+    assert _canon(ls) == {"g": "g", "p": "p"}
+
+
+def test_v26_ingestion_holes_closed():
+    # packageless mirror never joins the original repo
+    repo = "https://github.com/acme/widget-mcp"
+    ls = [L("g", "github", "acme/widget-mcp", repo, tier="LOW"),
+          L("m", "glama", "iflow-mcp_acme-widget-mcp", repo)]
+    assert _canon(ls) == {"g": "g", "m": "m"}
+    assert R.is_mirror("iflow-mcp_acme-widget-mcp")
+    # loopback / placeholder endpoints are not identities
+    for u in ("http://localhost:3000/mcp", "http://127.0.0.1:8080/sse", "https://example.com/mcp",
+              "https://your-server.example/mcp", "http://0.0.0.0:8000/mcp"):
+        assert R.norm_endpoint(u) is None, u
+    assert R.norm_endpoint("https://mcp.real-vendor.io/sse") is not None
+    # short or fork-suffixed scope prefixes do not count as the owner
+    assert not R._scope_matches_owner("ab", "abcorp")
+    assert not R._scope_matches_owner("acme", "acmefork")
+    assert R._scope_matches_owner("supabase", "supabasecommunity")
+    assert R._scope_matches_owner("railway", "railwayapp")
+    # non-ASCII names do not collapse to "" (which matched every root)
+    assert R.name_sig("天气助手") and R.name_sig("天气助手") != R.name_sig("翻译助手")
+    assert R.RULES_VERSION == "identity-v2.6"

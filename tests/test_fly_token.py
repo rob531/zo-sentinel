@@ -204,3 +204,97 @@ def test_fly_token_selftest_passes_standalone():
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "SELFTEST OK" in p.stdout
+
+
+# --------------------------------------------------------------------------
+# 2026-12-13: a listening proxy is not a live one
+# --------------------------------------------------------------------------
+import socket as _socket  # noqa: E402
+import threading as _threading  # noqa: E402
+
+import fly_token as _FT  # noqa: E402
+
+
+def _serve(answer: bytes | None):
+    """A local listener. answer=b'N' behaves like PostgreSQL to an SSLRequest; None accepts the
+    connection and drops it, like the half-dead tunnel seen after the 2026-12-13 reboot."""
+    srv = _socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    port = srv.getsockname()[1]
+
+    def loop():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            try:
+                c.settimeout(2)
+                data = c.recv(8)
+                if answer and data == _FT._PG_SSL_REQUEST:
+                    c.sendall(answer)
+            except OSError:
+                pass
+            finally:
+                c.close()
+    _threading.Thread(target=loop, daemon=True).start()
+    return srv, port
+
+
+def test_pg_alive_needs_postgres_to_answer_not_just_a_listener():
+    live, lp = _serve(b"N")
+    dead, dp = _serve(None)
+    try:
+        assert _FT.pg_alive(lp) is True
+        assert port_open(dp) is True and _FT.pg_alive(dp, timeout=1) is False
+    finally:
+        live.close()
+        dead.close()
+    assert _FT.pg_alive(lp, timeout=1) is False          # nothing listening any more
+
+
+def test_a_live_proxy_is_reused(monkeypatch):
+    live, lp = _serve(b"S")
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: pytest.fail("spawned over a live proxy"))
+    try:
+        assert _FT.ensure_live_proxy(lp, "app", "x.err") == (lp, None)
+        assert _FT.ensure_proxy(lp, "app", "x.err") is None
+    finally:
+        live.close()
+
+
+def test_a_half_dead_proxy_is_left_alone_and_a_fresh_one_started(monkeypatch, tmp_path):
+    dead, dp = _serve(None)
+    started = []
+
+    def fake_start(port, app, err_path, log=None):
+        started.append(port)
+        return None
+
+    monkeypatch.setattr(_FT, "start_proxy", fake_start)
+    monkeypatch.setattr(_FT, "free_port", lambda after, host="127.0.0.1", tries=20: after + 1)
+    monkeypatch.setattr(_FT, "wait_for_proxy", lambda *a, **k: True)
+    logs = []
+    try:
+        port, proc = _FT.ensure_live_proxy(dp, "app", tmp_path / "e.err", log=logs.append)
+        assert port == dp + 1 and started == [dp + 1]
+        assert any("half-dead" in m for m in logs)
+        assert port_open(dp)                               # the old one was not touched
+        with pytest.raises(RuntimeError, match="half-dead"):
+            _FT.ensure_proxy(dp, "app", tmp_path / "e.err")
+    finally:
+        dead.close()
+
+
+def test_wait_for_proxy_waits_for_postgres_not_the_port(tmp_path):
+    dead, dp = _serve(None)
+
+    class P:
+        def poll(self):
+            return None
+    try:
+        with pytest.raises(RuntimeError, match="did not come up"):
+            wait_for_proxy(P(), dp, tmp_path / "e.err", timeout_s=1, poll_s=0.2)
+    finally:
+        dead.close()

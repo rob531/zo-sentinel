@@ -283,3 +283,28 @@ def test_platform_binaries_join_parent_and_new_mirror_prefixes():
     assert R.name_sig("mcp-cron-linux-arm64") == R.name_sig("mcp-cron")
     assert R.name_sig("jira-mcp-server-win32-x64") == R.name_sig("jira-mcp-server")
     assert R.is_mirror("@mcpflow.io/foo") and R.is_mirror("@pseem/foo") and R.is_mirror("@mcp-registry/foo")
+
+
+def test_v21_owner_name_glued_mcp_and_claimed_foreign_scope():
+    # owner name counts as the repo's name even when a directory lists 2+ names
+    url = "https://github.com/awslabs/mcp"
+    ls = [L("g", "github", "awslabs/mcp", url, tier="LOW"), L("a", "glama", "AWS Labs", url),
+          L("x", "glama", "Billing Helper", url), L("y", "glama", "Cost Explorer", url)]
+    a = by_id(R.assign(ls))
+    assert a["a"].canonical_server_id == "g"
+    assert a["x"].identity_key != a["y"].identity_key != a["g"].identity_key
+    assert R.name_sig("reinvent2025mcp") == R.name_sig("re-invent-2025-mcp")
+    # a foreign-scope package rejoins when a directory row on the repo names it exactly
+    repo = "https://github.com/chartobserver/chart-mcp"
+    ls = [L("g", "github", "chartobserver/chart-mcp", repo, tier="LOW"),
+          L("gl", "glama", "@chartobs/chart-mcp", repo),
+          L("p", "npm", "@chartobs/chart-mcp", meta={"name": "@chartobs/chart-mcp", "repository": repo})]
+    assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}
+
+
+def test_v21_platform_binary_never_canonical():
+    meta = {"repository": "https://github.com/startrust/trustcode"}
+    ls = [L("b", "npm", "@startrust/trustcode-darwin-x64", meta={**meta, "name": "@startrust/trustcode-darwin-x64"},
+            tier="LOW"),
+          L("m", "npm", "@startrust/trustcode", meta={**meta, "name": "@startrust/trustcode"}, tier="LOW")]
+    assert {x.canonical_server_id for x in R.assign(ls)} == {"m"}

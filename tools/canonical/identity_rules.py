@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2"
+RULES_VERSION = "identity-v2.1"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -143,17 +143,62 @@ def norm_endpoint(u) -> Optional[str]:
     return "url:" + host + "/" + path + (("?" + query) if query else "")
 
 
-def name_sig(name) -> str:
-    """'@supabase/mcp-server-supabase', 'Supabase MCP Server', 'supabase-mcp' -> 'supabase'."""
+def _tokens(s: str) -> list:
+    out = []
+    for t in re.split(r"[^a-z0-9]+", s):
+        if not t:
+            continue
+        # glued-on 'mcp' ("reinvent2025mcp", "mcpgithub")
+        if t != "mcp" and t.endswith("mcp") and len(t) > 6:
+            t = t[:-3]
+        elif t != "mcp" and t.startswith("mcp") and len(t) > 6:
+            t = t[3:]
+        out.append(t)
+    return out
+
+
+def name_sig(name, drop=()) -> str:
+    """'@supabase/mcp-server-supabase', 'Supabase MCP Server', 'supabase-mcp' -> 'supabase'.
+    drop: owner/scope tokens to ignore when comparing names within one repo."""
     if not name:
         return ""
     s = str(name).strip().lower()
     s = s.split("/")[-1] if "/" in s else s
     s = s.lstrip("@")
     s = _PLATFORM.sub("", s)
-    toks = [t for t in re.split(r"[^a-z0-9]+", s) if t]
-    kept = [t for t in toks if t not in _NAME_NOISE]
+    toks = _tokens(s)
+    kept = [t for t in toks if t not in _NAME_NOISE and t not in drop]
+    if not kept:
+        kept = [t for t in toks if t not in _NAME_NOISE]
     return "".join(kept or toks)
+
+
+def _owner_tokens(repo_key: str) -> tuple:
+    parts = repo_key.split("/")
+    owner = parts[1] if len(parts) > 1 else ""
+    toks = [t for t in re.split(r"[^a-z0-9]+", owner) if t]
+    return tuple(toks + ["".join(toks)]) if toks else ()
+
+
+def _scope_tokens(pkg: Optional[str]) -> tuple:
+    if pkg and pkg.startswith("npm/@"):
+        sc = pkg[len("npm/@"):].split("/", 1)[0]
+        toks = [t for t in re.split(r"[^a-z0-9]+", sc) if t]
+        return tuple(toks + ["".join(toks)])
+    return ()
+
+
+def _same(sig: str, roots) -> bool:
+    if not sig:
+        return True
+    for r in roots:
+        if not r:
+            continue
+        if sig == r:
+            return True
+        if len(sig) >= 4 and len(r) >= 4 and (sig in r or r in sig):
+            return True
+    return False
 
 
 def is_mirror(pkg_name: Optional[str]) -> bool:
@@ -171,6 +216,7 @@ class Listing:
     package: Optional[str]       # 'npm/<name>' | 'pypi/<name>'
     mirror: bool
     endpoint: Optional[str]
+    claimed_repo: Optional[str] = None   # repo a foreign-scope package points at (detached)
 
     @property
     def scored(self) -> bool:
@@ -216,6 +262,7 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
             repo = norm_repo("https://github.com/" + slug)
     package = _package_of(source, name or "", meta)
+    claimed = None
     if repo and package and package.startswith("npm/@"):
         # A scoped package joins a repo only when its scope is the repo owner's
         # (forks keep the original's repository field: identity-v1 merged them).
@@ -223,11 +270,11 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         owner = repo.split("/")[1] if repo.count("/") >= 2 else ""
         a, b = re.sub(r"[^a-z0-9]", "", scope), re.sub(r"[^a-z0-9]", "", owner)
         if not (a and b and (a == b or a.startswith(b) or b.startswith(a))):
-            repo = None
+            claimed, repo = repo, None
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
                    risk_tier=risk_tier, repo=repo, package=package, mirror=mirror,
-                   endpoint=None if repo else norm_endpoint(url))
+                   endpoint=None if repo else norm_endpoint(url), claimed_repo=claimed)
 
 
 def base_key(l: Listing) -> str:
@@ -268,20 +315,29 @@ def _split_group(bkey: str, members: list) -> dict:
         out[bkey] = list(members)
         cls[bkey] = "mirror" if any(m.mirror for m in members) else None
         return {"groups": out, "cls": cls}
+    own = _owner_tokens(bkey)
+
     def psig(m):
-        return name_sig(m.package.split("/", 1)[1]) if m.package else None
+        return (name_sig(m.package.split("/", 1)[1], own + _scope_tokens(m.package))
+                if m.package else None)
+
+    def nsig(m):
+        return name_sig(m.name, own)
     # The same server published to npm AND PyPI is one server: packages are
     # distinguished by name signature, not by ecosystem.
     psigs = sorted({psig(m) for m in members if m.package and not m.mirror})
     rsig = _repo_sig(bkey)
+    osig = "".join(own[:-1]) if own else ""
+    roots = (rsig, name_sig(rsig, own), osig)
     if len(psigs) >= 2:
         for m in members:
-            sig = psig(m) if m.package else name_sig(m.name)
-            if m.package or sig in psigs:
-                k = f"{bkey}#pkg:{sig}"
+            sig = psig(m) if m.package else nsig(m)
+            hit = sig if sig in psigs else next((p for p in psigs if _same(sig, (p,))), None)
+            if m.package or hit:
+                k = f"{bkey}#pkg:{sig if m.package else hit}"
                 out.setdefault(k, []).append(m)
                 cls[k] = "multi_package"
-            elif sig == rsig or not sig:
+            elif _same(sig, roots):
                 out.setdefault(bkey, []).append(m)
                 cls.setdefault(bkey, None)
             else:
@@ -290,21 +346,24 @@ def _split_group(bkey: str, members: list) -> dict:
                 cls[k] = "distinct_name"
         return {"groups": out, "cls": cls}
     single = psigs[0] if psigs else None
+    roots = roots + (single,)
     # Split on display name only with evidence that the repo holds several servers:
     # one directory listing 2+ different names under this key. A directory's display
-    # name differing from the repo slug ("Tembo MCP Server" vs tembo/mcp) is not evidence.
+    # name differing from the repo slug ("Tembo MCP Server" vs tembo/mcp) is not evidence,
+    # and a name matching the repo, its owner or its package always joins.
     names_by_source: dict = {}
     for m in members:
         if not m.package:
-            names_by_source.setdefault(m.source, set()).add(name_sig(m.name))
-    if not any(len(v - {"", rsig, single}) + (1 if v & {rsig, single} else 0) >= 2
-               for v in names_by_source.values()):
+            sig = nsig(m)
+            if not _same(sig, roots):
+                names_by_source.setdefault(m.source, set()).add(sig)
+    if not any(len(v) >= 2 for v in names_by_source.values()):
         out[bkey] = list(members)
         cls[bkey] = None
         return {"groups": out, "cls": cls}
     for m in members:
-        sig = name_sig(m.name)
-        if m.package or not sig or sig in (rsig, single):
+        sig = nsig(m)
+        if m.package or _same(sig, roots):
             out.setdefault(bkey, []).append(m)
             cls.setdefault(bkey, None)
         else:
@@ -316,7 +375,8 @@ def _split_group(bkey: str, members: list) -> dict:
 
 def _pick_canonical(members: list, current: Optional[str]) -> str:
     def rank(m):
-        return (0 if m.scored else 1, SOURCE_PRIORITY.get(m.source, 9), m.server_id)
+        plat = bool(m.package and _PLATFORM.search(m.package))
+        return (0 if m.scored else 1, plat, SOURCE_PRIORITY.get(m.source, 9), m.server_id)
     best = min(members, key=rank)
     if current:
         cur = next((m for m in members if m.server_id == current), None)
@@ -334,6 +394,21 @@ def assign(listings: Iterable[Listing], current_canonical: Optional[dict] = None
     Pass complete base-key groups: a group split across calls is decided wrong.
     """
     current_canonical = current_canonical or {}
+    listings = list(listings)
+    # A foreign-scope package rejoins the repo it points at when a directory row on
+    # that repo names that exact package (glama name, registry packages[].identifier).
+    named: dict = {}
+    for l in listings:
+        if l.repo and not l.package and l.name:
+            named.setdefault(l.repo, set()).add(l.name.strip().lower())
+        elif l.repo and l.package and not l.mirror and l.source not in PACKAGE_SOURCES:
+            named.setdefault(l.repo, set()).add(l.package.split("/", 1)[1])
+    if named:
+        from dataclasses import replace
+        listings = [replace(l, repo=l.claimed_repo, endpoint=None)
+                    if (l.claimed_repo and not l.mirror and l.package
+                        and l.package.split("/", 1)[1] in named.get(l.claimed_repo, ()))
+                    else l for l in listings]
     by_base: dict = {}
     for l in listings:
         by_base.setdefault(base_key(l), []).append(l)

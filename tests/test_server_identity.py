@@ -1,0 +1,240 @@
+"""Server identity (0018): one server, one assessment, however many directories list it.
+
+Standing guard. If any public surface stops resolving through app/identity.py,
+or the rules start merging distinct servers that share a repo (#1471), this fails.
+"""
+import json
+import pathlib
+import sys
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "canonical"))
+
+import identity_rules as R  # noqa: E402
+
+
+def L(sid, src, name, url=None, meta=None, tier=None):
+    return R.parse_listing(sid, src, url, name, json.dumps(meta) if meta else None, tier)
+
+
+def by_id(asg):
+    return {a.server_id: a for a in asg}
+
+
+# --------------------------------------------------------------------------- rules
+def test_cross_directory_listings_of_one_server_merge():
+    ls = [
+        L("gh", "github", "supabase-community/supabase-mcp",
+          "https://github.com/supabase-community/supabase-mcp", tier="MEDIUM"),
+        L("gl", "glama", "Supabase MCP Server",
+          "https://github.com/supabase-community/supabase-mcp/", tier="CRITICAL"),
+        L("pu", "pulsemcp", "supabase-mcp", "https://github.com/Supabase-Community/supabase-mcp.git"),
+        L("np", "npm", "@supabase/mcp-server-supabase", "https://www.npmjs.com/package/@supabase/mcp-server-supabase",
+          meta={"name": "@supabase/mcp-server-supabase",
+                "repository": {"type": "git", "url": "git+https://github.com/supabase-community/supabase-mcp.git"}}),
+        L("py", "pypi", "supabase-mcp-server", "https://pypi.org/project/supabase-mcp-server/",
+          meta={"repository_url": "https://github.com/supabase-community/supabase-mcp"}, tier="MEDIUM"),
+    ]
+    a = by_id(R.assign(ls))
+    assert len({x.identity_key for x in a.values()}) == 1
+    assert {x.canonical_server_id for x in a.values()} == {"gh"}   # scored + highest-priority source
+    assert a["gl"].identity_class == "merged"
+
+
+def test_repo_url_is_not_identity_distinct_names_stay_separate():
+    # #1471: one monorepo URL, many different servers (no package info).
+    url = "https://github.com/codespar/mcp-dev-latam"
+    ls = [L(f"c{i}", "glama", n, url, tier=t) for i, (n, t) in
+          enumerate([("mcp-nubank", "HIGH"), ("mcp-nupay", "LOW"), ("mcp-omie", None), ("Wompi", "MEDIUM")])]
+    a = R.assign(ls)
+    assert len({x.identity_key for x in a}) == 4
+    assert all(x.canonical_server_id == x.server_id for x in a)
+
+
+def test_multi_package_repo_keeps_each_package_separate():
+    repo = {"repository": "https://github.com/codespar/mcp-dev-latam"}
+    ls = [L("p1", "npm", "@codespar/mcp-nubank", meta={**repo, "name": "@codespar/mcp-nubank"}, tier="HIGH"),
+          L("p2", "npm", "@codespar/mcp-nupay", meta={**repo, "name": "@codespar/mcp-nupay"}, tier="LOW"),
+          L("g1", "glama", "mcp-nubank", "https://github.com/codespar/mcp-dev-latam"),
+          L("g0", "github", "codespar/mcp-dev-latam", "https://github.com/codespar/mcp-dev-latam")]
+    a = by_id(R.assign(ls))
+    assert a["p1"].identity_key != a["p2"].identity_key
+    assert a["g1"].canonical_server_id == "p1"            # same name as the package joins it
+    assert a["g0"].canonical_server_id == "g0"            # the repo listing stays the repo
+    assert a["p1"].identity_class == "multi_package"
+
+
+def test_mirror_republisher_never_merges():
+    repo = {"repository": "https://github.com/acme/weather-mcp"}
+    ls = [L("o", "npm", "weather-mcp", meta={**repo, "name": "weather-mcp"}, tier="LOW"),
+          L("m", "npm", "@mseep/weather-mcp", meta={**repo, "name": "@mseep/weather-mcp"}, tier="HIGH"),
+          L("g", "github", "acme/weather-mcp", "https://github.com/acme/weather-mcp")]
+    a = by_id(R.assign(ls))
+    assert a["m"].canonical_server_id == "m" and a["m"].identity_class == "mirror"
+    assert a["o"].identity_key == a["g"].identity_key != a["m"].identity_key
+
+
+def test_monorepo_children_are_separate_and_packages_find_their_dir():
+    ls = [L("fs", "github", "filesystem",
+            "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem", tier="MEDIUM"),
+          L("git", "github", "git", "https://github.com/modelcontextprotocol/servers/tree/main/src/git", tier="LOW"),
+          L("npfs", "npm", "@modelcontextprotocol/server-filesystem",
+            meta={"name": "@modelcontextprotocol/server-filesystem",
+                  "repository": {"url": "git+https://github.com/modelcontextprotocol/servers.git",
+                                 "directory": "src/filesystem"}})]
+    a = by_id(R.assign(ls))
+    assert a["fs"].identity_key != a["git"].identity_key
+    assert a["npfs"].canonical_server_id == "fs"
+
+
+def test_same_url_exact_duplicates_merge():
+    ls = [L("a", "glama", "foo-mcp", "https://github.com/x/foo-mcp"),
+          L("b", "glama", "foo-mcp", "https://github.com/x/foo-mcp")]
+    assert len({x.canonical_server_id for x in R.assign(ls)}) == 1
+
+
+def test_remote_endpoint_duplicates_merge_but_differing_hosts_do_not():
+    ls = [L("r1", "mcp_registry", "Acme", "https://mcp.acme.com/mcp"),
+          L("r2", "pulsemcp", "Acme remote", "https://mcp.acme.com/mcp/"),
+          L("r3", "pulsemcp", "Other", "https://mcp.other.com/mcp")]
+    a = by_id(R.assign(ls))
+    assert a["r1"].identity_key == a["r2"].identity_key != a["r3"].identity_key
+
+
+def test_canonical_is_sticky_and_repicks_when_it_has_no_tier():
+    ls = [L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}, tier="LOW"),
+          L("b", "github", "x/foo", "https://github.com/x/foo", tier="MEDIUM")]
+    key = R.assign(ls)[0].identity_key
+    assert {x.canonical_server_id for x in R.assign(ls, {key: "a"})} == {"a"}       # sticky
+    ls2 = [L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}),
+           ls[1]]
+    assert {x.canonical_server_id for x in R.assign(ls2, {key: "a"})} == {"b"}      # re-pick
+
+
+def test_assignment_is_deterministic_and_idempotent():
+    ls = [L(str(i), s, "foo", "https://github.com/x/foo") for i, s in enumerate(["glama", "pulsemcp", "github"])]
+    first = R.assign(ls)
+    cur = {a.identity_key: a.canonical_server_id for a in first}
+    assert sorted(map(str, first)) == sorted(map(str, R.assign(list(reversed(ls)), cur)))
+
+
+def test_every_listing_gets_exactly_one_assignment():
+    ls = [L("n", "smithery", None), L("m", "npm", "bar"), L("u", "glama", "baz", "not a url")]
+    a = R.assign(ls)
+    assert sorted(x.server_id for x in a) == ["m", "n", "u"]
+
+
+def test_sync_offline_stats_from_csv(tmp_path):
+    import csv
+    import identity_sync as S
+    p = tmp_path / "reg.csv"
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["server_id", "registry_source", "url", "name", "metadata", "risk_tier"])
+        w.writerow(["gh", "github", "https://github.com/x/foo", "x/foo", "", "LOW"])
+        w.writerow(["gl", "glama", "https://github.com/x/foo", "foo", "", "CRITICAL"])
+        w.writerow(["z", "glama", "https://github.com/y/zed", "zed", "", "HIGH"])
+    ls = S.from_csv(str(p))
+    st = S.stats(ls, R.assign(ls))
+    assert st["listings"] == 3 and st["servers"] == 2 and st["merged_groups"] == 1
+    assert st["split_tier_groups_as_listed"] == 1 and st["split_tier_groups_as_served"] == 0
+    assert st["scored_servers"] == 2
+
+
+# --------------------------------------------------------------------------- serving
+@pytest.fixture()
+def db(monkeypatch):
+    from app.db import Base
+    from app import models as Mo
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    S = sessionmaker(bind=eng)
+    with S() as s:
+        for sid, src, name, url, tier in [("gh", "github", "x/foo", "https://github.com/x/foo", "LOW"),
+                                          ("gl", "glama", "foo", "https://glama.ai/mcp/servers/foo", "CRITICAL"),
+                                          ("z", "glama", "zed", "https://github.com/y/zed", "MEDIUM")]:
+            s.add(Mo.McpServerRegistry(server_id=sid, registry_source=src, name=name, url=url, risk_tier=tier))
+        for sid, canon in [("gh", "gh"), ("gl", "gh"), ("z", "z")]:
+            s.add(Mo.ServerIdentity(server_id=sid, base_key="k" + canon, identity_key="k" + canon,
+                                    identity_class="merged" if canon == "gh" else "single",
+                                    canonical_server_id=canon, rule=R.RULES_VERSION))
+        s.commit()
+    from app import public_pages as P
+    monkeypatch.setattr(P, "_session", lambda: S())
+    return S
+
+
+def test_resolver_and_fail_open(db):
+    from app.identity import also_listed, canonical_map, canonical_of
+    with db() as s:
+        assert canonical_of(s, "gl") == "gh" and canonical_of(s, "gh") == "gh"
+        assert canonical_of(s, "unknown") == "unknown"
+        assert canonical_map(s, ["gl", "z", "q"]) == {"gl": "gh", "z": "z", "q": "q"}
+        assert also_listed(s, "gh") == [("glama", "https://glama.ai/mcp/servers/foo")]
+    eng = create_engine("sqlite://")
+    with sessionmaker(bind=eng)() as s:        # no table at all: resolves to itself
+        assert canonical_of(s, "gl") == "gl"
+
+
+def test_alias_page_redirects_and_badge_serves_canonical(db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import public_pages as P
+    seen = []
+    monkeypatch.setattr(P, "load_public_view", lambda d, sid: seen.append(sid) or None)
+    app = FastAPI()
+    app.include_router(P.router)
+    c = TestClient(app)
+    r = c.get("/s/gl", follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "/s/gh"
+    c.get("/badge/gl.svg")
+    assert seen[-1] == "gh"
+
+
+def test_mcp_get_assessment_and_search_collapse(db, monkeypatch):
+    from app import mcp_endpoint as M
+    from app import public_pages as P
+    monkeypatch.setattr(P, "load_public_view", lambda d, sid: {
+        "server_id": sid, "name": sid, "source": "github", "url": None, "held_back": False,
+        "status": "unassessed", "tier": None})
+    out = M.call_tool("get_assessment", {"server_id": "gl"})
+    assert out["structuredContent"]["server_id"] == "gh"
+    assert out["structuredContent"]["requested_server_id"] == "gl"
+    with db() as s:
+        rows = M.collapse_to_identity(s, [("gl", "foo", "glama", "u1", "CRITICAL"),
+                                          ("gh", "x/foo", "github", "https://github.com/x/foo", "LOW"),
+                                          ("z", "zed", "glama", "u3", "MEDIUM")])
+    ranked = M.rank_search_rows(rows, "foo")
+    assert [r[0] for r in ranked] == ["gh", "z"]
+
+
+def test_dashboard_counts_are_per_server(db):
+    import dashboard_summary_api as D
+    with db() as s:
+        out = D.compute_summary(s)
+    assert out["registry_total"] == 2 and out["listings_total"] == 3 and out["scored"] == 2
+    assert out["risk_distribution"] == {"LOW": 1, "MEDIUM": 1}
+
+
+def test_public_surfaces_resolve_through_identity():
+    """Static guard: removing identity resolution from any public surface fails CI."""
+    pp = (ROOT / "app" / "public_pages.py").read_text()
+    me = (ROOT / "app" / "mcp_endpoint.py").read_text()
+    mn = (ROOT / "app" / "main.py").read_text()
+    ds = (ROOT / "dashboard_summary_api.py").read_text()
+    assert pp.count("canonical_of(") >= 2, "server page + badge must resolve the canonical id"
+    assert 'NOT_ALIAS_SQL.format(col="r.server_id")' in pp, "sitemap must exclude alias listings"
+    assert "canonical_of(" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
+    assert "NOT_ALIAS_SQL" in mn, "landing scored count must be per server"
+    assert "_not_alias()" in ds, "dashboard counts must be per server"
+
+
+def test_no_tier_written_to_alias_rows():
+    """#1471 invariant: identity never copies a tier onto another row."""
+    src = (ROOT / "tools" / "canonical" / "identity_sync.py").read_text().lower()
+    assert "update mcp_server_registry" not in src and "insert into mcp_server_registry" not in src

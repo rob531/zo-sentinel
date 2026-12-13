@@ -379,6 +379,7 @@ def render_page(view: dict) -> str:
 {tier_html}
 {rows_html}
 {desc}
+{_also_listed_html(view)}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
 <p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
 {wag_readiness_line()}
@@ -400,6 +401,22 @@ c.addEventListener('change',function(){{b.disabled=!c.checked;}});
 b.addEventListener('click',function(){{document.cookie='consent_ack=1;path=/;max-age=2592000;samesite=lax';fb('notice_ack');a.style.display='none';}});
 }})();
 </script></body></html>"""
+
+
+def _also_listed_html(view: dict) -> str:
+    """'Also listed on' line: the other directory listings that resolve to this server."""
+    items = view.get("also_listed") or []
+    if not items:
+        return ""
+    parts = []
+    for src, url in items:
+        label = _esc(src or "listing")
+        if url and str(url).startswith(("https://", "http://")):
+            parts.append(f'<a href="{_esc(url)}" rel="nofollow noopener">{label}</a>')
+        else:
+            parts.append(label)
+    return ('<p class="note">Also listed on: ' + " · ".join(parts)
+            + '. These listings are the same server and share this assessment.</p>')
 
 
 def render_not_found(server_id: str) -> str:
@@ -454,9 +471,19 @@ def server_page(server_id: str, request: Request):
         return r
     if not _SAFE_ID.match(server_id):
         return HTMLResponse(render_not_found(server_id), status_code=404)
+    from fastapi.responses import RedirectResponse
+
+    from .identity import also_listed, canonical_of
     with _session() as db:
         _arm_timeout(db, 4000)
+        canon = canonical_of(db, server_id)
+        if canon != server_id and _SAFE_ID.match(canon):
+            # One server, one page: every other listing of it points here.
+            return RedirectResponse(f"/s/{canon}", status_code=301,
+                                    headers={"Cache-Control": "public, max-age=600"})
         view = load_public_view(db, server_id)
+        if view is not None:
+            view["also_listed"] = also_listed(db, server_id)
     if view is None:
         return HTMLResponse(render_not_found(server_id), status_code=404)
     return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
@@ -470,9 +497,10 @@ def badge(server_id: str, request: Request):
     view = None
     if _SAFE_ID.match(sid):
         try:
+            from .identity import canonical_of
             with _session() as db:
                 _arm_timeout(db, 3000)
-                view = load_public_view(db, sid)
+                view = load_public_view(db, canonical_of(db, sid))
         except Exception:  # noqa: BLE001 -- a badge must always render
             log.debug("badge lookup failed", exc_info=True)
     return Response(render_badge(view), media_type="image/svg+xml",
@@ -528,15 +556,19 @@ _HELD_BACK_SQL = (r"\mx402\M|\map2\M|agent payments? protocol|universal commerce
 
 
 def sitemap_shards(db) -> dict:
-    """One scan: LOW/MEDIUM registry tier, held-back pool excluded, sharded by md5 of the id."""
+    """One scan: LOW/MEDIUM registry tier, held-back pool and alias listings excluded
+    (one URL per server identity), sharded by md5 of the id."""
     import hashlib
 
     from sqlalchemy import text
+
+    from .identity import NOT_ALIAS_SQL
     _arm_timeout(db, 60000)
     rows = db.execute(text(
-        "SELECT server_id FROM mcp_server_registry "
+        "SELECT server_id FROM mcp_server_registry r "
         "WHERE upper(risk_tier) IN ('LOW','MEDIUM') "
-        "AND NOT (coalesce(name,'')||' '||coalesce(description,'')||' '||coalesce(url,'')) ~* :p"),
+        "AND NOT (coalesce(name,'')||' '||coalesce(description,'')||' '||coalesce(url,'')) ~* :p "
+        "AND " + NOT_ALIAS_SQL.format(col="r.server_id")),
         {"p": _HELD_BACK_SQL}).all()
     shards: dict = {s: [] for s in SHARDS}
     for (sid,) in rows:

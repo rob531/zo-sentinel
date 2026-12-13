@@ -527,6 +527,22 @@ def main():
         log("nothing net-new to insert")
     cur.execute("SELECT count(*) FROM mcp_server_registry"); after = cur.fetchone()[0]
     log("prod before=%d after=%d net_new=%d" % (before, after, after - before))
+    # Server identity at discovery (0018): new listings get their identity row in
+    # the same run, so a server listed by another directory never shows up as a
+    # second server. Best-effort here; the hourly identity_sync task catches up
+    # and its --check alarms if any listing stays unassigned past the grace window.
+    try:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                          "..", "tools", "canonical"))
+        import identity_sync as _ids
+        from identity_rules import assign as _assign
+        _ls, _ = _ids.load_incremental(con)
+        _n = _ids.write(con, _assign(_ls, _ids.current_canonicals(con)))
+        log("identity: considered=%d changed=%d" % (len(_ls), _n))
+    except Exception as e:  # noqa: BLE001
+        con.rollback()
+        log("identity sync deferred to hourly task (%s)" % e)
     con.close()
 
 if __name__ == "__main__": main()

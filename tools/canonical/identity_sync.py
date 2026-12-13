@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""identity_sync: keep server_identity (0018) current, and guard it.
+
+One derivation (identity_rules.py), three callers:
+  * the importer, right after it inserts new listings  (--apply, incremental)
+  * the hourly tower task, which also catches any other writer  (--apply --check)
+  * the operator: first backfill / drift report  (--full --apply | --full --dry-run)
+
+Modes
+  --apply            incremental: listings with no identity row, plus every
+                     group whose canonical lost (or never had) a published tier
+                     while another member has one. Whole base-key groups are
+                     always recomputed together.
+  --full             recompute every listing (backfill / rederive).
+  --dry-run          compute and report; write nothing.
+  --check            guard. Exit 2 and drop the alarm flag file when any
+                     invariant fails; remove the flag when all hold.
+  --report           before/after numbers (listings, identities, merged groups,
+                     split-tier groups as listed vs as served).
+  --from-csv PATH    offline: run the rules over a registry export (no DB).
+
+Idempotent: a write touches only rows whose assignment changed, so a second
+run reports changed=0. Rollback: TRUNCATE server_identity (every id then
+resolves to itself on every public surface, no deploy).
+
+DB access follows materialize_canonical_family.py: tower-side, fly proxy,
+--dsn-file. Never writes mcp_server_registry.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import io
+import json
+import os
+import re
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from identity_rules import RULES_VERSION, SCORED_TIERS, assign, parse_listing  # noqa: E402
+
+DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
+                              r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
+                              if os.name == "nt" else "/tmp/IDENTITY_GUARD_FIRE.json")
+UNASSIGNED_GRACE_H = 3
+
+_ROW_SQL = ("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier "
+            "FROM mcp_server_registry r ")
+
+
+# --------------------------------------------------------------------------- db
+def pg_conn(dsn_file, port=15432):
+    import psycopg2
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if os.environ.get("IDENTITY_NO_PROXY") != "1":
+        from fly_token import ensure_proxy
+        ensure_proxy(port, "mcplookup-db",
+                     os.path.join(os.environ.get("TEMP", "/tmp"), "_flyctl_proxy_identity.err"),
+                     log=lambda m: print(m, file=sys.stderr, flush=True))
+    dsn = open(dsn_file).read().strip()
+    if os.environ.get("IDENTITY_NO_PROXY") != "1":
+        dsn = re.sub(r"@[^/:@]+(:\d+)?/", "@127.0.0.1:%d/" % port, dsn)
+        dsn = re.sub(r"host=\S+", "host=127.0.0.1", dsn)
+        dsn = re.sub(r"port=\d+", "port=%d" % port, dsn)
+    return psycopg2.connect(dsn)
+
+
+def _listings(rows):
+    return [parse_listing(*r) for r in rows]
+
+
+def _stream(cur, sql, params=None, size=20000):
+    cur.execute(sql, params or ())
+    while True:
+        chunk = cur.fetchmany(size)
+        if not chunk:
+            return
+        yield from chunk
+
+
+def load_all(con):
+    cur = con.cursor(name="identity_all")   # server-side cursor: bounded memory
+    cur.itersize = 20000
+    return _listings(_stream(cur, _ROW_SQL))
+
+
+def load_incremental(con):
+    """Rows to (re)assign: unassigned listings + groups needing a canonical re-pick,
+    each expanded to its complete base-key group."""
+    from identity_rules import base_key
+    cur = con.cursor()
+    cur.execute(_ROW_SQL + "LEFT JOIN server_identity si ON si.server_id = r.server_id "
+                "WHERE si.server_id IS NULL")
+    new = _listings(cur.fetchall())
+    keys = {base_key(l) for l in new}
+    cur.execute(
+        "SELECT DISTINCT si.base_key FROM server_identity si "
+        "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
+        "WHERE upper(coalesce(c.risk_tier,'')) NOT IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+        "AND EXISTS (SELECT 1 FROM server_identity m JOIN mcp_server_registry mr "
+        "  ON mr.server_id = m.server_id WHERE m.identity_key = si.identity_key "
+        "  AND upper(coalesce(mr.risk_tier,'')) IN ('LOW','MEDIUM','HIGH','CRITICAL'))")
+    keys |= {k for (k,) in cur.fetchall()}
+    cur.execute("SELECT DISTINCT si.base_key FROM server_identity si "
+                "LEFT JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
+                "WHERE c.server_id IS NULL")
+    keys |= {k for (k,) in cur.fetchall()}
+    if not keys:
+        return new, keys
+    seen = {l.server_id for l in new}
+    rows = []
+    klist = sorted(keys)
+    for i in range(0, len(klist), 5000):
+        cur.execute(_ROW_SQL + "JOIN server_identity si ON si.server_id = r.server_id "
+                    "WHERE si.base_key = ANY(%s)", (klist[i:i + 5000],))
+        rows += [r for r in cur.fetchall() if r[0] not in seen]
+    return new + _listings(rows), keys
+
+
+def current_canonicals(con, identity_keys=None):
+    cur = con.cursor()
+    if identity_keys is None:
+        cur.execute("SELECT DISTINCT identity_key, canonical_server_id FROM server_identity")
+    else:
+        cur.execute("SELECT DISTINCT identity_key, canonical_server_id FROM server_identity "
+                    "WHERE identity_key = ANY(%s)", (sorted(identity_keys),))
+    return dict(cur.fetchall())
+
+
+def write(con, assignments) -> int:
+    if not assignments:
+        return 0
+    cur = con.cursor()
+    cur.execute("CREATE TEMP TABLE IF NOT EXISTS _si_new (server_id varchar(128), base_key varchar(700), "
+                "identity_key varchar(900), identity_class varchar(32), "
+                "canonical_server_id varchar(128), rule varchar(32)) ON COMMIT DROP")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    for a in assignments:
+        w.writerow([a.server_id, a.base_key[:700], a.identity_key[:900], a.identity_class,
+                    a.canonical_server_id, a.rule])
+    buf.seek(0)
+    cur.copy_expert("COPY _si_new FROM STDIN WITH (FORMAT csv)", buf)
+    cur.execute(
+        "INSERT INTO server_identity AS s (server_id, base_key, identity_key, identity_class, "
+        "canonical_server_id, rule) SELECT DISTINCT ON (server_id) server_id, base_key, identity_key, "
+        "identity_class, canonical_server_id, rule FROM _si_new "
+        "ON CONFLICT (server_id) DO UPDATE SET base_key = EXCLUDED.base_key, "
+        "identity_key = EXCLUDED.identity_key, identity_class = EXCLUDED.identity_class, "
+        "canonical_server_id = EXCLUDED.canonical_server_id, rule = EXCLUDED.rule, updated_at = now() "
+        "WHERE (s.base_key, s.identity_key, s.identity_class, s.canonical_server_id, s.rule) "
+        "IS DISTINCT FROM (EXCLUDED.base_key, EXCLUDED.identity_key, EXCLUDED.identity_class, "
+        "EXCLUDED.canonical_server_id, EXCLUDED.rule)")
+    n = cur.rowcount
+    con.commit()
+    return n
+
+
+# --------------------------------------------------------------------------- numbers
+def stats(listings, assignments) -> dict:
+    tier = {l.server_id: (l.risk_tier or "").strip().upper() for l in listings}
+    groups = defaultdict(list)
+    canon = {}
+    cls = defaultdict(int)
+    for a in assignments:
+        groups[a.identity_key].append(a.server_id)
+        canon[a.server_id] = a.canonical_server_id
+    for a in assignments:
+        cls[a.identity_class] += 1
+    multi = {k: v for k, v in groups.items() if len(v) > 1}
+
+    def split(served):
+        n = 0
+        for v in multi.values():
+            ts = {served(s) for s in v} & SCORED_TIERS
+            if len(ts) > 1:
+                n += 1
+        return n
+    scored_listings = sum(1 for t in tier.values() if t in SCORED_TIERS)
+    scored_servers = sum(1 for a in assignments
+                         if a.server_id == a.canonical_server_id and tier.get(a.server_id) in SCORED_TIERS)
+    return {
+        "rules": RULES_VERSION,
+        "listings": len(listings),
+        "servers": len(groups),
+        "alias_listings": sum(1 for a in assignments if a.server_id != a.canonical_server_id),
+        "merged_groups": len(multi),
+        "scored_listings": scored_listings,
+        "scored_servers": scored_servers,
+        "split_tier_groups_as_listed": split(lambda s: tier.get(s, "")),
+        "split_tier_groups_as_served": split(lambda s: tier.get(canon.get(s, s), "")),
+        "by_class": dict(sorted(cls.items())),
+    }
+
+
+# --------------------------------------------------------------------------- guard
+CHECKS = {
+    "unassigned_listings":
+        "SELECT count(*) FROM mcp_server_registry r WHERE NOT EXISTS (SELECT 1 FROM server_identity si "
+        "WHERE si.server_id = r.server_id) AND coalesce(r.first_seen, now() - interval '1 day') "
+        f"< now() - interval '{UNASSIGNED_GRACE_H} hours'",
+    "identity_with_two_canonicals":
+        "SELECT count(*) FROM (SELECT identity_key FROM server_identity GROUP BY identity_key "
+        "HAVING count(DISTINCT canonical_server_id) > 1) x",
+    "alias_of_alias":
+        "SELECT count(*) FROM server_identity a JOIN server_identity c ON c.server_id = a.canonical_server_id "
+        "WHERE c.canonical_server_id <> c.server_id",
+    "canonical_missing":
+        "SELECT count(*) FROM server_identity si WHERE NOT EXISTS (SELECT 1 FROM mcp_server_registry r "
+        "WHERE r.server_id = si.canonical_server_id)",
+    "split_tier_groups_as_served":
+        "SELECT count(*) FROM (SELECT si.identity_key FROM server_identity si "
+        "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
+        "WHERE upper(c.risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+        "GROUP BY si.identity_key HAVING count(DISTINCT upper(c.risk_tier)) > 1) x",
+    "unscored_canonical_with_scored_member":
+        "SELECT count(*) FROM (SELECT DISTINCT si.identity_key FROM server_identity si "
+        "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
+        "JOIN mcp_server_registry m ON m.server_id = si.server_id "
+        "WHERE upper(coalesce(c.risk_tier,'')) NOT IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+        "AND upper(coalesce(m.risk_tier,'')) IN ('LOW','MEDIUM','HIGH','CRITICAL')) x",
+}
+INFO = {
+    "listings": "SELECT count(*) FROM mcp_server_registry",
+    "servers": "SELECT count(DISTINCT coalesce(si.identity_key, 'self:' || r.server_id)) "
+               "FROM mcp_server_registry r LEFT JOIN server_identity si ON si.server_id = r.server_id",
+    "alias_listings": "SELECT count(*) FROM server_identity WHERE canonical_server_id <> server_id",
+    "merged_groups": "SELECT count(*) FROM (SELECT identity_key FROM server_identity "
+                     "GROUP BY identity_key HAVING count(*) > 1) x",
+    "split_tier_groups_as_listed":
+        "SELECT count(*) FROM (SELECT si.identity_key FROM server_identity si "
+        "JOIN mcp_server_registry m ON m.server_id = si.server_id "
+        "WHERE upper(m.risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+        "GROUP BY si.identity_key HAVING count(DISTINCT upper(m.risk_tier)) > 1) x",
+    "public_scored_count":
+        "SELECT count(*) FROM mcp_server_registry r WHERE r.risk_tier IS NOT NULL "
+        "AND lower(r.risk_tier) <> 'unassessed' AND NOT EXISTS (SELECT 1 FROM server_identity si "
+        "WHERE si.server_id = r.server_id AND si.canonical_server_id <> si.server_id)",
+}
+
+
+def run_check(con, flag_path) -> int:
+    cur = con.cursor()
+    cur.execute("SET statement_timeout = '300s'")
+    out = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rules": RULES_VERSION}
+    fails = []
+    for k, sql in CHECKS.items():
+        cur.execute(sql)
+        out[k] = int(cur.fetchone()[0])
+        if out[k]:
+            fails.append(k)
+    for k, sql in INFO.items():
+        cur.execute(sql)
+        out[k] = int(cur.fetchone()[0])
+    out["ok"] = not fails
+    print(json.dumps(out))
+    if fails:
+        os.makedirs(os.path.dirname(flag_path) or ".", exist_ok=True)
+        with open(flag_path, "w", encoding="utf-8") as f:
+            json.dump({"count": len(fails), "scripts": [f"{k}={out[k]}" for k in fails],
+                       "recipe": "server identity invariant broken: run tools/canonical/identity_sync.py "
+                                 "--apply, then --check; see docs in identity_rules.py",
+                       "detail": out}, f, indent=1)
+        return 2
+    if os.path.exists(flag_path):
+        os.remove(flag_path)
+    return 0
+
+
+# --------------------------------------------------------------------------- offline
+def from_csv(path):
+    op = gzip.open if path.endswith(".gz") else open
+    csv.field_size_limit(1 << 30)
+    with op(path, "rt", encoding="utf-8", newline="") as f:
+        rd = csv.DictReader(f)
+        return [parse_listing(r.get("server_id"), r.get("registry_source"), r.get("url"),
+                              r.get("name"), r.get("metadata"), r.get("risk_tier")) for r in rd]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dsn-file")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--full", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--from-csv")
+    ap.add_argument("--flag", default=DEFAULT_FLAG)
+    ap.add_argument("--out", help="write assignments/stats JSON here (offline or dry-run)")
+    a = ap.parse_args(argv)
+
+    if a.from_csv:
+        t = time.time()
+        ls = from_csv(a.from_csv)
+        asg = assign(ls)
+        s = stats(ls, asg)
+        s["seconds"] = round(time.time() - t, 1)
+        print(json.dumps(s, indent=1))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                for x in asg:
+                    f.write(json.dumps(x.__dict__) + "\n")
+        return 0
+
+    if not a.dsn_file:
+        ap.error("--dsn-file is required unless --from-csv")
+    con = pg_conn(a.dsn_file)
+    con.cursor().execute("SET statement_timeout = '900s'")
+    rc = 0
+    if a.apply or a.dry_run:
+        t = time.time()
+        if a.full:
+            ls = load_all(con)
+            cur_c = current_canonicals(con)
+        else:
+            ls, _ = load_incremental(con)
+            cur_c = current_canonicals(con)
+        asg = assign(ls, cur_c)
+        res = {"mode": "full" if a.full else "incremental", "listings_considered": len(ls),
+               "assignments": len(asg)}
+        if a.full:
+            res["stats"] = stats(ls, asg)
+        if a.apply and not a.dry_run:
+            res["changed"] = write(con, asg)
+        res["seconds"] = round(time.time() - t, 1)
+        print(json.dumps(res))
+    if a.check or a.report:
+        rc = run_check(con, a.flag) if a.check else 0
+        if a.report and not a.check:
+            cur = con.cursor()
+            out = {}
+            for k, sql in {**CHECKS, **INFO}.items():
+                cur.execute(sql)
+                out[k] = int(cur.fetchone()[0])
+            print(json.dumps(out))
+    con.close()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

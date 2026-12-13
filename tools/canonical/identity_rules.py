@@ -1,0 +1,299 @@
+"""identity_rules: one server, one identity, however many directories list it.
+
+The registry holds one row per LISTING (a GitHub repo, its Glama page, its
+PulseMCP page, its official MCP Registry entry, its npm and PyPI packages ...).
+Public surfaces must show one assessment per SERVER. This module is the single
+derivation of which listings are the same server. It is pure (no DB), so the
+importer, the hourly sync, the guard and the tests all call the same code.
+
+Why the repo URL alone is NOT the key (#1471, 2026-07-14): many distinct
+servers share one repo (monorepos, one-repo-many-packages). Propagating a tier
+by URL put one sibling's label on 70 different tools. So a listing joins a
+group only when the evidence says it is the SAME server:
+
+  base key      forge owner/repo (+ monorepo subdirectory when one is named),
+                else the package (pkg:<eco>/<name>), else the remote endpoint
+                (url:<host/path>), else the row itself (self:<server_id>).
+  mirrors       re-publisher packages (@mseep/*, @iflow-mcp/* ...) are a
+                different artifact from the original and are never merged.
+  packages      if a repo key carries packages with 2+ distinct name signatures,
+                each is its own server (multi-package repo); repo-level listings
+                stay the repo's identity. One name on npm AND PyPI is one server.
+  names         a directory listing (no package) joins the repo's identity only
+                when its name signature matches the repo's or the single
+                package's. A listing with a different name under the same repo
+                is a different server and keeps its own identity (the #1471
+                codespar case).
+
+Canonical member of a merged group (the one listing whose assessment every
+alias serves): sticky (the current canonical stays while it is still a member
+and still the best-evidenced choice), else a member with a published tier,
+then by source priority, then lowest server_id. Deterministic and total.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Iterable, Optional
+
+RULES_VERSION = "identity-v1"
+
+SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
+
+# Lower = preferred as canonical when tiers tie. Repo listings carry the README
+# the scorer reads; package listings are thinner.
+SOURCE_PRIORITY = {
+    "github": 1, "mcp_registry": 2, "official": 2, "mcp-registry": 2, "registry": 2,
+    "glama": 3, "pulsemcp": 4, "smithery": 5, "npm": 6, "pypi": 7,
+}
+
+# Re-publishers: packages that repackage someone else's repo. Never merged.
+MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-")
+
+PACKAGE_SOURCES = {"npm": "npm", "pypi": "pypi"}
+
+_FORGE = re.compile(r"^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/#?\s]+)/([^/#?\s]+)(.*)$")
+_TREE = re.compile(r"^/(?:tree|blob|src)/[^/]+/(.+)$")
+_NAME_NOISE = {"mcp", "server", "servers", "model", "context", "protocol", "the", "official",
+               "py", "js", "ts", "node", "python", "for", "plugin", "tool", "tools", "api"}
+
+
+# --------------------------------------------------------------------------- parsing
+def _meta(metadata) -> dict:
+    if isinstance(metadata, dict):
+        return metadata
+    if not metadata or not str(metadata).lstrip().startswith("{"):
+        return {}
+    try:
+        j = json.loads(metadata)
+    except (ValueError, TypeError):
+        return {}
+    return j if isinstance(j, dict) else {}
+
+
+def _strip_url(u: str) -> str:
+    u = str(u).strip().lower()
+    u = re.sub(r"^git\+", "", u)
+    u = re.sub(r"^(git|ssh)://git@", "", u)
+    u = re.sub(r"^git@([^:]+):", r"\1/", u)
+    u = re.sub(r"^[a-z]+://", "", u)
+    u = re.sub(r"^www\.", "", u)
+    u = u.split("#", 1)[0].split("?", 1)[0]
+    return u.rstrip("/")
+
+
+def norm_repo(u, directory: Optional[str] = None) -> Optional[str]:
+    """Forge URL -> 'github.com/owner/repo[//subdir]'. None if not a forge repo URL."""
+    if not u or not isinstance(u, str):
+        return None
+    s = _strip_url(u)
+    m = _FORGE.match(s)
+    if not m:
+        return None
+    host, owner, repo, rest = m.groups()
+    repo = re.sub(r"\.git$", "", repo)
+    if not owner or not repo or owner in ("orgs", "topics", "search", "sponsors"):
+        return None
+    sub = None
+    t = _TREE.match(rest or "")
+    if t:
+        sub = t.group(1)
+    if directory and isinstance(directory, str) and directory.strip(" ./"):
+        sub = directory
+    key = f"{host}/{owner}/{repo}"
+    if sub:
+        sub = re.sub(r"/+", "/", sub.strip().lower().strip("/"))
+        sub = re.sub(r"^\./", "", sub)
+        if sub and sub not in (".", ""):
+            key += "//" + sub
+    return key
+
+
+def norm_endpoint(u) -> Optional[str]:
+    if not u or not isinstance(u, str) or not re.match(r"^\s*https?://", u, re.I):
+        return None
+    s = _strip_url(u)
+    return ("url:" + s) if s else None
+
+
+def name_sig(name) -> str:
+    """'@supabase/mcp-server-supabase', 'Supabase MCP Server', 'supabase-mcp' -> 'supabase'."""
+    if not name:
+        return ""
+    s = str(name).strip().lower()
+    s = s.split("/")[-1] if "/" in s else s
+    s = s.lstrip("@")
+    toks = [t for t in re.split(r"[^a-z0-9]+", s) if t]
+    kept = [t for t in toks if t not in _NAME_NOISE]
+    return "".join(kept or toks)
+
+
+def is_mirror(pkg_name: Optional[str]) -> bool:
+    return bool(pkg_name) and str(pkg_name).lower().startswith(MIRROR_PREFIXES)
+
+
+@dataclass(frozen=True)
+class Listing:
+    server_id: str
+    source: str
+    name: str
+    url: Optional[str]
+    risk_tier: Optional[str]
+    repo: Optional[str]          # forge key, possibly with //subdir
+    package: Optional[str]       # 'npm/<name>' | 'pypi/<name>'
+    mirror: bool
+    endpoint: Optional[str]
+
+    @property
+    def scored(self) -> bool:
+        return (self.risk_tier or "").strip().upper() in SCORED_TIERS
+
+
+def _package_of(source: str, name: str, meta: dict) -> Optional[str]:
+    eco = PACKAGE_SOURCES.get(source)
+    pname = None
+    if eco:
+        pname = meta.get("name") or meta.get("package") or name
+    else:
+        # Directory listings that name their package (MCP registry server.json, Glama).
+        pk = meta.get("packages")
+        if isinstance(pk, list) and len(pk) == 1 and isinstance(pk[0], dict):
+            reg = str(pk[0].get("registry_name") or pk[0].get("registry_type")
+                      or pk[0].get("registryType") or "").lower()
+            eco = "npm" if reg == "npm" else ("pypi" if reg == "pypi" else None)
+            pname = pk[0].get("name") or pk[0].get("identifier")
+        for k, e in (("npm_package", "npm"), ("pypi_package", "pypi")):
+            if not eco and meta.get(k):
+                eco, pname = e, meta.get(k)
+    if not eco or not pname or not isinstance(pname, str):
+        return None
+    pname = pname.strip().lower()
+    if eco == "pypi":
+        pname = re.sub(r"[-_.]+", "-", pname)
+    return f"{eco}/{pname}"
+
+
+def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=None) -> Listing:
+    source = (registry_source or "").strip().lower()
+    meta = _meta(metadata)
+    repo_field = meta.get("repository") or meta.get("repository_url") or meta.get("repo_url") \
+        or meta.get("repo") or meta.get("github_url") or meta.get("source_code_url")
+    directory = None
+    if isinstance(repo_field, dict):
+        directory = repo_field.get("directory") or repo_field.get("subfolder")
+        repo_field = repo_field.get("url") or repo_field.get("source")
+    repo = norm_repo(repo_field, directory) or norm_repo(url)
+    package = _package_of(source, name or "", meta)
+    mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
+    return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
+                   risk_tier=risk_tier, repo=repo, package=package, mirror=mirror,
+                   endpoint=None if repo else norm_endpoint(url))
+
+
+def base_key(l: Listing) -> str:
+    if l.mirror and l.package:
+        return "pkg:" + l.package
+    if l.repo:
+        return l.repo
+    if l.package:
+        return "pkg:" + l.package
+    if l.endpoint:
+        return l.endpoint
+    return "self:" + l.server_id
+
+
+# --------------------------------------------------------------------------- grouping
+@dataclass(frozen=True)
+class Assignment:
+    server_id: str
+    base_key: str
+    identity_key: str
+    identity_class: str   # single | merged | multi_package | distinct_name | mirror
+    canonical_server_id: str
+    rule: str = RULES_VERSION
+
+
+def _repo_sig(repo_key: str) -> str:
+    tail = repo_key.split("//", 1)
+    if len(tail) == 2:
+        return name_sig(tail[1].rstrip("/").split("/")[-1])
+    return name_sig(repo_key.rsplit("/", 1)[-1])
+
+
+def _split_group(bkey: str, members: list) -> dict:
+    """base key group -> {identity_key: [listings]} with class per identity key."""
+    out: dict = {}
+    cls: dict = {}
+    if bkey.startswith(("pkg:", "url:", "self:")):
+        out[bkey] = list(members)
+        cls[bkey] = "mirror" if any(m.mirror for m in members) else None
+        return {"groups": out, "cls": cls}
+    def psig(m):
+        return name_sig(m.package.split("/", 1)[1]) if m.package else None
+    # The same server published to npm AND PyPI is one server: packages are
+    # distinguished by name signature, not by ecosystem.
+    psigs = sorted({psig(m) for m in members if m.package and not m.mirror})
+    rsig = _repo_sig(bkey)
+    if len(psigs) >= 2:
+        for m in members:
+            sig = psig(m) if m.package else name_sig(m.name)
+            if m.package or sig in psigs:
+                k = f"{bkey}#pkg:{sig}"
+                out.setdefault(k, []).append(m)
+                cls[k] = "multi_package"
+            elif sig == rsig or not sig:
+                out.setdefault(bkey, []).append(m)
+                cls.setdefault(bkey, None)
+            else:
+                k = f"{bkey}#name:{sig}"
+                out.setdefault(k, []).append(m)
+                cls[k] = "distinct_name"
+        return {"groups": out, "cls": cls}
+    single = psigs[0] if psigs else None
+    for m in members:
+        sig = name_sig(m.name)
+        if m.package or not sig or sig in (rsig, single):
+            out.setdefault(bkey, []).append(m)
+            cls.setdefault(bkey, None)
+        else:
+            k = f"{bkey}#name:{sig}"
+            out.setdefault(k, []).append(m)
+            cls[k] = "distinct_name"
+    return {"groups": out, "cls": cls}
+
+
+def _pick_canonical(members: list, current: Optional[str]) -> str:
+    def rank(m):
+        return (0 if m.scored else 1, SOURCE_PRIORITY.get(m.source, 9), m.server_id)
+    best = min(members, key=rank)
+    if current:
+        cur = next((m for m in members if m.server_id == current), None)
+        # Sticky unless the current one lost (or never had) a published tier
+        # while another member has one.
+        if cur is not None and (cur.scored or not best.scored):
+            return cur.server_id
+    return best.server_id
+
+
+def assign(listings: Iterable[Listing], current_canonical: Optional[dict] = None) -> list:
+    """All listings that share base keys -> one Assignment per listing.
+
+    current_canonical: {identity_key: canonical_server_id} already stored (stickiness).
+    Pass complete base-key groups: a group split across calls is decided wrong.
+    """
+    current_canonical = current_canonical or {}
+    by_base: dict = {}
+    for l in listings:
+        by_base.setdefault(base_key(l), []).append(l)
+    out = []
+    for bkey, members in by_base.items():
+        split = _split_group(bkey, members)
+        for ikey, grp in split["groups"].items():
+            canon = _pick_canonical(grp, current_canonical.get(ikey))
+            c = split["cls"].get(ikey)
+            if c is None:
+                c = "merged" if len(grp) > 1 else "single"
+            for m in grp:
+                out.append(Assignment(m.server_id, bkey, ikey, c, canon))
+    return out

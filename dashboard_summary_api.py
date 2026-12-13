@@ -15,11 +15,11 @@ import time
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import McpServerRegistry
+from app.models import McpServerRegistry, ServerIdentity
 from clerk_m2m_auth import Principal, get_principal
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -29,20 +29,32 @@ CACHE_TTL_SECS = 120
 _INTERNAL_SOURCES = ("candidate_promoter", "gate_canary", "test")
 
 
+def _not_alias():
+    """Registry rows that are not an alias listing of another server (0018)."""
+    return ~exists().where(ServerIdentity.server_id == McpServerRegistry.server_id,
+                           ServerIdentity.canonical_server_id != ServerIdentity.server_id)
+
+
 def compute_summary(db: Session) -> Dict:
-    registry_total = db.execute(
+    # Server counts are per identity (one server listed by several directories
+    # counts once); `listings_total` keeps the raw per-listing row count.
+    listings_total = db.execute(
         select(func.count()).select_from(McpServerRegistry)).scalar() or 0
+    registry_total = db.execute(
+        select(func.count()).select_from(McpServerRegistry).where(_not_alias())).scalar() or 0
     scored = db.execute(
         select(func.count()).select_from(McpServerRegistry)
         .where(
             McpServerRegistry.risk_tier.is_not(None),
             func.lower(McpServerRegistry.risk_tier) != "unassessed",
+            _not_alias(),
         )).scalar() or 0
     dist_rows = db.execute(
         select(McpServerRegistry.risk_tier, func.count())
         .where(
             McpServerRegistry.risk_tier.is_not(None),
             func.lower(McpServerRegistry.risk_tier) != "unassessed",
+            _not_alias(),
         )
         .group_by(McpServerRegistry.risk_tier)).all()
     risk_distribution = {str(t).upper(): int(c) for t, c in dist_rows if t}
@@ -61,6 +73,7 @@ def compute_summary(db: Session) -> Dict:
         "scored": scored,
         "unassessed": unassessed,
         "registry_total": registry_total,
+        "listings_total": listings_total,
         "risk_distribution": risk_distribution,
         "by_source": by_source,
     }
@@ -82,7 +95,7 @@ if __name__ == "__main__":
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.db import Base
-    from app.models import McpServerRegistry as R
+    from app.models import McpServerRegistry, ServerIdentity as R
     eng = create_engine("sqlite://")
     Base.metadata.create_all(eng)
     s = sessionmaker(bind=eng)()

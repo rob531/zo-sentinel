@@ -248,3 +248,38 @@ def test_prod_source_names_npm_official_and_candidate_promoter():
     a = by_id(R.assign(ls))
     assert a["o"].canonical_server_id == "n"            # same package, no repo link
     assert a["c"].canonical_server_id == "g"            # owner/repo slug -> the repo
+
+
+# --------------------------------------------------------------------------- identity-v2 (real-data review)
+def test_registry_search_urls_and_homepages_are_not_endpoints():
+    ls = [L(f"r{i}", "mcp_registry", n, f"https://registry.modelcontextprotocol.io/v0/servers?search={n}",
+            tier=t) for i, (n, t) in enumerate([("io.a/x", "HIGH"), ("io.b/y", "LOW")])]
+    ls += [L("h1", "pulsemcp", "Memory A", "https://memoryapi.org"),
+           L("h2", "pulsemcp", "Memory B", "https://memoryapi.org/")]
+    assert len({x.canonical_server_id for x in R.assign(ls)}) == 4
+    assert R.norm_endpoint("https://mcp.acme.com/mcp?tenant=1") != R.norm_endpoint("https://mcp.acme.com/mcp?tenant=2")
+
+
+def test_fork_package_with_foreign_scope_does_not_join_original():
+    ls = [L("g", "github", "floriscornel/teams-mcp", "https://github.com/floriscornel/teams-mcp", tier="LOW"),
+          L("f", "npm", "@someone/teams-mcp",
+            meta={"name": "@someone/teams-mcp", "repository": "https://github.com/floriscornel/teams-mcp"},
+            tier="HIGH"),
+          L("o", "npm", "@floriscornel/teams-mcp",
+            meta={"name": "@floriscornel/teams-mcp", "repository": "https://github.com/floriscornel/teams-mcp"})]
+    a = by_id(R.assign(ls))
+    assert a["f"].canonical_server_id == "f"
+    assert a["o"].canonical_server_id == "g"
+
+
+def test_display_name_differing_from_slug_is_same_server():
+    ls = [L("g", "github", "tembo-io/mcp", "https://github.com/tembo-io/mcp", tier="LOW"),
+          L("gl", "glama", "Tembo MCP Server", "https://github.com/tembo-io/mcp", tier="HIGH"),
+          L("p", "pulsemcp", "Tembo", "https://github.com/tembo-io/mcp")]
+    assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}
+
+
+def test_platform_binaries_join_parent_and_new_mirror_prefixes():
+    assert R.name_sig("mcp-cron-linux-arm64") == R.name_sig("mcp-cron")
+    assert R.name_sig("jira-mcp-server-win32-x64") == R.name_sig("jira-mcp-server")
+    assert R.is_mirror("@mcpflow.io/foo") and R.is_mirror("@pseem/foo") and R.is_mirror("@mcp-registry/foo")

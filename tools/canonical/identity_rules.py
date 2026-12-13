@@ -19,11 +19,13 @@ group only when the evidence says it is the SAME server:
   packages      if a repo key carries packages with 2+ distinct name signatures,
                 each is its own server (multi-package repo); repo-level listings
                 stay the repo's identity. One name on npm AND PyPI is one server.
-  names         a directory listing (no package) joins the repo's identity only
-                when its name signature matches the repo's or the single
-                package's. A listing with a different name under the same repo
-                is a different server and keeps its own identity (the #1471
-                codespar case).
+  names         listings under one repo are split by display name only when a
+                directory lists 2+ different names there (the #1471 codespar
+                case); otherwise a differing display name is the same server.
+  forks         a scoped npm package joins a repo only if its scope is the
+                repo owner's; a fork still naming the original repo stands alone.
+  endpoints     only real MCP endpoints (query kept), never homepages or
+                directory listing pages.
 
 Canonical member of a merged group (the one listing whose assessment every
 alias serves): sticky (the current canonical stays while it is still a member
@@ -37,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v1"
+RULES_VERSION = "identity-v2"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -50,7 +52,18 @@ SOURCE_PRIORITY = {
 }
 
 # Re-publishers: packages that repackage someone else's repo. Never merged.
-MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-")
+MIRROR_PREFIXES = ("@mseep/", "@iflow-mcp/", "mseep-", "iflow-mcp-",
+                   "@mcpflow.io/", "@pseem/", "@mcp-registry/")
+
+# Directory / package-index hosts: their URLs are listing pages, never a server endpoint.
+DIRECTORY_HOSTS = ("registry.modelcontextprotocol.io", "glama.ai", "pulsemcp.com", "smithery.ai",
+                   "npmjs.com", "npmjs.org", "pypi.org", "mcp.so", "mcpservers.org", "github.com",
+                   "gitlab.com", "bitbucket.org", "codeberg.org")
+
+# Platform-binary package suffixes (mcp-cron-linux-arm64, jira-mcp-server-win32-x64).
+_PLATFORM = re.compile(r"[-_.](?:linux|darwin|win32|windows|macos|freebsd|android)"
+                       r"(?:[-_.](?:x64|arm64|ia32|x86|x86_64|amd64|arm|armv7l))?"
+                       r"(?:[-_.](?:gnu|musl|msvc|gnueabihf))?$")
 
 PACKAGE_SOURCES = {"npm": "npm", "npm_official": "npm", "pypi": "pypi"}
 
@@ -112,10 +125,22 @@ def norm_repo(u, directory: Optional[str] = None) -> Optional[str]:
 
 
 def norm_endpoint(u) -> Optional[str]:
+    """A remote MCP endpoint key, or None. Homepages and directory/listing pages are
+    NOT endpoints (identity-v1 merged 309 registry search URLs and vendor homepages)."""
     if not u or not isinstance(u, str) or not re.match(r"^\s*https?://", u, re.I):
         return None
-    s = _strip_url(u)
-    return ("url:" + s) if s else None
+    raw = u.strip()
+    s = re.sub(r"^[a-z]+://", "", raw.lower())
+    s = re.sub(r"^www\.", "", s).split("#", 1)[0]
+    host, _, rest = s.partition("/")
+    path, _, query = rest.partition("?")
+    path = path.rstrip("/")
+    if not host or any(host == d or host.endswith("." + d) for d in DIRECTORY_HOSTS):
+        return None
+    looks_mcp = (host.startswith("mcp.") or re.search(r"(^|[/._-])(mcp|sse)($|[/._-])", path))
+    if not path or not looks_mcp:
+        return None
+    return "url:" + host + "/" + path + (("?" + query) if query else "")
 
 
 def name_sig(name) -> str:
@@ -125,6 +150,7 @@ def name_sig(name) -> str:
     s = str(name).strip().lower()
     s = s.split("/")[-1] if "/" in s else s
     s = s.lstrip("@")
+    s = _PLATFORM.sub("", s)
     toks = [t for t in re.split(r"[^a-z0-9]+", s) if t]
     kept = [t for t in toks if t not in _NAME_NOISE]
     return "".join(kept or toks)
@@ -190,6 +216,14 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
             repo = norm_repo("https://github.com/" + slug)
     package = _package_of(source, name or "", meta)
+    if repo and package and package.startswith("npm/@"):
+        # A scoped package joins a repo only when its scope is the repo owner's
+        # (forks keep the original's repository field: identity-v1 merged them).
+        scope = package[len("npm/@"):].split("/", 1)[0]
+        owner = repo.split("/")[1] if repo.count("/") >= 2 else ""
+        a, b = re.sub(r"[^a-z0-9]", "", scope), re.sub(r"[^a-z0-9]", "", owner)
+        if not (a and b and (a == b or a.startswith(b) or b.startswith(a))):
+            repo = None
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
                    risk_tier=risk_tier, repo=repo, package=package, mirror=mirror,
@@ -256,6 +290,18 @@ def _split_group(bkey: str, members: list) -> dict:
                 cls[k] = "distinct_name"
         return {"groups": out, "cls": cls}
     single = psigs[0] if psigs else None
+    # Split on display name only with evidence that the repo holds several servers:
+    # one directory listing 2+ different names under this key. A directory's display
+    # name differing from the repo slug ("Tembo MCP Server" vs tembo/mcp) is not evidence.
+    names_by_source: dict = {}
+    for m in members:
+        if not m.package:
+            names_by_source.setdefault(m.source, set()).add(name_sig(m.name))
+    if not any(len(v - {"", rsig, single}) + (1 if v & {rsig, single} else 0) >= 2
+               for v in names_by_source.values()):
+        out[bkey] = list(members)
+        cls[bkey] = None
+        return {"groups": out, "cls": cls}
     for m in members:
         sig = name_sig(m.name)
         if m.package or not sig or sig in (rsig, single):

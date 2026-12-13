@@ -117,3 +117,52 @@ def test_fu1651_hybrid_rows_released_with_disclosure():
     # a payments match that is NOT on the hybrid stays held back
     h2 = P.render_page(_view(held_back=True, tier="HIGH"))
     assert "Under recalibration" in h2 and "hybrid model-plus-review" not in h2
+
+
+# --- WAG-WATCH (FU-1653): grant-readiness counts on llms.txt + server pages -----------------
+_WAG_OK = {"as_of": "2026-12-09", "n_remote": 4955, "as_meta": 1714,
+           "wag_profile": 0, "id_jag": 43, "jwt_bearer": 97, "token_exchange": 90}
+
+
+def test_wag_snapshot_file_is_sound():
+    # The committed snapshot loads and carries a positive AS-metadata denominator.
+    P._wag_readiness.cache_clear()
+    d = P._wag_readiness()
+    assert d is not None and d["as_meta"] > 0 and d["n_remote"] > 0 and d["as_of"]
+
+
+def test_wag_shown_when_present(monkeypatch):  # Pole A: a sound snapshot renders the counts
+    monkeypatch.setattr(P, "_wag_readiness", lambda: dict(_WAG_OK))
+    block = P.wag_readiness_llms_block()
+    assert "Agent-authorization grant readiness" in block and "as_of 2026-12-09" in block
+    # WAG=0 is carried WITH its AS-metadata denominator, never as a bare "0 adopters".
+    assert "profile: 0" in block and "metadata: 1714" in block and "id-jag): 43" in block
+    line = P.wag_readiness_line()
+    assert "grant readiness" in line and "1714" in line and "/llms.txt" in line
+    body = P.llms_txt().body.decode()
+    assert "Agent-authorization grant readiness" in body and "automated heuristic estimations" in body
+    assert P.wag_readiness_line() in P.render_page(_view())
+
+
+def test_wag_hidden_when_degenerate(monkeypatch):  # Pole B: no snapshot -> nothing, no crash
+    monkeypatch.setattr(P, "_wag_readiness", lambda: None)
+    assert P.wag_readiness_llms_block() == "" and P.wag_readiness_line() == ""
+    body = P.llms_txt().body.decode()
+    assert body and "automated heuristic estimations" in body  # llms.txt still renders
+    assert "grant readiness" not in body
+    h = P.render_page(_view())  # server page still renders, disclaimer intact, no line
+    assert "automated heuristic estimations" in h and "grant readiness" not in h
+
+
+def test_wag_loader_rejects_zero_denominator(tmp_path, monkeypatch):  # Control-a at the loader
+    import json as _json
+    bad = tmp_path / "wag.json"
+    bad.write_text(_json.dumps({**_WAG_OK, "as_meta": 0}), encoding="utf-8")
+    monkeypatch.setattr(P, "_WAG_JSON", bad)
+    P._wag_readiness.cache_clear()
+    assert P._wag_readiness() is None  # a zero denominator is degenerate, not "0 adopters"
+    missing = tmp_path / "nope.json"
+    monkeypatch.setattr(P, "_WAG_JSON", missing)
+    P._wag_readiness.cache_clear()
+    assert P._wag_readiness() is None  # a missing file is degenerate too
+    P._wag_readiness.cache_clear()  # restore cache for other tests

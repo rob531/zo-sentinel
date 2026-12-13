@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.6"
+RULES_VERSION = "identity-v2.7"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -147,9 +147,11 @@ def norm_endpoint(u) -> Optional[str]:
     path = path.rstrip("/")
     if not host or any(host == d or host.endswith("." + d) for d in DIRECTORY_HOSTS):
         return None
-    hostname = host.split(":", 1)[0]
+    hostname = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
     if hostname in _PLACEHOLDER_HOSTS or hostname.endswith(_PLACEHOLDER_SUFFIXES) \
-            or re.match(r"^(127\.|10\.|192\.168\.|0\.0\.0\.0$|\[?::1\]?$)", hostname) \
+            or re.match(r"^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)",
+                        hostname) \
+            or hostname in ("::1", "::", "0.0.0.0") \
             or re.search(r"(^|[.-])(your|example|placeholder)[-.]", hostname):
         return None             # loopback / docs placeholder: shared by unrelated servers
     looks_mcp = (host.startswith("mcp.") or re.search(r"(^|[/._-])(mcp|sse)($|[/._-])", path))
@@ -189,6 +191,9 @@ def name_sig(name, drop=()) -> str:
     kept = [t for t in toks if t not in _NAME_NOISE and t not in drop]
     if not kept:
         kept = [t for t in toks if t not in _NAME_NOISE]
+    if not kept and re.search(r"[^\x00-\x7f]", s):
+        # 'mcp 天气助手': the distinguishing part is the non-ASCII text, not 'mcp'
+        return "u:" + re.sub(r"\s+", " ", s).strip()
     return "".join(kept or toks)
 
 
@@ -422,32 +427,43 @@ def _lone_child(bkey, members, psig, roots, own) -> bool:
     is owner-scoped (scoped, with a meaningful non-library word), or when every
     meaningful word of its name comes from the repo or owner. A package made only of
     library words ('@acme/api') is compared without the repo's library words, so it
-    stands apart as a sibling library. Before comparing, a leading owner-stem token
-    ('lazymac-' for owner 'lazymac2x') and a trailing 'cli' (or 'sdk' beside 'mcp')
-    are dropped: they name the publisher or the wrapper, not a different server."""
+    stands apart as a sibling library.
+    Recovery: when the only extra words are a leading owner stem ('lazymac' for owner
+    'lazymac2x') or a 'cli' / 'sdk'-beside-'mcp' wrapper word, it is still the repo's
+    package, but only if it also shares a word with the repo name (an org-level
+    'aws-cli' must not attach to one aws/bedrock-mcp server)."""
     if _same(psig, roots):
         return False
     repo_tail = bkey.split("//", 1)[-1].rsplit("/", 1)[-1]
-    tail_toks = _tokens(_PLATFORM.sub("", repo_tail))
+    tail_raw = _tokens(repo_tail)
     owner_raw = re.sub(r"[^a-z0-9]", "", bkey.split("/")[1]) if bkey.count("/") >= 2 else ""
     for m in members:
-        if m.package and not m.mirror:
-            toks = _tokens(_PLATFORM.sub("", m.package.split("/", 1)[1].split("/")[-1]))
-            if len(toks) > 1 and len(toks[0]) >= 4 and owner_raw.startswith(toks[0]):
-                toks = toks[1:]
-            if len(toks) > 1 and (toks[-1] == "cli" or (toks[-1] == "sdk" and "mcp" in toks)):
-                toks = toks[:-1]
-            words = {t for t in toks if t not in _NAME_NOISE}
-            library_only = not words
-            if library_only:
-                words = {t for t in toks if t not in _SERVER_GENERIC}
-                repo_words = {t for t in tail_toks if t not in _NAME_NOISE} | set(own)
-            else:
-                repo_words = {t for t in tail_toks if t not in _SERVER_GENERIC} | set(own)
-            if m.package.startswith("npm/@") and not library_only:
-                return False            # scoped packages left attached are owner-scoped
-            if words and words <= repo_words:
-                return False            # every meaningful word comes from the repo/owner
+        if not m.package or m.mirror:
+            continue
+        bare = m.package.split("/", 1)[1].split("/")[-1]
+        toks = _tokens(_PLATFORM.sub("", bare))
+        if all(t in _SERVER_GENERIC for t in toks):
+            toks = _tokens(bare)        # 'mcp-macos': the OS word IS the name
+        words = {t for t in toks if t not in _NAME_NOISE}
+        library_only = not words
+        if library_only:
+            words = {t for t in toks if t not in _SERVER_GENERIC}
+            tail_words = {t for t in tail_raw if t not in _NAME_NOISE}
+        else:
+            tail_words = {t for t in tail_raw if t not in _SERVER_GENERIC}
+        if m.package.startswith("npm/@") and not library_only:
+            return False                # scoped packages left attached are owner-scoped
+        if not words:
+            continue
+        repo_words = tail_words | set(own)
+        extra = words - repo_words
+        if not extra:
+            return False                # every meaningful word comes from the repo/owner
+        extra = {t for t in extra
+                 if not (len(t) >= 4 and owner_raw.startswith(t))
+                 and t != "cli" and not (t == "sdk" and "mcp" in toks)}
+        if not extra and words & tail_words:
+            return False                # owner-stem / cli / sdk wrapper of this repo's server
     return True
 
 

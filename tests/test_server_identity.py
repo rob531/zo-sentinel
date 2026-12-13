@@ -487,4 +487,25 @@ def test_v26_ingestion_holes_closed():
     assert R._scope_matches_owner("railway", "railwayapp")
     # non-ASCII names do not collapse to "" (which matched every root)
     assert R.name_sig("天气助手") and R.name_sig("天气助手") != R.name_sig("翻译助手")
-    assert R.RULES_VERSION == "identity-v2.6"
+    assert R.RULES_VERSION.startswith("identity-v2.")
+
+
+def test_v27_owner_named_packages_os_names_and_org_cli():
+    for repo, pkg in [("https://github.com/bowmark-ai/mcp", "bowmark-mcp"),
+                      ("https://github.com/helius-labs/core-ai", "helius-mcp"),
+                      ("https://github.com/krmj22/macos-mcp", "mcp-macos"),
+                      ("https://github.com/minhalvp/android-mcp-server", "mcp-server-android")]:
+        ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="LOW"),
+              L("p", "npm", pkg, meta={"name": pkg, "repository": repo})]
+        assert set(_canon(ls).values()) == {"g"}, pkg
+    # an org-level CLI does not attach to one specific server repo of that org
+    for repo, pkg in [("https://github.com/aws/bedrock-mcp", "aws-cli"),
+                      ("https://github.com/stripe/agent-toolkit", "mcp-stripe-cli")]:
+        ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="LOW"),
+              L("p", "npm", pkg, meta={"name": pkg, "repository": repo})]
+        assert _canon(ls) == {"g": "g", "p": "p"}, pkg
+    for u in ("http://[::1]:3000/mcp", "http://[::]:8000/mcp", "http://172.20.0.5:8080/sse",
+              "http://169.254.1.1/mcp"):
+        assert R.norm_endpoint(u) is None, u
+    assert R.name_sig("mcp 天气助手") != R.name_sig("mcp 翻译助手")
+    assert R.name_sig("Supabase MCP") == "supabase"

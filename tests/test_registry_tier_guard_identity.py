@@ -77,3 +77,31 @@ def test_canonical_map_honours_the_kill_switch(monkeypatch):
     cur = FakeCur(rows=[("a1", "c1", "HIGH")])
     assert G.canonical_map(cur, ["a1"]) == {"a1": "a1"}
     assert not cur.sql
+
+
+def test_live_lookups_are_paced_and_retried(monkeypatch):
+    calls, slept = [], []
+
+    def flaky(origin, sid, timeout=15.0):
+        calls.append(sid)
+        if len(calls) < 3:
+            raise OSError("429 / connection reset")
+        return "HIGH", True
+    monkeypatch.setattr(G, "live_tier", flaky)
+    assert G.live_tier_paced("https://x", "s1", sleep=slept.append) == ("HIGH", True)
+    assert len(calls) == 3 and slept == [G.LIVE_PACE_S, G.LIVE_PACE_S + 2, G.LIVE_PACE_S + 4]
+
+
+def test_live_lookup_gives_up_after_the_retries(monkeypatch):
+    def down(origin, sid, timeout=15.0):
+        raise OSError("down")
+    monkeypatch.setattr(G, "live_tier", down)
+    import pytest
+    with pytest.raises(OSError):
+        G.live_tier_paced("https://x", "s1", sleep=lambda s: None)
+
+
+def test_guard_full_pass_has_its_own_longer_timeout():
+    import inspect
+    src = inspect.getsource(G.main)
+    assert "full_timeout_s" in src and "B.STATEMENT_TIMEOUT_MS" not in src

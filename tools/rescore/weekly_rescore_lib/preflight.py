@@ -10,16 +10,46 @@
 from __future__ import annotations
 
 
-def ensure_proxy() -> None:
-    global _PROXY
+def _port_listening(port: int) -> bool:
     s = socket.socket()
     s.settimeout(2)
     try:
-        s.connect(("127.0.0.1", PROXY_PORT))
-        s.close()
-        return
+        s.connect(("127.0.0.1", port))
+        return True
     except OSError:
-        pass
+        return False
+    finally:
+        s.close()
+
+
+def _pg_answers(port: int) -> bool:
+    """True only if PostgreSQL answers THROUGH the port (SSLRequest -> 'S'/'N', no credentials).
+    A listening port is not enough: after the 2026-12-13 reboot 15432 kept accepting connections
+    while its tunnel was dead, and every run reused it."""
+    import struct
+    s = socket.socket()
+    s.settimeout(3)
+    try:
+        s.connect(("127.0.0.1", port))
+        s.sendall(struct.pack("!ii", 8, 80877103))
+        return s.recv(1) in (b"S", b"N")
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def ensure_proxy() -> None:
+    global _PROXY, PROXY_PORT
+    if _port_listening(PROXY_PORT):
+        if _pg_answers(PROXY_PORT):
+            return
+        # Half-dead tunnel. It may be another job's or the Proxy task's: leave it running and
+        # move this run (pg_conn and the backfill subprocess read PROXY_PORT) to a fresh port.
+        old = PROXY_PORT
+        PROXY_PORT = next(p for p in range(old + 1, old + 21) if not _port_listening(p))
+        log(f"proxy on {old} listens but PostgreSQL does not answer through it; leaving it, "
+            f"starting a fresh proxy on {PROXY_PORT}")
     log(f"starting fly proxy {PROXY_PORT}:5432 -a {FLY_PG_APP}")
     # FU-151: hand flyctl the credential this project already mandates BEFORE
     # spawning it. Measured 2026-07-28: this shell's FIRST attempt died on
@@ -47,12 +77,8 @@ def ensure_proxy() -> None:
                               stdout=subprocess.DEVNULL, stderr=err_f)
     for _ in range(30):
         time.sleep(2)
-        try:
-            s = socket.socket(); s.settimeout(2)
-            s.connect(("127.0.0.1", PROXY_PORT)); s.close()
+        if _pg_answers(PROXY_PORT):
             return
-        except OSError:
-            pass
         if _PROXY.poll() is not None:
             break            # it is already dead; waiting out the clock is theatre
     detail = ""

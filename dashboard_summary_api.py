@@ -95,7 +95,7 @@ if __name__ == "__main__":
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.db import Base
-    from app.models import McpServerRegistry, ServerIdentity as R
+    from app.models import McpServerRegistry as R
     eng = create_engine("sqlite://")
     Base.metadata.create_all(eng)
     s = sessionmaker(bind=eng)()

@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.4"
+RULES_VERSION = "identity-v2.5"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -69,8 +69,12 @@ PACKAGE_SOURCES = {"npm": "npm", "npm_official": "npm", "pypi": "pypi"}
 
 _FORGE = re.compile(r"^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/#?\s]+)/([^/#?\s]+)(.*)$")
 _TREE = re.compile(r"^/(?:tree|blob|src)/[^/]+/(.+)$")
-_NAME_NOISE = {"mcp", "server", "servers", "model", "context", "protocol", "the", "official",
-               "py", "js", "ts", "node", "python", "for", "plugin", "tool", "tools", "api"}
+# Words that say "this is an MCP server" and nothing about which one.
+_SERVER_GENERIC = {"mcp", "server", "servers", "model", "context", "protocol", "the", "official", "for"}
+# Library/packaging words: ignored when comparing names, but a package made only of
+# them ('@kubb/plugin-ts') is a sibling library, not the owner's server.
+_LIBRARY_WORDS = {"py", "js", "ts", "node", "python", "plugin", "tool", "tools", "api"}
+_NAME_NOISE = _SERVER_GENERIC | _LIBRARY_WORDS
 
 
 # --------------------------------------------------------------------------- parsing
@@ -318,8 +322,10 @@ def _split_group(bkey: str, members: list) -> dict:
         pname = m.package.split("/", 1)[1]
         drop = own + _scope_tokens(m.package)
         bare = pname.split("/")[-1]
-        if not any(t not in _NAME_NOISE and t not in drop for t in _tokens(_PLATFORM.sub("", bare))):
-            # '@railway/mcp-server': nothing but the owner and noise words -> the owner's server
+        rest = [t for t in _tokens(_PLATFORM.sub("", bare)) if t not in drop]
+        if m.package.startswith("npm/@") and all(t in _SERVER_GENERIC for t in rest):
+            # '@railway/mcp-server': nothing but the owner and server words -> the owner's server
+            # ('@kubb/plugin-ts' has library words, so it keeps its own signature)
             return rsig0
         return name_sig(pname, drop)
 
@@ -385,14 +391,18 @@ def _lone_child(bkey, members, psig, roots, own) -> bool:
     if _same(psig, roots):
         return False
     repo_tail = bkey.split("//", 1)[-1].rsplit("/", 1)[-1]
-    repo_words = {t for t in _tokens(repo_tail) if t not in _NAME_NOISE} | set(own)
+    repo_words = {t for t in _tokens(repo_tail) if t not in _SERVER_GENERIC} | set(own)
     for m in members:
         if m.package and not m.mirror:
-            if m.package.startswith("npm/@"):
+            toks = _tokens(m.package.split("/", 1)[1].split("/")[-1])
+            words = {t for t in toks if t not in _NAME_NOISE}
+            library_only = not words
+            if library_only:
+                words = {t for t in toks if t not in _SERVER_GENERIC}
+            if m.package.startswith("npm/@") and not library_only:
                 return False            # scoped packages left attached are owner-scoped
-            words = {t for t in _tokens(m.package.split("/", 1)[1]) if t not in _NAME_NOISE}
-            if words & repo_words:
-                return False
+            if words <= repo_words:
+                return False            # every meaningful word comes from the repo/owner
     return True
 
 

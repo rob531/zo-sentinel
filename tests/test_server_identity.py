@@ -420,3 +420,19 @@ def test_v24_sitemap_fails_open_and_also_listed_honours_switch(db, monkeypatch):
     monkeypatch.setenv("IDENTITY_RESOLVE", "0")
     with db() as s:
         assert also_listed(s, "gh") == []
+
+
+def test_v25_library_word_siblings_stand_apart_server_words_still_merge():
+    # Argon round 3: '@kubb/plugin-ts' is a sibling library, not the repo's MCP server.
+    for repo, pkg in [("https://github.com/kubb-labs/kubb-mcp", "@kubb/plugin-ts"),
+                      ("https://github.com/dojops/dojops-mcp", "@dojops/api")]:
+        ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="MEDIUM"),
+              L("p", "npm", pkg, meta={"name": pkg, "repository": repo}, tier="HIGH")]
+        got = {x.server_id: x.canonical_server_id for x in R.assign(ls)}
+        assert got == {"g": "g", "p": "p"}, (pkg, got)
+    # server-generic words only -> still the owner's server
+    repo = "https://github.com/railwayapp/railway-mcp-server"
+    ls = [L("g", "github", "railwayapp/railway-mcp-server", repo, tier="LOW"),
+          L("p", "npm", "@railway/mcp-server", meta={"name": "@railway/mcp-server", "repository": repo})]
+    assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}
+    assert R.RULES_VERSION == "identity-v2.5"

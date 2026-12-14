@@ -45,7 +45,7 @@ def get_never_scored_servers(db: Session) -> List[ServerInfo]:
     ]
 
 @router.get("/servers/never-scored", response_model=NeverScoredResponse)
-async def never_scored_backlog(db: Session = Depends(get_session)) -> NeverScoredResponse:
+def never_scored_backlog(db: Session = Depends(get_session)) -> NeverScoredResponse:
     servers = get_never_scored_servers(db)
     return NeverScoredResponse(
         servers=servers,

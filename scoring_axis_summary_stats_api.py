@@ -94,7 +94,7 @@ def get_last_updated(session: Session, server_id: Optional[str] = None, axis_nam
     return last_updated.isoformat() if last_updated else None
 
 @router.get("/scoring/axis-summary", response_model=ScoringAxisSummaryResponse)
-async def get_scoring_axis_summary(
+def get_scoring_axis_summary(
     server_id: Optional[str] = None,
     axis_name: Optional[str] = None,
     min_scored_at: Optional[datetime] = None,

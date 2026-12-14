@@ -30,7 +30,7 @@ class EntityDetail(BaseModel):
     meta: Dict[str, Optional[str]]
 
 @router.get("/{server_id}", response_model=EntityDetail)
-async def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> EntityDetail:
+def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> EntityDetail:
     # Fetch server registry data
     server = db.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first()
     if not server:

@@ -349,8 +349,19 @@ def render_page(view: dict) -> str:
     link = (f'<a href="{_esc(view["url"])}" rel="nofollow noopener">{_esc(view["url"])}</a>'
             if view["url"] and str(view["url"]).startswith(("https://", "http://")) else "")
     robots = '<meta name="robots" content="noindex,follow">' if noindex else ""
-    canonical = f"{_origin()}/s/{_esc(sid)}"
+    origin = _origin()
+    canonical = f"{origin}/s/{_esc(sid)}"
     desc_meta = _esc(f"{b['name']} automated assessment of {name}. {DISCLAIMER}")[:300]
+    breadcrumb_ld = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{origin}/"},
+            {"@type": "ListItem", "position": 2, "name": name, "item": canonical},
+        ],
+    }
+    breadcrumb_json = json.dumps(breadcrumb_ld, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
+    breadcrumb_tag = f'<script type="application/ld+json">{breadcrumb_json}</script>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_esc(title)}</title>{robots}
@@ -359,6 +370,7 @@ def render_page(view: dict) -> str:
 <meta property="og:title" content="{_esc(title)}"><meta property="og:url" content="{canonical}">
 <meta property="og:site_name" content="{_esc(b['name'])}">
 <link rel="icon" href="/static/brand/favicon.svg"><link rel="stylesheet" href="/static/tokens.css">
+{breadcrumb_tag}
 <style>{_PAGE_CSS}</style></head>
 <body><main>
 <a class="brand" href="/">{_esc(b['wordmark']['lead'])}<span>{_esc(b['wordmark']['accent'])}</span></a>

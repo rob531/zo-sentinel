@@ -11,7 +11,7 @@ import pathlib
 import threading
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import auth, clerk_webhook
@@ -246,6 +246,29 @@ def disclaimer_page():
     # screenshots, so it is still stamped. Every HTML route or none.
     return _inject_build_badge(
         (_STATIC / "consent_gate.html").read_text(encoding="utf-8"))
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_ico():
+    """Redirect legacy /favicon.ico requests to /favicon.svg."""
+    return RedirectResponse(url="/favicon.svg", status_code=301)
+
+
+@app.get("/.well-known/security.txt", response_class=PlainTextResponse, include_in_schema=False)
+def security_txt():
+    """RFC 9116 security.txt with dynamically computed 1-year expiry."""
+    import datetime as _dt
+
+    expires = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = "\n".join([
+        "Contact: mailto:hello@ai-assaymark.ai",
+        f"Expires: {expires}",
+        "Canonical: https://ai-assaymark.ai/.well-known/security.txt",
+        "Preferred-Languages: en",
+        "Policy: https://ai-assaymark.ai/dispute",
+        "",
+    ])
+    return PlainTextResponse(body, media_type="text/plain; charset=utf-8")
 
 # --- SOA spine (FU-039/072; CofC 2026-07-23) --------------------------------
 # Mounts are GENERATED at build time from services/active/ into

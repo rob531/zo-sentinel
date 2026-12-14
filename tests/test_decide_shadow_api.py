@@ -26,6 +26,10 @@ def shadow(monkeypatch):
     stub.require_admin = lambda: Principal("admin")
     monkeypatch.setitem(sys.modules, "verdict_breakdown_api", stub)
     sys.modules.pop("app.routers.decide_shadow", None)
+    # If app.main was imported earlier in the session, the package keeps the old submodule
+    # as an attribute and the from-import below would return it instead of re-importing.
+    import app.routers as _pkg
+    monkeypatch.delattr(_pkg, "decide_shadow", raising=False)
     from app.routers import decide_shadow as m
     m._RECORDS.clear()
     m._WINDOW.update(start=0.0, count=0)

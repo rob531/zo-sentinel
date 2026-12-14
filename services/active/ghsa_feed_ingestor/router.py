@@ -18,7 +18,7 @@ class ImportResponse(BaseModel):
     imported_advisories: List[AdvisorySummary]
 
 @router.post("/feed/ghsa", response_model=ImportResponse)
-async def import_ghsa_feed_endpoint(session=Depends(get_session)):
+def import_ghsa_feed_endpoint(session=Depends(get_session)):
     try:
         imported = import_ghsa_feed(session)
         return {

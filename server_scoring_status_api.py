@@ -101,7 +101,7 @@ def get_unscored_servers(
     return unscored_servers
 
 @router.get("/servers/{server_id}/scoring-status", response_model=ServerScoringStatusResponse)
-async def get_scoring_status(
+def get_scoring_status(
     server_id: str,
     session: Session = Depends(get_session)
 ):
@@ -109,7 +109,7 @@ async def get_scoring_status(
     return {"status": status}
 
 @router.get("/servers/scoring-status/unscored", response_model=UnscoredServersResponse)
-async def get_unscored_servers_list(
+def get_unscored_servers_list(
     session: Session = Depends(get_session)
 ):
     unscored_servers = get_unscored_servers(session)

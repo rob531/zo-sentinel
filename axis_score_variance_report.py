@@ -50,7 +50,7 @@ def get_server_metadata(db: Session, server_id: str) -> McpServerRegistry:
     ).first()
 
 @router.get("/reports/axis-score-variance", response_model=VarianceReportResponse)
-async def get_axis_score_variance_report(
+def get_axis_score_variance_report(
     limit: int = 50,
     min_sample_size: int = 2,
     variance_threshold: float = 0.05,

@@ -63,7 +63,7 @@ def get_servers(
     )
 
 @router.get("/servers", response_model=ServerListResponse)
-async def list_servers(
+def list_servers(
     cursor: Optional[str] = Query(None),
     limit: int = Query(20, le=100),
     db: Session = Depends(get_session),

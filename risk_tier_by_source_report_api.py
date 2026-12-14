@@ -12,7 +12,7 @@ class RiskTierCounts(BaseModel):
     tier_counts: Dict[str, int]
 
 @router.get("/report/risk-tiers-by-source", response_model=List[RiskTierCounts])
-async def get_risk_tiers_by_source(db: Session = Depends(get_session)):
+def get_risk_tiers_by_source(db: Session = Depends(get_session)):
     try:
         # Query the database to get all server registries with their risk tiers
         registries = db.query(

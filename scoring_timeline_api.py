@@ -28,7 +28,7 @@ class ScoringTimelineResponse(BaseModel):
 
 
 @router.get("/servers/{server_id}/scoring-timeline", response_model=ScoringTimelineResponse)
-async def get_scoring_timeline(
+def get_scoring_timeline(
     server_id: str,
     limit: int = Query(10, ge=1, le=100),
     offset: int = Query(0, ge=0),

@@ -23,7 +23,7 @@ class ServerSearchResponse(BaseModel):
     count: int
 
 @router.get("/servers/search", response_model=ServerSearchResponse)
-async def search_servers(
+def search_servers(
     name: Optional[str] = Query(None),
     registry_source: Optional[str] = Query(None),
     risk_tier: Optional[str] = Query(None),

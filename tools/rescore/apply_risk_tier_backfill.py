@@ -102,12 +102,39 @@ def rollback_sql(changes: list) -> str:
 
 
 # ---------------------------------------------------------------------------- DB
-def _connect(a):
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def _live_port(a, ensure=None):
+    """The port to connect on: one PostgreSQL actually answers through.
+
+    On 2026-12-13 the tower's proxy on 15432 kept listening with a dead tunnel after a reboot, and again
+    when the flyctl agent it leaned on went away, so connects were accepted then dropped. Only for a
+    local proxy (a.host 127.0.0.1/localhost) and unless --no-proxy-check: fly_token.ensure_live_proxy
+    reuses the port if PostgreSQL answers, else leaves the half-dead proxy alone (it is not ours) and
+    starts a fresh one on the next free port. The fresh proxy outlives this run, so the next run reuses it."""
+    if getattr(a, "no_proxy_check", False) or a.host not in LOCAL_HOSTS:
+        return a.port
+    if ensure is None:
+        tools = str(Path(__file__).resolve().parents[1])
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        from fly_token import ensure_live_proxy as ensure
+    err = os.path.join(os.environ.get("TEMP", "/tmp"), "_flyctl_proxy_registry_tier.err")
+    port, _ = ensure(a.port, getattr(a, "fly_app", "mcplookup-db"), err,
+                     log=lambda m: print(f"[proxy] {m}", file=sys.stderr, flush=True), host=a.host)
+    if port != a.port:
+        print(f"[proxy] using live proxy on {port} instead of {a.port}", file=sys.stderr, flush=True)
+    return port
+
+
+def _connect(a, ensure=None):
     import psycopg2
     dsn = open(a.dsn_file).read().strip()
     m = re.match(r"postgres(?:ql)?://([^:]+):([^@]+)@[^/]+/(\w+)", dsn)
     if not m:
         raise SystemExit("FATAL: unparseable DSN")
+    a.port = _live_port(a, ensure)
     conn = psycopg2.connect(host=a.host, port=a.port, dbname=m.group(3), user=m.group(1),
                             password=m.group(2), connect_timeout=15)
     if not a.apply:
@@ -235,6 +262,9 @@ def parse_args(argv=None):
     ap.add_argument("--dsn-file", required=True)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=15432)
+    ap.add_argument("--fly-app", default="mcplookup-db", help="Fly app a fresh proxy is started for")
+    ap.add_argument("--no-proxy-check", action="store_true",
+                    help="connect to --port as is (no live-proxy check, never starts a proxy)")
     ap.add_argument("--model-version", default=None,
                     help="IGNORED (kept for the weekly caller): the tier follows the newest served version")
     ap.add_argument("--since-hours", type=float, default=None,

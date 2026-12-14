@@ -205,6 +205,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dsn-file", required=True)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=15432)
+    ap.add_argument("--no-proxy-check", action="store_true",
+                    help="connect to --port as is (no live-proxy check, never starts a proxy)")
     ap.add_argument("--origin", default="https://ai-assaymark.ai")
     ap.add_argument("--sample", type=int, default=60)
     ap.add_argument("--skip-full", action="store_true", help="live sample only (fast)")
@@ -217,8 +219,10 @@ def main(argv=None) -> int:
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
     rc = 0
     try:
-        ba = B.parse_args(["--dsn-file", a.dsn_file, "--host", a.host, "--port", str(a.port)])
-        conn = B._connect(ba)            # read-only session (no --apply)
+        ba = B.parse_args(["--dsn-file", a.dsn_file, "--host", a.host, "--port", str(a.port)]
+                          + (["--no-proxy-check"] if a.no_proxy_check else []))
+        conn = B._connect(ba)            # read-only session (no --apply); follows a live proxy
+        summary["db_port"] = ba.port
         cur = conn.cursor()
         # The full pass is read-only and runs once a day, so it gets a longer bound than the sync's
         # 120s: on 2026-12-13 the live app's own count(*) scans held the DB IO-bound and one chunk of

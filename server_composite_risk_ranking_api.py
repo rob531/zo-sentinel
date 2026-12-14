@@ -38,7 +38,7 @@ class RiskRankingResponse(BaseModel):
 
 
 @router.get("/servers/ranked-by-risk", response_model=RiskRankingResponse)
-async def get_servers_ranked_by_risk(
+def get_servers_ranked_by_risk(
     limit: int = Query(10, ge=1, le=100),
     offset: int = Query(0, ge=0),
     risk_tier: Optional[str] = None,

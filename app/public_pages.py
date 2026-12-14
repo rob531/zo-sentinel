@@ -360,7 +360,9 @@ def render_page(view: dict) -> str:
             {"@type": "ListItem", "position": 2, "name": name, "item": canonical},
         ],
     }
-    breadcrumb_json = json.dumps(breadcrumb_ld, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
+    # Unicode-escape <, > and & so no raw markup from a server name lands in the page.
+    breadcrumb_json = (json.dumps(breadcrumb_ld, ensure_ascii=False)
+                       .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     breadcrumb_tag = f'<script type="application/ld+json">{breadcrumb_json}</script>'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
@@ -51,6 +52,18 @@ CHUNKS = 48
 # Same bound as the drift guard. 120s was too tight when the live app's own count(*) scans hold the DB
 # IO-bound: on 2026-12-15 a 3h-window dry run took 126s in all and a 24h one was cancelled at 120s.
 STATEMENT_TIMEOUT_S = 600.0
+
+# One session-level advisory lock for every heavy registry-tier pass: hourly sync, weekly backfill and
+# drift guard. iter_rows() refuses to run without it, so a modified copy of the guard that imports this
+# module cannot skip it by accident. Distinct from identity_sync.LOCK_KEY (7_270_018) and the app's keys.
+TIER_LOCK_KEY = 7_270_019
+LOCK_POLL_S = 15.0
+FULL_LOCK_WAIT_S = 3600.0      # weekly backfill: its caller allows 7200s in all
+EXIT_LOCKED = 4                # a full pass that never got the lock did NOT run: never report success
+
+
+class TierLockBusy(RuntimeError):
+    """Another tier sync / backfill / guard holds TIER_LOCK_KEY."""
 
 
 # ---------------------------------------------------------------------------- pure core (unit-tested)
@@ -195,8 +208,64 @@ LEFT JOIN mcp_llm_axis_scores m ON m.server_id = lm.server_id AND m.model_versio
 """
 
 
+def prepare_session(conn, timeout_s: float) -> None:
+    """Arm the server-side limits and COMMIT them: a plain SET is undone by a later rollback.
+
+    statement_timeout makes PostgreSQL itself cancel a long query. client_connection_check_interval
+    makes it also notice that this process is gone (killed, timed out by its caller) and stop the query
+    it left behind, which releases the tier lock too. Servers without that setting are tolerated."""
+    cur = conn.cursor()
+    cur.execute(f"SET statement_timeout = {int(timeout_s * 1000)}")
+    conn.commit()
+    try:
+        cur.execute("SET client_connection_check_interval = '10s'")
+        conn.commit()
+    except Exception:  # noqa: BLE001 -- optional hardening; statement_timeout still bounds the query
+        conn.rollback()
+
+
+def try_tier_lock(conn) -> bool:
+    cur = conn.cursor()
+    cur.execute("SELECT pg_try_advisory_lock(%s)", (TIER_LOCK_KEY,))
+    got = bool(cur.fetchone()[0])
+    conn.commit()                  # the lock is session-level; do not sit in a transaction while waiting
+    return got
+
+
+def take_tier_lock(conn, wait_s: float = 0.0, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Take the shared tier lock, polling for up to wait_s seconds. Raises TierLockBusy."""
+    end = clock() + wait_s
+    while not try_tier_lock(conn):
+        left = end - clock()
+        if left <= 0:
+            raise TierLockBusy(f"tier lock {TIER_LOCK_KEY} is held by another tier sync, backfill or guard")
+        sleep(min(LOCK_POLL_S, left))
+
+
+def release_tier_lock(conn) -> None:
+    cur = conn.cursor()
+    cur.execute("SELECT pg_advisory_unlock(%s)", (TIER_LOCK_KEY,))
+    conn.commit()
+
+
 def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
-    """Yield batches of registry rows joined to their newest model_version labels."""
+    """Yield batches of registry rows joined to their newest model_version labels.
+
+    Needs the tier lock. Taking it here again is free for a session that already holds it (advisory
+    locks stack) and raises TierLockBusy for one that does not while another pass is running."""
+    cur.execute("SELECT pg_try_advisory_lock(%s)", (TIER_LOCK_KEY,))
+    if not cur.fetchone()[0]:
+        raise TierLockBusy(f"tier lock {TIER_LOCK_KEY} is held by another tier sync, backfill or guard")
+    try:
+        yield from _iter_rows(cur, since_hours)
+    finally:
+        try:
+            cur.execute("SELECT pg_advisory_unlock(%s)", (TIER_LOCK_KEY,))
+        except Exception:  # noqa: BLE001 -- failed transaction or dead session: closing releases it
+            pass
+
+
+def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     allow = _allowlist()
     mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
     if since_hours is not None:
@@ -224,8 +293,18 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
 
 def run(a) -> dict:
     conn = _connect(a)
+    try:
+        return _run(a, conn)
+    finally:
+        conn.close()               # also releases the tier lock
+
+
+def _run(a, conn) -> dict:
+    prepare_session(conn, a.statement_timeout_s)
+    incremental = a.since_hours is not None
+    wait_s = a.lock_wait_s if a.lock_wait_s is not None else (0.0 if incremental else FULL_LOCK_WAIT_S)
+    take_tier_lock(conn, wait_s)
     cur = conn.cursor()
-    cur.execute(f"SET statement_timeout = {int(a.statement_timeout_s * 1000)}")
     changes, stats = [], Counter()
     for batch in iter_rows(cur, a.since_hours):
         ch, st = plan(batch)
@@ -255,7 +334,6 @@ def run(a) -> dict:
             conn.commit()
             written += len(part)
         report["written"] = written
-    conn.close()
     return report
 
 
@@ -285,6 +363,9 @@ def parse_args(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--statement-timeout-s", type=_positive_seconds, default=STATEMENT_TIMEOUT_S,
                     help="statement_timeout for this run's session (default %(default)ss)")
+    ap.add_argument("--lock-wait-s", type=float, default=None,
+                    help="how long to wait for the tier lock (default: 0 with --since-hours, else "
+                         f"{FULL_LOCK_WAIT_S:.0f})")
     return ap.parse_args(argv)
 
 
@@ -292,7 +373,15 @@ def main(argv=None) -> int:
     a = parse_args(argv)
     if a.model_version:
         print(f"[backfill] note: --model-version {a.model_version} ignored; tier follows the served version")
-    r = run(a)
+    try:
+        r = run(a)
+    except TierLockBusy as e:
+        # The incremental sync may skip: its window (3h) overlaps the next hourly runs. A full backfill
+        # may not, or the weekly rescore would record "backfill OK" for a pass that never happened.
+        incremental = a.since_hours is not None
+        print(json.dumps({"mode": "skipped" if incremental else "not-run", "since_hours": a.since_hours,
+                          "reason": str(e)}))
+        return 0 if incremental else EXIT_LOCKED
     print(json.dumps(r, indent=None if a.json else 1, default=str))
     return 0
 

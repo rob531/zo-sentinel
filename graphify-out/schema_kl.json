@@ -1,6 +1,6 @@
 {
-  "built_at": "2026-12-09T12:33:18+00:00",
-  "built_at_commit": "ca79249b",
+  "built_at": "2026-12-15T15:10:39+00:00",
+  "built_at_commit": "ec338a611",
   "models": {
     "ApiKey": {
       "column_meta": {
@@ -684,6 +684,69 @@
         "perspective_id"
       ],
       "table": "perspective_snapshots"
+    },
+    "ServerIdentity": {
+      "column_meta": {
+        "base_key": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "canonical_server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "identity_class": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "identity_key": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "rule": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "set_at": {
+          "has_default": true,
+          "nullable": true,
+          "primary_key": false
+        },
+        "updated_at": {
+          "has_default": true,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "base_key",
+        "canonical_server_id",
+        "identity_class",
+        "identity_key",
+        "rule",
+        "server_id",
+        "set_at",
+        "updated_at"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "base_key",
+        "canonical_server_id",
+        "identity_class",
+        "identity_key",
+        "rule"
+      ],
+      "table": "server_identity"
     },
     "ThreatIntelRef": {
       "column_meta": {

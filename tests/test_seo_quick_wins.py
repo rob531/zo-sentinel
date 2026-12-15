@@ -107,6 +107,42 @@ def test_server_page_breadcrumb_json_ld_and_script_escape():
     assert '"Review"' not in script_body
 
 
+def test_server_page_social_card_meta():
+    """The /s/<id> product page must advertise a full social unfurl card
+    (og:type/description/image + twitter:*), matching the landing page, and the
+    card must stay injection-safe when the server name carries markup."""
+    evil_name = 'Evil"><script>alert(1)</script> MCP'
+    view = {
+        "server_id": "srv-card-1",
+        "name": evil_name,
+        "source": "github",
+        "url": "https://github.com/example/mcp",
+        "description": "Test server",
+        "status": "scored",
+        "tier": "LOW",
+        "evidence": 0.9,
+        "axes": {},
+        "scored_at": dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc),
+        "model_version": "v3.4",
+        "trusted_cap": False,
+        "held_back": False,
+        "also_listed": [],
+    }
+    html = render_page(view)
+    img = "https://ai-assaymark.ai/static/media/mcprisky_200k_robot_still.png"
+    assert '<meta property="og:type" content="website">' in html
+    assert '<meta property="og:description" content="' in html
+    assert f'<meta property="og:image" content="{img}">' in html
+    assert '<meta property="og:image:width" content="1280">' in html
+    assert '<meta property="og:image:height" content="720">' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+    assert '<meta name="twitter:title" content="' in html
+    assert '<meta name="twitter:description" content="' in html
+    assert f'<meta name="twitter:image" content="{img}">' in html
+    # the markup in the name is escaped, so it cannot break out of any attribute
+    assert "<script>alert(1)" not in html
+
+
 def test_favicon_ico_redirect():
     client = TestClient(app)
     resp = client.get("/favicon.ico", follow_redirects=False)

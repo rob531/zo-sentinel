@@ -11,6 +11,8 @@ Two independent instruments, so the guard cannot share a blind spot with the wri
      a deploy whose derivation changed).
 
 Exit codes: 0 = no drift, 2 = drift found (ALERT), 3 = could not measure (UNKNOWN, never "0").
+The full pass holds the tier lock it shares with the sync (B.TIER_LOCK_KEY); if that stays busy for
+--lock-wait-s the guard gives up with 3.
 With --alert, a drift result opens or comments on one GitHub issue
 "[ALERT] registry tier drift" in rob531/zo-sentinel (deduplicated by title).
 Writes nothing to the database.
@@ -214,6 +216,8 @@ def main(argv=None) -> int:
     ap.add_argument("--alert", action="store_true")
     ap.add_argument("--full-timeout-s", type=float, default=600.0,
                     help="statement_timeout for the guard's read-only queries (default 600s)")
+    ap.add_argument("--lock-wait-s", type=float, default=900.0,
+                    help="how long to wait for a running tier sync or backfill to finish (default 900s)")
     a = ap.parse_args(argv)
 
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
@@ -227,8 +231,9 @@ def main(argv=None) -> int:
         # The full pass is read-only and runs once a day, so it gets a longer bound than the sync's
         # 120s: on 2026-12-13 the live app's own count(*) scans held the DB IO-bound and one chunk of
         # the recompute (which the same day's dry-run finished) blew 120s twice -> verdict UNKNOWN.
-        cur.execute(f"SET statement_timeout = {int(a.full_timeout_s * 1000)}")
+        B.prepare_session(conn, a.full_timeout_s)
         if not a.skip_full:
+            B.take_tier_lock(conn, a.lock_wait_s)
             from collections import Counter
             st = Counter()
             for batch in B.iter_rows(cur, None):
@@ -237,6 +242,7 @@ def main(argv=None) -> int:
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],
                                "held_back_untouched": st["held_back_untouched"],
                                "transitions": {k[2:]: v for k, v in sorted(st.items()) if k.startswith("t:")}}
+            B.release_tier_lock(conn)      # the paced live sample is light: do not hold up the sync
         summary["live_sample"] = sample(conn, a.sample, a.origin)
         conn.close()
     except Exception as e:  # noqa: BLE001

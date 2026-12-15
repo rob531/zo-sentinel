@@ -230,8 +230,10 @@ def test_public_surfaces_resolve_through_identity():
     assert "canonical_info(" in pp and "canonical_of(" in pp, "server page + badge must resolve"
     assert 'not_alias_sql("r.server_id")' in pp, "sitemap must exclude alias listings"
     assert "canonical_of(" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
-    assert "not_alias_sql" in mn, "landing scored count must be per server"
-    assert "_not_alias()" in ds, "dashboard counts must be per server"
+    assert "alias_tier_counts(" in mn, "landing scored count must be per server"
+    assert "alias_tier_counts(" in ds, "dashboard counts must be per server"
+    # counts must stay off the request path (v177: an anti-join on every page load)
+    assert "BackgroundValue(" in mn and "BackgroundValue(" in ds
 
 
 def test_no_tier_written_to_alias_rows():
@@ -509,3 +511,38 @@ def test_v27_owner_named_packages_os_names_and_org_cli():
         assert R.norm_endpoint(u) is None, u
     assert R.name_sig("mcp 天气助手") != R.name_sig("mcp 翻译助手")
     assert R.name_sig("Supabase MCP") == "supabase"
+
+
+def test_counts_subtract_aliases_and_never_block_or_blank():
+    import threading
+    import time as _t
+    from app.bg_value import BackgroundValue
+    calls = {"n": 0}
+    gate = threading.Event()
+
+    def compute():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return 42
+        gate.wait(5)
+        raise RuntimeError("db overloaded")
+
+    bv = BackgroundValue(compute, ttl=0.0, err_ttl=0.0, first_wait=1.0)
+    assert bv.get() == 42                      # cold: waits for the first value
+    t0 = _t.monotonic()
+    assert bv.get() == 42                      # stale: refresh starts, page not held
+    assert _t.monotonic() - t0 < 0.5
+    gate.set()
+    _t.sleep(0.2)
+    assert bv.get() == 42                      # refresh failed: last good value kept
+
+
+def test_landing_and_dashboard_counts_are_per_server(db, monkeypatch):
+    import dashboard_summary_api as D
+    from app import main as M
+    with db() as s:
+        out = D.compute_summary(s)
+    monkeypatch.setattr("app.db.SessionLocal", db)
+    M._SCORED_COUNT.reset()
+    assert M._get_scored_server_count() == out["scored"]
+    assert out["registry_total"] < out["listings_total"]

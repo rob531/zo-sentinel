@@ -48,7 +48,9 @@ if str(_ROOT) not in sys.path:
 import served_tier as ST  # noqa: E402
 
 CHUNKS = 48
-STATEMENT_TIMEOUT_MS = 120000
+# Same bound as the drift guard. 120s was too tight when the live app's own count(*) scans hold the DB
+# IO-bound: on 2026-12-15 a 3h-window dry run took 126s in all and a 24h one was cancelled at 120s.
+STATEMENT_TIMEOUT_S = 600.0
 
 
 # ---------------------------------------------------------------------------- pure core (unit-tested)
@@ -223,7 +225,7 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
 def run(a) -> dict:
     conn = _connect(a)
     cur = conn.cursor()
-    cur.execute(f"SET statement_timeout = {STATEMENT_TIMEOUT_MS}")
+    cur.execute(f"SET statement_timeout = {int(a.statement_timeout_s * 1000)}")
     changes, stats = [], Counter()
     for batch in iter_rows(cur, a.since_hours):
         ch, st = plan(batch)
@@ -257,6 +259,14 @@ def run(a) -> dict:
     return report
 
 
+def _positive_seconds(v: str) -> float:
+    """Seconds of at least 1 ms: PostgreSQL reads statement_timeout = 0 as "no limit"."""
+    f = float(v)
+    if not 0.001 <= f <= 86400:
+        raise argparse.ArgumentTypeError(f"must be between 0.001 and 86400 seconds, got {v}")
+    return f
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dsn-file", required=True)
@@ -273,6 +283,8 @@ def parse_args(argv=None):
                     help="where --apply writes its rollback SQL")
     ap.add_argument("--apply", action="store_true", help="actually write (default dry-run)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--statement-timeout-s", type=_positive_seconds, default=STATEMENT_TIMEOUT_S,
+                    help="statement_timeout for this run's session (default %(default)ss)")
     return ap.parse_args(argv)
 
 

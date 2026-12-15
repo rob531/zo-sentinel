@@ -202,9 +202,60 @@ def alert(summary: dict) -> None:
                        capture_output=True, text=True, timeout=60)
 
 
+def bucket_by_age(rows, cutoff):
+    """PURE core (unit-tested). rows: iterable of (server_id, newest_scored_at|None); cutoff:
+    naive-UTC datetime. A drifted row whose newest score is STRICTLY NEWER than cutoff is
+    TRANSIENT -- the hourly `apply_risk_tier_backfill --since-hours N` sync still selects it
+    (its prefilter is `SELECT server_id ... WHERE scored_at > now()-N`), so it heals on the next
+    tick. An older or score-less row is STRANDED: that same prefilter never selects it again, so
+    it is drift the hourly cure structurally CANNOT reach. Returns (transient, [stranded_id, ...])."""
+    transient, stranded = 0, []
+    for sid, newest in rows:
+        n = newest.replace(tzinfo=None) if (newest is not None and newest.tzinfo) else newest
+        if n is not None and n > cutoff:
+            transient += 1
+        else:
+            stranded.append(sid)
+    return transient, stranded
+
+
+def age_split(cur, drifted_ids, window_hours):
+    """Split the drifted set into sync-reachable (transient lag) vs stranded (a leak the hourly
+    cure cannot reach). Report-only; one bounded index query over the drifted server_ids."""
+    out = {"window_hours": window_hours, "transient": 0, "stranded": 0, "stranded_examples": []}
+    ids = list(drifted_ids)
+    if not ids:
+        return out
+    cur.execute("SELECT server_id, max(scored_at) FROM mcp_llm_axis_scores "
+                "WHERE server_id = ANY(%s) AND axis_name = 'overall_risk' GROUP BY server_id", (ids,))
+    newest = dict(cur.fetchall())
+    cutoff = _dt.datetime.utcnow() - _dt.timedelta(hours=window_hours)
+    transient, stranded = bucket_by_age([(sid, newest.get(sid)) for sid in ids], cutoff)
+    out["transient"], out["stranded"] = transient, len(stranded)
+    out["stranded_examples"] = [{"server_id": s, "newest_score": str(newest.get(s))} for s in stranded[:10]]
+    return out
+
+
+def _self_test() -> int:
+    """NEGATIVE CONTROL for the age split: a fresh row must bucket TRANSIENT and an old/absent row
+    STRANDED; shifting the cutoff earlier must FLIP a row (something observed going red if broken)."""
+    c = _dt.datetime(2026, 1, 1, 12, 0, 0)
+    rows = [("fresh", _dt.datetime(2026, 1, 1, 13, 0, 0)),
+            ("old", _dt.datetime(2026, 1, 1, 9, 0, 0)),
+            ("none", None)]
+    tr, st = bucket_by_age(rows, c)
+    assert tr == 1 and set(st) == {"old", "none"}, (tr, st)
+    tr2, st2 = bucket_by_age(rows, _dt.datetime(2026, 1, 1, 8, 0, 0))   # cutoff before 'old'
+    assert tr2 == 2 and set(st2) == {"none"}, (tr2, st2)                # 'old' must FLIP to transient
+    _, st3 = bucket_by_age([("none", None)], _dt.datetime(1970, 1, 1))  # score-less: stranded always
+    assert st3 == ["none"], st3
+    print("self-test OK: fresh->transient, old/none->stranded, cutoff-shift flips 'old' (control)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dsn-file", required=True)
+    ap.add_argument("--dsn-file")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=15432)
     ap.add_argument("--no-proxy-check", action="store_true",
@@ -218,7 +269,16 @@ def main(argv=None) -> int:
                     help="statement_timeout for the guard's read-only queries (default 600s)")
     ap.add_argument("--lock-wait-s", type=float, default=900.0,
                     help="how long to wait for a running tier sync or backfill to finish (default 900s)")
+    ap.add_argument("--sync-window-hours", type=float, default=3.0,
+                    help="the hourly sync's --since-hours; drift whose newest score is older than "
+                         "this is STRANDED -- unreachable by that cure. Report-only split, verdict unchanged.")
+    ap.add_argument("--self-test", action="store_true",
+                    help="run the age-split negative control offline (no DB) and exit")
     a = ap.parse_args(argv)
+    if a.self_test:
+        return _self_test()
+    if not a.dsn_file:
+        ap.error("--dsn-file is required")
 
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
     rc = 0
@@ -236,13 +296,18 @@ def main(argv=None) -> int:
             B.take_tier_lock(conn, a.lock_wait_s)
             from collections import Counter
             st = Counter()
+            drifted_ids = []
             for batch in B.iter_rows(cur, None):
-                _, s = B.plan(batch)
+                ch, s = B.plan(batch)
                 st.update(s)
+                drifted_ids.extend(sid for sid, _old, _new in ch)
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],
                                "held_back_untouched": st["held_back_untouched"],
                                "transitions": {k[2:]: v for k, v in sorted(st.items()) if k.startswith("t:")}}
             B.release_tier_lock(conn)      # the paced live sample is light: do not hold up the sync
+            # Report-only: is the drift normal sub-sync-interval lag, or a stranded tail the hourly
+            # --since-hours cure can never reach? (verdict/alert below are unchanged.)
+            summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours)
         summary["live_sample"] = sample(conn, a.sample, a.origin)
         conn.close()
     except Exception as e:  # noqa: BLE001

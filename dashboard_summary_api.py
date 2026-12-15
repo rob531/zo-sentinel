@@ -11,15 +11,13 @@ internal pipeline/canary sources out of public `by_source`.
 """
 from __future__ import annotations
 
-import time
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db import get_session
-from app.models import McpServerRegistry, ServerIdentity
+from app.models import McpServerRegistry
 from clerk_m2m_auth import Principal, get_principal
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -29,52 +27,32 @@ CACHE_TTL_SECS = 120
 _INTERNAL_SOURCES = ("candidate_promoter", "gate_canary", "test")
 
 
-def _not_alias():
-    """Registry rows that are not an alias listing of another server (0018)."""
-    return ~exists().where(ServerIdentity.server_id == McpServerRegistry.server_id,
-                           ServerIdentity.canonical_server_id != ServerIdentity.server_id)
-
-
-def _na(per_server: bool) -> tuple:
-    return (_not_alias(),) if per_server else ()
-
-
 def compute_summary(db: Session) -> Dict:
-    """Per-server counts; falls back to per-listing counts if the identity
-    overlay (server_identity) is unreadable, so the dashboard never 500s on it."""
-    import os
-    if os.environ.get("IDENTITY_RESOLVE", "1") == "0":
-        return _compute(db, per_server=False)
-    try:
-        with db.begin_nested():
-            return _compute(db, per_server=True)
-    except Exception:  # noqa: BLE001
-        return _compute(db, per_server=False)
-
-
-def _compute(db: Session, per_server: bool) -> Dict:
-    # Server counts are per identity (one server listed by several directories
-    # counts once); `listings_total` keeps the raw per-listing row count.
+    """Per-server counts: per-listing counts minus alias listings (0018). The alias
+    side reads server_identity's alias rows and probes the registry by primary key;
+    it is empty (so counts are per listing) if identity is off or unreadable."""
+    from app.identity import alias_tier_counts
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text
+        db.execute(text("SELECT set_config('statement_timeout', '60000', true)"))
+    alias_by_tier = alias_tier_counts(db)
     listings_total = db.execute(
         select(func.count()).select_from(McpServerRegistry)).scalar() or 0
-    registry_total = db.execute(
-        select(func.count()).select_from(McpServerRegistry).where(*_na(per_server))).scalar() or 0
-    scored = db.execute(
-        select(func.count()).select_from(McpServerRegistry)
-        .where(
-            McpServerRegistry.risk_tier.is_not(None),
-            func.lower(McpServerRegistry.risk_tier) != "unassessed",
-            *_na(per_server),
-        )).scalar() or 0
     dist_rows = db.execute(
         select(McpServerRegistry.risk_tier, func.count())
         .where(
             McpServerRegistry.risk_tier.is_not(None),
             func.lower(McpServerRegistry.risk_tier) != "unassessed",
-            *_na(per_server),
         )
         .group_by(McpServerRegistry.risk_tier)).all()
-    risk_distribution = {str(t).upper(): int(c) for t, c in dist_rows if t}
+    risk_distribution: Dict[str, int] = {}
+    for t, c in dist_rows:
+        if t:
+            k = str(t).upper()
+            risk_distribution[k] = risk_distribution.get(k, 0) + int(c) - alias_by_tier.get(t, 0)
+    risk_distribution = {k: v for k, v in risk_distribution.items() if v > 0}
+    scored = sum(risk_distribution.values())
+    registry_total = max(0, int(listings_total) - sum(alias_by_tier.values()))
     src_rows = db.execute(
         select(McpServerRegistry.registry_source, func.count())
         .where(
@@ -96,14 +74,26 @@ def _compute(db: Session, per_server: bool) -> Dict:
     }
 
 
+def _compute_fresh() -> Dict:
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        return compute_summary(db)
+
+
+from app.bg_value import BackgroundValue  # noqa: E402
+
+# Served from memory; refreshed off the request path, last good value kept on error.
+_SUMMARY = BackgroundValue(_compute_fresh, ttl=CACHE_TTL_SECS, err_ttl=60.0,
+                           first_wait=5.0, name="dashboard_summary")
+
+
 @router.get("/dashboard/summary")
-def dashboard_summary(db: Session = Depends(get_session),
-                      principal: Principal = Depends(get_principal)) -> dict:
-    now = time.time()
-    if _CACHE["data"] is None or now - _CACHE["at"] > CACHE_TTL_SECS:
-        _CACHE["data"] = compute_summary(db)
-        _CACHE["at"] = now
-    return _CACHE["data"]
+def dashboard_summary(principal: Principal = Depends(get_principal)) -> dict:
+    data = _SUMMARY.get()
+    if data is None:
+        return {"scored": 0, "unassessed": 0, "registry_total": 0, "listings_total": 0,
+                "risk_distribution": {}, "by_source": [], "pending": True}
+    return data
 
 
 if __name__ == "__main__":

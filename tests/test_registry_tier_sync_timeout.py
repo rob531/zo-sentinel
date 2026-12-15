@@ -28,6 +28,12 @@ class Conn:
     def fetchall(self):
         return []
 
+    def fetchone(self):
+        return (True,)
+
+    def commit(self):
+        pass
+
     def rollback(self):
         pass
 

@@ -996,7 +996,18 @@ def main() -> int:
             print(f"Firing {a.target} builds a byte-equivalent image to the staged one.")
             if ci["verdict"] == "GREEN":
                 print("The target sha is also CI-GREEN on the required contexts.")
+            # FU-1842: name who can actually ship this. Informational only --
+            # it never changes the verdict or the exit code.
+            print(_fire_owner_line())
     return 1 if verdict == "RESTAGE" else 0
+
+
+def _fire_owner_line() -> str:
+    try:
+        from fly_fire_owner import owner_line
+        return owner_line()
+    except Exception as exc:  # noqa: BLE001
+        return f"fire owner: UNKNOWN ({exc.__class__.__name__})"
 
 
 if __name__ == "__main__":

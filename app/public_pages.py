@@ -352,6 +352,9 @@ def render_page(view: dict) -> str:
     origin = _origin()
     canonical = f"{origin}/s/{_esc(sid)}"
     desc_meta = _esc(f"{b['name']} automated assessment of {name}. {DISCLAIMER}")[:300]
+    # Shared brand card for social unfurls (same image the landing page advertises).
+    # Origin-relative so it follows CANONICAL_HOST; a scraper never needs auth to fetch it.
+    social_image = f"{origin}/static/media/mcprisky_200k_robot_still.png"
     breadcrumb_ld = {
         "@context": "https://schema.org",
         "@type": "BreadcrumbList",
@@ -370,7 +373,11 @@ def render_page(view: dict) -> str:
 <link rel="canonical" href="{canonical}">
 <meta name="description" content="{desc_meta}">
 <meta property="og:title" content="{_esc(title)}"><meta property="og:url" content="{canonical}">
-<meta property="og:site_name" content="{_esc(b['name'])}">
+<meta property="og:site_name" content="{_esc(b['name'])}"><meta property="og:type" content="website">
+<meta property="og:description" content="{desc_meta}">
+<meta property="og:image" content="{social_image}"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="720">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{_esc(title)}">
+<meta name="twitter:description" content="{desc_meta}"><meta name="twitter:image" content="{social_image}">
 <link rel="icon" href="/static/brand/favicon.svg"><link rel="stylesheet" href="/static/tokens.css">
 {breadcrumb_tag}
 <style>{_PAGE_CSS}</style></head>

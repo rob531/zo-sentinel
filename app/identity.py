@@ -1,4 +1,4 @@
-"""Read side of server identity (migration 0018, tools/canonical/identity_rules.py).
+r"""Read side of server identity (migration 0018, tools/canonical/identity_rules.py).
 
 Every public surface resolves a server_id through here before it reads an
 assessment, so one server shows one assessment however many directories list it:
@@ -7,7 +7,9 @@ assessment, so one server shows one assessment however many directories list it:
   /badge/{alias}.svg    -> the canonical's badge (embeds keep working)
   /mcp get_assessment   -> the canonical's payload, with requested_server_id
   /mcp search_servers   -> results collapsed to one row per identity
-  sitemap, counts       -> aliases excluded (NOT_ALIAS_SQL)
+  sitemap               -> aliases excluded (NOT_ALIAS_SQL)
+  counts                -> per-listing count minus alias_tier_counts() (no anti-join
+                           over the whole registry; computed off the request path)
 
 Fails open to the id itself: a missing table, a missing row, a canonical that
 is no longer in the registry, or a DB error resolves an id to itself, which is
@@ -29,6 +31,26 @@ log = logging.getLogger(__name__)
 # Use with the registry row's server_id column, e.g. NOT_ALIAS_SQL.format(col="r.server_id").
 NOT_ALIAS_SQL = ("NOT EXISTS (SELECT 1 FROM server_identity si "
                  "WHERE si.server_id = {col} AND si.canonical_server_id <> si.server_id)")
+
+
+# Alias listings by their registry tier: driven by server_identity's alias rows,
+# so the registry is only probed by primary key (never scanned).
+ALIAS_TIER_SQL = ("SELECT r.risk_tier, count(*) FROM server_identity si "
+                  "JOIN mcp_server_registry r ON r.server_id = si.server_id "
+                  "WHERE si.canonical_server_id <> si.server_id GROUP BY r.risk_tier")
+
+
+def alias_tier_counts(db) -> dict:
+    """{registry risk_tier (raw, may be None): alias listing count}. Empty when
+    resolution is off or the table is missing/unreadable (counts fail open to
+    per-listing)."""
+    if not enabled():
+        return {}
+    return {t: int(n) for t, n in _q(db, ALIAS_TIER_SQL, {})}
+
+
+def is_scored_tier(t) -> bool:
+    return t is not None and str(t).strip().lower() != "unassessed"
 
 
 def _q(db, sql: str, params: dict) -> list:

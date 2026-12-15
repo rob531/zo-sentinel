@@ -150,59 +150,39 @@ import os as _os
 from app.build_badge import inject as _inject_build_badge
 
 
-_SCORED_COUNT_CACHE: dict = {"at": 0.0, "count": None}
-_SCORED_COUNT_TTL_SECS = 120.0
-_SCORED_COUNT_ERR_TTL_SECS = 5.0
+def _compute_scored_server_count() -> int | None:
+    """Scored servers, one per identity: the per-listing scored count minus scored
+    alias listings (0018). Runs off the request path (see _SCORED_COUNT)."""
+    from sqlalchemy import text as _text
+    from .db import SessionLocal as _SessionLocal
+    from .identity import alias_tier_counts, is_scored_tier
+
+    with _SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        n = db.execute(_text(
+            "SELECT count(*) FROM mcp_server_registry r "
+            "WHERE r.risk_tier IS NOT NULL AND lower(r.risk_tier) <> 'unassessed'")).scalar()
+        aliases = sum(c for t, c in alias_tier_counts(db).items() if is_scored_tier(t))
+    n = int(n or 0) - aliases
+    return n if n > 0 else None
+
+
+from .bg_value import BackgroundValue as _BackgroundValue
+
+# Pages read the last good count; a stale one refreshes in the background, so a
+# slow or overloaded DB never holds an HTML response (and never blanks the count).
+_SCORED_COUNT = _BackgroundValue(_compute_scored_server_count, ttl=600.0, err_ttl=60.0,
+                                 first_wait=1.5, name="scored_server_count")
 
 
 def _get_scored_server_count() -> int | None:
-    """Return cached count of scored (non-unassessed) MCP servers for SSR.
-
-    Read-only, short-timeout, best-effort: returns None if DB is unavailable
-    (e.g. unit tests without a DB) so HTML rendering never 500s.
-    """
-    import logging as _logging
-    import time as _time
-
-    now = _time.monotonic()
-    cached = _SCORED_COUNT_CACHE["count"]
-    ttl = _SCORED_COUNT_TTL_SECS if (cached and cached > 0) else _SCORED_COUNT_ERR_TTL_SECS
-    if _SCORED_COUNT_CACHE["at"] > 0.0 and (now - _SCORED_COUNT_CACHE["at"]) < ttl:
-        return cached
+    """Cached count of scored (non-unassessed) MCP servers for SSR. Never raises,
+    never blocks longer than 1.5 s (cold process only); None if not yet known."""
     try:
-        from sqlalchemy import func as _func, select as _select, text as _text
-        from .db import SessionLocal as _SessionLocal
-        from .models import McpServerRegistry as _McpServerRegistry
-
-        with _SessionLocal() as db:
-            if db.bind is not None and db.bind.dialect.name == "postgresql":
-                db.execute(_text("SELECT set_config('statement_timeout', '1500', true)"))
-            # One count per server identity (0018): alias listings of a server
-            # that is already counted are excluded. Fails open to the per-row
-            # count if the identity table is unreadable.
-            from .identity import not_alias_sql as _not_alias_sql
-            try:
-                with db.begin_nested():
-                    n = db.execute(_text(
-                        "SELECT count(*) FROM mcp_server_registry r "
-                        "WHERE r.risk_tier IS NOT NULL AND lower(r.risk_tier) <> 'unassessed' "
-                        "AND " + _not_alias_sql("r.server_id"))).scalar()
-            except Exception:  # noqa: BLE001
-                n = db.execute(
-                    _select(_func.count())
-                    .select_from(_McpServerRegistry)
-                    .where(
-                        _McpServerRegistry.risk_tier.is_not(None),
-                        _func.lower(_McpServerRegistry.risk_tier) != "unassessed",
-                    )
-                ).scalar()
-        val = int(n) if n and int(n) > 0 else None
-    except Exception as exc:  # noqa: BLE001 -- SSR fallback must never crash HTML routes
-        _logging.getLogger(__name__).debug("ssr scored-count fallback: %s", exc)
-        val = None
-    _SCORED_COUNT_CACHE["at"] = now
-    _SCORED_COUNT_CACHE["count"] = val
-    return val
+        return _SCORED_COUNT.get()
+    except Exception:  # noqa: BLE001 -- SSR fallback must never crash HTML routes
+        return None
 
 
 def _render(name: str, *, ssr_dashboard_stat: bool = False) -> str:

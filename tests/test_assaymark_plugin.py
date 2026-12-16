@@ -33,3 +33,12 @@ def test_readme_keeps_disclaimer_word_for_word():
     from app.public_pages import DISCLAIMER
     readme = " ".join((PLUGIN / "README.md").read_text().split())
     assert DISCLAIMER in readme
+
+
+def test_privacy_page_renders_and_plugin_links_it():
+    from app import privacy_page
+    html = privacy_page.render()
+    assert "<h1>Privacy notice</h1>" in html
+    assert "<script" not in html
+    meta = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
+    assert meta["privacyPolicyUrl"].endswith("/privacy")

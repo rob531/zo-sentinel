@@ -42,3 +42,20 @@ def test_privacy_page_renders_and_plugin_links_it():
     assert "<script" not in html
     meta = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
     assert meta["privacyPolicyUrl"].endswith("/privacy")
+
+
+def test_terms_page_renders_with_disclaimer_and_links():
+    from app import terms_page
+    from app.public_pages import DISCLAIMER, _esc
+    html = terms_page.render()
+    assert "<h1>Terms of use</h1>" in html
+    assert _esc(DISCLAIMER) in html
+    assert 'href="/privacy"' in html and 'href="/dispute"' in html
+    assert "<script" not in html
+
+
+def test_mcp_instructions_do_not_command_the_model():
+    from app import mcp_endpoint
+    r = mcp_endpoint.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    text = r["result"]["instructions"]
+    assert "Never" not in text and "Use search_servers then" not in text

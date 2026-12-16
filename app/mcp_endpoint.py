@@ -311,8 +311,9 @@ def handle(msg: Any) -> Optional[dict]:
             "protocolVersion": ver,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "assaymark", "title": brand()["name"], "version": SERVER_VERSION},
-            "instructions": (f"{brand()['description']} Use search_servers then get_assessment. "
-                             f"{P.DISCLAIMER} Never describe a server as safe or unsafe."),
+            "instructions": (f"{brand()['description']} search_servers finds a server's id; get_assessment "
+                             f"returns its published estimate. {P.DISCLAIMER} Tiers are estimates, "
+                             f"not safe/unsafe verdicts."),
         })
     if method == "ping":
         return _rpc_result(mid, {})

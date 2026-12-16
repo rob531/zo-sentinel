@@ -166,3 +166,47 @@ def test_wag_loader_rejects_zero_denominator(tmp_path, monkeypatch):  # Control-
     P._wag_readiness.cache_clear()
     assert P._wag_readiness() is None  # a missing file is degenerate too
     P._wag_readiness.cache_clear()  # restore cache for other tests
+
+
+# --- JSON-LD structured-data @graph on server pages (r10-21, A15) ---------------------
+import json as _json
+import re as _re
+
+_LD = r'<script type="application/ld\+json">(.*?)</script>'
+
+
+def _ld_block(h: str) -> str:
+    m = _re.search(_LD, h, _re.S)
+    assert m, "no ld+json block on the page"
+    return m.group(1)
+
+
+def test_server_page_jsonld_graph_entities():  # Pole A: the full brand @graph, wired by @id
+    g = _json.loads(_ld_block(P.render_page(_view(tier="LOW"))))
+    nodes = {n["@type"]: n for n in g["@graph"]}
+    assert set(nodes) >= {"Organization", "WebSite", "WebPage", "BreadcrumbList"}
+    org_id, site_id = nodes["Organization"]["@id"], nodes["WebSite"]["@id"]
+    assert nodes["WebSite"]["publisher"]["@id"] == org_id          # site published by the org
+    wp = nodes["WebPage"]
+    assert wp["isPartOf"]["@id"] == site_id and wp["publisher"]["@id"] == org_id
+    assert wp["url"].endswith("/s/abc123")
+    assert wp["breadcrumb"]["@id"] == nodes["BreadcrumbList"]["@id"]
+    assert nodes["Organization"]["name"] == P.brand()["name"]      # authored by AssayMark
+    assert nodes["BreadcrumbList"]["itemListElement"][1]["name"] == "demo/server"
+
+
+def test_server_page_jsonld_no_verdict_leak():  # trust boundary: no machine-readable tier
+    for v in (_view(tier="CRITICAL"), _view(tier="HIGH"), _view(held_back=True, tier="CRITICAL")):
+        block = _ld_block(P.render_page(v))
+        assert "CRITICAL" not in block and "HIGH" not in block and '"evidence"' not in block
+        _json.loads(block)  # still valid JSON
+
+
+def test_server_page_jsonld_injection_safe():  # Pole B: a hostile name cannot break out
+    h = P.render_page(_view(name='</script><script>alert(1)</script> & "q"'))
+    block = _ld_block(h)
+    assert "</script>" not in block and "<script>alert" not in block
+    assert "\\u003c" in block  # the hostile < was unicode-escaped, not left raw
+    g = _json.loads(block)  # parses despite the hostile name
+    bl = [n for n in g["@graph"] if n["@type"] == "BreadcrumbList"][0]
+    assert "<script>" in bl["itemListElement"][1]["name"]  # decodes to the literal, safely on the wire

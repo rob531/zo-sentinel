@@ -86,9 +86,11 @@ def test_server_page_breadcrumb_json_ld_and_script_escape():
     }
     html = render_page(view)
     lds = _extract_json_ld(html)
-    assert len(lds) == 1, "expected 1 BreadcrumbList JSON-LD block on /s/<id>"
-    bc = lds[0]
-    assert bc["@type"] == "BreadcrumbList"
+    assert len(lds) == 1, "expected 1 JSON-LD @graph block on /s/<id>"
+    graph = lds[0].get("@graph", [])
+    by_type = {node.get("@type"): node for node in graph}
+    assert {"Organization", "WebSite", "WebPage", "BreadcrumbList"} <= set(by_type)
+    bc = by_type["BreadcrumbList"]
     items = bc["itemListElement"]
     assert len(items) == 2
     assert items[0]["name"] == "Home"

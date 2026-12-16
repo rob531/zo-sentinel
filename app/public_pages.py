@@ -355,16 +355,34 @@ def render_page(view: dict) -> str:
     # Shared brand card for social unfurls (same image the landing page advertises).
     # Origin-relative so it follows CANONICAL_HOST; a scraper never needs auth to fetch it.
     social_image = f"{origin}/static/media/mcprisky_200k_robot_still.png"
-    breadcrumb_ld = {
+    # schema.org @graph: tie every assessment page to the AssayMark brand entity and make
+    # authorship explicit -- AssayMark PUBLISHES the page; the page is ABOUT a third-party
+    # server. Mirrors the landing page's Organization/WebSite graph (shared url/@id so search
+    # engines merge them). Trust boundary: NO tier, evidence or verdict is ever emitted in
+    # machine-readable form, so a scraper cannot harvest a risk claim from the structured data.
+    org_id, site_id = f"{origin}/#org", f"{origin}/#website"
+    jsonld_desc = f"{b['name']} automated assessment of {name}. {DISCLAIMER}"[:300]
+    jsonld_graph = {
         "@context": "https://schema.org",
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-            {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{origin}/"},
-            {"@type": "ListItem", "position": 2, "name": name, "item": canonical},
+        "@graph": [
+            {"@type": "Organization", "@id": org_id, "name": b["name"],
+             "url": f"{origin}/", "logo": f"{origin}/favicon.svg"},
+            {"@type": "WebSite", "@id": site_id, "url": f"{origin}/",
+             "name": b["name"], "publisher": {"@id": org_id}},
+            {"@type": "WebPage", "@id": f"{canonical}#webpage", "url": canonical,
+             "name": title, "description": jsonld_desc, "inLanguage": "en",
+             "isPartOf": {"@id": site_id}, "publisher": {"@id": org_id},
+             "primaryImageOfPage": social_image,
+             "breadcrumb": {"@id": f"{canonical}#breadcrumb"}},
+            {"@type": "BreadcrumbList", "@id": f"{canonical}#breadcrumb",
+             "itemListElement": [
+                 {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{origin}/"},
+                 {"@type": "ListItem", "position": 2, "name": name, "item": canonical},
+             ]},
         ],
     }
     # Unicode-escape <, > and & so no raw markup from a server name lands in the page.
-    breadcrumb_json = (json.dumps(breadcrumb_ld, ensure_ascii=False)
+    breadcrumb_json = (json.dumps(jsonld_graph, ensure_ascii=False)
                        .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     breadcrumb_tag = f'<script type="application/ld+json">{breadcrumb_json}</script>'
     return f"""<!doctype html>

@@ -1,0 +1,22 @@
+{
+  "name": "assaymark",
+  "version": "0.1.0",
+  "description": "Look up AssayMark's evidence-weighed risk estimate for an MCP or other agent protocol server before you connect it. Read-only; results are automated heuristic estimations, not statements of fact or security advice.",
+  "author": {
+    "name": "AssayMark",
+    "email": "hello@ai-assaymark.ai",
+    "url": "https://ai-assaymark.ai"
+  },
+  "homepage": "https://ai-assaymark.ai",
+  "repository": "https://github.com/rob531/zo-sentinel",
+  "keywords": [
+    "mcp",
+    "security",
+    "risk",
+    "supply-chain",
+    "a2a",
+    "x402"
+  ],
+  "license": "MIT",
+  "icon": ".claude-plugin/icon.png"
+}

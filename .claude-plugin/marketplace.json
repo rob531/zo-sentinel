@@ -1,0 +1,17 @@
+{
+  "name": "assaymark",
+  "owner": {
+    "name": "AssayMark",
+    "email": "hello@ai-assaymark.ai"
+  },
+  "metadata": {
+    "description": "AssayMark plugins for Claude."
+  },
+  "plugins": [
+    {
+      "name": "assaymark",
+      "source": "./plugins/assaymark",
+      "description": "Look up AssayMark's heuristic risk estimate for an agent protocol server before connecting it."
+    }
+  ]
+}

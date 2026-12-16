@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "assaymark": {
-      "type": "http",
-      "url": "https://ai-assaymark.ai/mcp"
-    }
-  }
-}

@@ -355,6 +355,9 @@ def render_page(view: dict) -> str:
     # Shared brand card for social unfurls (same image the landing page advertises).
     # Origin-relative so it follows CANONICAL_HOST; a scraper never needs auth to fetch it.
     social_image = f"{origin}/static/media/mcprisky_200k_robot_still.png"
+    # Text alternative for the shared brand card so screen readers and card
+    # validators have a description of the image (accessibility completeness).
+    social_image_alt = _esc(f"{b['name']} — evidence-weighed risk assessment for AI agent protocol servers")
     # schema.org @graph: tie every assessment page to the AssayMark brand entity and make
     # authorship explicit -- AssayMark PUBLISHES the page; the page is ABOUT a third-party
     # server. Mirrors the landing page's Organization/WebSite graph (shared url/@id so search
@@ -393,9 +396,9 @@ def render_page(view: dict) -> str:
 <meta property="og:title" content="{_esc(title)}"><meta property="og:url" content="{canonical}">
 <meta property="og:site_name" content="{_esc(b['name'])}"><meta property="og:type" content="website">
 <meta property="og:description" content="{desc_meta}">
-<meta property="og:image" content="{social_image}"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="720">
+<meta property="og:image" content="{social_image}"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="720"><meta property="og:image:alt" content="{social_image_alt}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{_esc(title)}">
-<meta name="twitter:description" content="{desc_meta}"><meta name="twitter:image" content="{social_image}">
+<meta name="twitter:description" content="{desc_meta}"><meta name="twitter:image" content="{social_image}"><meta name="twitter:image:alt" content="{social_image_alt}">
 <link rel="icon" href="/static/brand/favicon.svg"><link rel="stylesheet" href="/static/tokens.css">
 {breadcrumb_tag}
 <style>{_PAGE_CSS}</style></head>

@@ -145,6 +145,48 @@ def test_server_page_social_card_meta():
     assert "<script>alert(1)" not in html
 
 
+def test_social_card_image_alt_on_landing_and_server_page():
+    """The shared brand card image must carry a text alternative (og:image:alt +
+    twitter:image:alt) on BOTH the landing page and the /s/<id> product page, so
+    screen readers and card validators have a description of the image. The alt is
+    static brand text, never derived from the (untrusted) server name."""
+    client = TestClient(app)
+    landing = client.get("/").text
+    assert re.search(r'<meta\s+property="og:image:alt"\s+content="([^"]+)"', landing), \
+        "landing page missing og:image:alt"
+    assert re.search(r'<meta\s+name="twitter:image:alt"\s+content="([^"]+)"', landing), \
+        "landing page missing twitter:image:alt"
+
+    evil_name = 'Evil"><script>alert(1)</script> MCP'
+    view = {
+        "server_id": "srv-alt-1",
+        "name": evil_name,
+        "source": "github",
+        "url": "https://github.com/example/mcp",
+        "description": "Test server",
+        "status": "scored",
+        "tier": "LOW",
+        "evidence": 0.9,
+        "axes": {},
+        "scored_at": dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc),
+        "model_version": "v3.4",
+        "trusted_cap": False,
+        "held_back": False,
+        "also_listed": [],
+    }
+    html = render_page(view)
+    og_alt = re.search(r'<meta\s+property="og:image:alt"\s+content="([^"]+)"', html)
+    tw_alt = re.search(r'<meta\s+name="twitter:image:alt"\s+content="([^"]+)"', html)
+    assert og_alt is not None, "/s/ page missing og:image:alt"
+    assert tw_alt is not None, "/s/ page missing twitter:image:alt"
+    # anti-vanity: the alt is a non-empty, brand description (not an empty tag)
+    assert "AssayMark" in og_alt.group(1) and len(og_alt.group(1)) > 10
+    assert og_alt.group(1) == tw_alt.group(1)
+    # trust boundary: the alt is static brand text, never the untrusted server name
+    assert "Evil" not in og_alt.group(1)
+    assert "<script>alert(1)" not in html
+
+
 def test_favicon_ico_redirect():
     client = TestClient(app)
     resp = client.get("/favicon.ico", follow_redirects=False)

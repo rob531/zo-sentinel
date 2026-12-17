@@ -18,7 +18,7 @@ Rules (deterministic, no network, no DB):
 
 Access control, from what the endpoint DID on an unauthenticated handshake (passive sweep, table
 mcp_auth_observations, rule in docs/prereg/AUTH_OBSERVED_LABELS_20261217.md): answered with no
-login -> WEAK; OAuth discovery with PKCE S256 -> STRONG; OAuth without S256 -> MODERATE; 401/403
+login -> WEAK; OAuth discovery with PKCE S256 only (no 'plain') -> STRONG; OAuth without S256 -> MODERATE; 401/403
 with no OAuth discovery -> WEAK; no clear answer -> no fill. Listing-declared methods are NOT used:
 against the sweep they were wrong more often than right (auth_from_metadata is kept for reports).
 
@@ -151,7 +151,10 @@ def classify_probe(r: Mapping) -> tuple:
         prm, asm = r.get("prm"), r.get("asm")
         if isinstance(prm, dict) or isinstance(asm, dict):
             methods = (asm or {}).get("code_challenge_methods_supported") or []
-            return "oauth", isinstance(methods, list) and "S256" in methods
+            # STRONG needs S256 as the ONLY advertised method: with "plain" also offered a client
+            # may fall back to it (Argon review 12-17; 178 hosts list both).
+            ok = isinstance(methods, list) and "S256" in methods and "plain" not in methods
+            return "oauth", ok
         return "static", False
     return "unclear", False
 
@@ -191,7 +194,7 @@ def find_observation(db, server_id: str, source_url: Optional[str], meta: Any):
         with db.begin_nested():
             row = db.execute(text(
                 "SELECT outcome, pkce_s256, observed_at FROM mcp_auth_observations "
-                "WHERE server_id = :sid OR endpoint IN :eps ORDER BY (server_id = :sid) DESC, "
+                "WHERE server_id = :sid OR endpoint IN :eps ORDER BY COALESCE(server_id = :sid, false) DESC, "
                 "observed_at DESC LIMIT 1").bindparams(bindparam("eps", expanding=True)),
                 {"sid": server_id, "eps": eps or ["-"]}).first()
     except Exception:  # noqa: BLE001
@@ -220,5 +223,13 @@ def overlay(axes: Mapping[str, str], source: Optional[str], name: Optional[str],
 PHRASES = {"maintainer_trust": "Publisher's domain verified"}
 
 
+_AUTH_HEADLINES = (("answered with no sign-in", "No sign-in required (observed)"),
+                   ("static key", "Static credential required (observed)"))
+
+
 def phrase(axis: str, evidence: Optional[Mapping]) -> Optional[str]:
-    return PHRASES.get(axis) if evidence and axis in evidence else None
+    if not evidence or axis not in evidence:
+        return None
+    if axis == "auth_strength":
+        return next((h for k, h in _AUTH_HEADLINES if k in evidence[axis]), None)
+    return PHRASES.get(axis)

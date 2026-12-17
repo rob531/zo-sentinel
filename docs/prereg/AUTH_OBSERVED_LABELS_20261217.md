@@ -20,8 +20,8 @@ allows its per-endpoint outcome to fill one display label. Its published counts 
 ## Rule (fixed)
 outcome per endpoint:
 - `open`   : initialize succeeded with no credentials                       -> WEAK
-- `oauth`  : 401 and OAuth discovery found, AS advertises PKCE S256          -> STRONG
-- `oauth`  : 401 and OAuth discovery found, no S256                          -> MODERATE
+- `oauth`  : 401 and OAuth discovery found, AS advertises PKCE S256 and not plain -> STRONG
+- `oauth`  : 401 and OAuth discovery found, otherwise                        -> MODERATE
 - `static` : 401/403 with no OAuth discovery (key or other static secret)   -> WEAK
 - `unclear`: anything else (404, timeout, TLS, 5xx, non-MCP)                 -> no fill
 
@@ -33,3 +33,7 @@ Listing-declared methods are NOT used to fill the label.
 ## Success / failure bar (judged after counting)
 - Spot check 30 random fills by re-probing: >= 27/30 agree with the stored outcome, else switch stays off.
 - 0 published tier changes (asserted by test and by count).
+
+## Amendment 2026-12-17 16:15Z (Argon review round 2, before the switch is enabled)
+S256 offered alongside `plain` is MODERATE, not STRONG (fallback to plain is possible). Made before
+any label was served; counts re-run after the change.

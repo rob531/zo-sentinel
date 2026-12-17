@@ -148,6 +148,8 @@ STATIC = {"sid": "c", "url": "https://h.example/mcp", "init_status": 401, "init_
     ({**STATIC, "init_status": "ERR:SSLError"}, ("unclear", False)),
     ({**OPEN, "init_ok": False, "init_status": 200}, ("unclear", False)),  # 200 but not JSON-RPC
     ({**OAUTH_PKCE, "asm": {"code_challenge_methods_supported": None}}, ("oauth", False)),
+    ({**OAUTH_PKCE, "asm": {"code_challenge_methods_supported": ["S256", "plain"]}}, ("oauth", False)),
+    ({**OAUTH_PKCE, "asm": {"code_challenge_methods_supported": ["plain", "S256"]}}, ("oauth", False)),
 ])
 def test_classify_probe(rec, want):
     assert E.classify_probe(rec) == want
@@ -214,3 +216,29 @@ def test_loader_dry_run(tmp_path, capsys):
     assert mod.main([str(f), "--observed-at", "2026-12-17T00:21:00Z", "--sweep", "t"]) == 0
     out = capsys.readouterr().out
     assert '"rows": 2' in out and '"bad": 1' in out and "DRY RUN" in out   # same endpoint: last wins
+
+
+def test_find_observation_prefers_exact_sid_with_null_safe_order():
+    class Cap:
+        sql = None
+        def begin_nested(self):
+            import contextlib
+            return contextlib.nullcontext()
+        def execute(self, stmt, params):
+            Cap.sql = str(stmt)
+            class R:
+                def first(self_inner):
+                    return None
+            return R()
+    assert E.find_observation(Cap(), "sid", "https://h.example/mcp", None) is None
+    assert "COALESCE(server_id = :sid, false) DESC" in Cap.sql
+
+
+@pytest.mark.parametrize("obs,headline", [
+    (("open", False), "No sign-in required (observed)"),
+    (("static", False), "Static credential required (observed)"),
+    (("oauth", True), None), (("oauth", False), None),
+])
+def test_auth_headlines(obs, headline):
+    _, ev = E.overlay({"auth_strength": "UNKNOWN"}, "x", "n", None, obs + (None,))
+    assert E.phrase("auth_strength", ev) == headline

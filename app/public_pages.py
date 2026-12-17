@@ -268,8 +268,9 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     })
     # Display-only evidence fill-in, AFTER the tier is fixed above (app/axis_evidence.py).
     if _axis_evidence.enabled():
+        obs = _axis_evidence.find_observation(db, server_id, reg.url, reg.meta)
         view["axes"], view["axis_evidence"] = _axis_evidence.overlay(
-            view["axes"], reg.registry_source, reg.name, reg.meta)
+            view["axes"], reg.registry_source, reg.name, reg.meta, obs)
     return view
 
 

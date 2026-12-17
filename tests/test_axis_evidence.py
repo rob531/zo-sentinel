@@ -64,7 +64,7 @@ def test_domain_reversed_in_evidence():
 
 def test_fill_in_only():
     axes = {"auth_strength": "WEAK", "maintainer_trust": "COMMUNITY", "overall_risk": "HIGH"}
-    out, ev = E.overlay(axes, "mcp_registry", "com.acme/x", _meta("OAuth 2.1"))
+    out, ev = E.overlay(axes, "mcp_registry", "com.acme/x", _meta("OAuth 2.1"), ("oauth", True, None))
     assert out == axes and ev == {}
 
 
@@ -75,7 +75,7 @@ def test_suspicious_never_upgraded():
 
 def test_unknowns_filled_with_evidence_and_input_untouched():
     axes = {"auth_strength": "UNKNOWN", "maintainer_trust": "UNKNOWN_AUTHOR", "overall_risk": "MEDIUM"}
-    out, ev = E.overlay(axes, "mcp_registry", "com.acme/x", _meta("OAuth"))
+    out, ev = E.overlay(axes, "mcp_registry", "com.acme/x", _meta("OAuth"), ("oauth", False, None))
     assert out["auth_strength"] == "MODERATE" and out["maintainer_trust"] == "VERIFIED"
     assert out["overall_risk"] == "MEDIUM" and set(ev) == {"auth_strength", "maintainer_trust"}
     assert axes["auth_strength"] == "UNKNOWN"
@@ -121,3 +121,91 @@ def test_mcp_payload_names_sources():
     p = M.assessment_payload(v)
     assert p["tier"] == "LOW" and p["axis_sources"] == {"Access control": v["axis_evidence"]["auth_strength"]}
     assert "axis_sources" not in M.assessment_payload({**v, "axis_evidence": {}})
+
+
+# ---------------------------------------------------------------- observed sign-in (prereg 12-17)
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+OPEN = {"sid": "a", "url": "https://h.example/mcp", "init_status": 200, "init_ok": True, "prm": None, "asm": None}
+OAUTH_PKCE = {"sid": "b", "url": "https://h.example/mcp", "init_status": 401, "init_ok": False,
+              "prm": {"resource": "x"}, "asm": {"code_challenge_methods_supported": ["S256"]}}
+OAUTH_PLAIN = {**OAUTH_PKCE, "asm": {"code_challenge_methods_supported": ["plain"]}}
+OAUTH_PRM_ONLY = {**OAUTH_PKCE, "asm": None}
+STATIC = {"sid": "c", "url": "https://h.example/mcp", "init_status": 401, "init_ok": False, "prm": None, "asm": None}
+
+
+@pytest.mark.parametrize("rec,want", [
+    (OPEN, ("open", False)), (OAUTH_PKCE, ("oauth", True)), (OAUTH_PLAIN, ("oauth", False)),
+    (OAUTH_PRM_ONLY, ("oauth", False)), (STATIC, ("static", False)),
+    ({**STATIC, "init_status": 403}, ("static", False)),
+    ({**STATIC, "init_status": 404}, ("unclear", False)),
+    ({**STATIC, "init_status": 402}, ("unclear", False)),             # payment wall is not auth
+    ({**STATIC, "init_status": "ERR:SSLError"}, ("unclear", False)),
+    ({**OPEN, "init_ok": False, "init_status": 200}, ("unclear", False)),  # 200 but not JSON-RPC
+    ({**OAUTH_PKCE, "asm": {"code_challenge_methods_supported": None}}, ("oauth", False)),
+])
+def test_classify_probe(rec, want):
+    assert E.classify_probe(rec) == want
+
+
+@pytest.mark.parametrize("obs,label", [
+    (("open", False), "WEAK"), (("static", False), "WEAK"), (("oauth", True), "STRONG"),
+    (("oauth", False), "MODERATE"),
+])
+def test_observation_labels(obs, label):
+    now = datetime.now(timezone.utc)
+    lab, ev = E.auth_from_observation(*obs, now)
+    assert lab == label and "Observed on" in ev and "no login attempted" in ev
+
+
+def test_unclear_and_stale_observations_do_not_fill():
+    assert E.auth_from_observation("unclear", False, None) is None
+    assert E.auth_from_observation("bogus", True, None) is None
+    old = datetime.now(timezone.utc) - timedelta(days=E.OBS_MAX_AGE_DAYS + 1)
+    assert E.auth_from_observation("open", False, old) is None
+    naive = datetime.utcnow()
+    assert E.auth_from_observation("open", False, naive)[0] == "WEAK"
+
+
+def test_listing_claim_alone_never_fills_auth():
+    """Listing says api key; with no observation the label stays UNKNOWN."""
+    out, ev = E.overlay({"auth_strength": "UNKNOWN"}, "pulsemcp", "n", _meta("api_key"), None)
+    assert out["auth_strength"] == "UNKNOWN" and not ev
+
+
+def test_observation_beats_listing():
+    out, _ = E.overlay({"auth_strength": "UNKNOWN"}, "pulsemcp", "n", _meta("api_key"), ("oauth", True, None))
+    assert out["auth_strength"] == "STRONG"
+
+
+@pytest.mark.parametrize("url,want", [
+    ("https://H.Example/mcp/", "https://h.example/mcp"),
+    ("https://h.example:8443/mcp?x=1#f", "https://h.example:8443/mcp"),
+    ("ftp://h.example/mcp", None), ("not a url", None), (None, None), ("https:///mcp", None),
+])
+def test_norm_endpoint(url, want):
+    assert E.norm_endpoint(url) == want
+
+
+def test_listing_endpoints_dedup():
+    m = json.dumps({"remotes": [{"url": "https://h.example/mcp/"}, {"url": "https://h.example/mcp"}, "x"]})
+    assert E.listing_endpoints("https://github.com/a/b", m) == ["https://h.example/mcp", "https://github.com/a/b"]
+
+
+def test_find_observation_fails_open():
+    class Boom:
+        def begin_nested(self):
+            raise RuntimeError("no table")
+    assert E.find_observation(Boom(), "sid", None, None) is None
+
+
+def test_loader_dry_run(tmp_path, capsys):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lao", "tools/auth_obs/load_auth_observations.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    f = tmp_path / "r.jsonl"
+    f.write_text("\n".join(json.dumps(r) for r in (OPEN, OAUTH_PKCE, {**STATIC, "url": "https://s.example/m"}))
+                 + "\nnot json\n")
+    assert mod.main([str(f), "--observed-at", "2026-12-17T00:21:00Z", "--sweep", "t"]) == 0
+    out = capsys.readouterr().out
+    assert '"rows": 2' in out and '"bad": 1' in out and "DRY RUN" in out   # same endpoint: last wins

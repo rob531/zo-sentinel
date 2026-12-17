@@ -16,10 +16,11 @@ Rules (deterministic, no network, no DB):
 * Every replaced label carries its evidence string, shown beside it.
 * Off unless AXIS_EVIDENCE_OVERLAY=1.
 
-Access control, from the listing's remotes[].authentication_method (pulsemcp, curated hosted):
-the WEAKEST advertised path wins, because a client may use any of them. Mapping follows the
-labelling rubric (tools/rescore/prompt_signals_block.txt): OAuth with PKCE / OAuth 2.1 -> STRONG,
-other OAuth -> MODERATE, API key / bearer / token / basic / open / none -> WEAK.
+Access control, from what the endpoint DID on an unauthenticated handshake (passive sweep, table
+mcp_auth_observations, rule in docs/prereg/AUTH_OBSERVED_LABELS_20261217.md): answered with no
+login -> WEAK; OAuth discovery with PKCE S256 -> STRONG; OAuth without S256 -> MODERATE; 401/403
+with no OAuth discovery -> WEAK; no clear answer -> no fill. Listing-declared methods are NOT used:
+against the sweep they were wrong more often than right (auth_from_metadata is kept for reports).
 
 Maintainer record: a server listed in the official MCP Registry under a reverse-DNS namespace
 (e.g. ch.opencaselaw/...) has proven control of that domain to publish (DNS TXT or
@@ -111,12 +112,94 @@ def maintainer_from_registry(source: Optional[str], name: Optional[str]) -> Opti
     return "VERIFIED", f"Publisher proved control of {domain} to list in the official MCP Registry"
 
 
+# --------------------------------------------------------------------------- observed sign-in
+OBS_MAX_AGE_DAYS = 60
+_OBS_LABEL = {"open": "WEAK", "static": "WEAK"}
+_OBS_TEXT = {
+    "open": "answered with no sign-in",
+    "static": "required a credential without OAuth (static key or similar)",
+    "oauth": "required OAuth sign-in",
+}
+
+
+def norm_endpoint(url: Any) -> Optional[str]:
+    """scheme://host[:port]/path, lowercase scheme+host, no query/fragment/trailing slash."""
+    from urllib.parse import urlsplit
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        u = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if u.scheme.lower() not in ("http", "https") or not u.hostname:
+        return None
+    host = u.hostname.lower() + (f":{u.port}" if u.port else "")
+    return f"{u.scheme.lower()}://{host}{u.path.rstrip('/')}"[:700]
+
+
+def classify_probe(r: Mapping) -> tuple:
+    """(outcome, pkce_s256) for one sweep record. Pre-registered rule; see module docstring."""
+    if r.get("init_ok") is True:
+        return "open", False
+    if r.get("init_status") in (401, 403):
+        prm, asm = r.get("prm"), r.get("asm")
+        if isinstance(prm, dict) or isinstance(asm, dict):
+            methods = (asm or {}).get("code_challenge_methods_supported") or []
+            return "oauth", isinstance(methods, list) and "S256" in methods
+        return "static", False
+    return "unclear", False
+
+
+def auth_from_observation(outcome: Optional[str], pkce_s256: bool, observed_at=None) -> Optional[tuple]:
+    """(label, evidence) for one observation, or None (unclear / stale / unknown outcome)."""
+    from datetime import datetime, timezone
+    if outcome not in _OBS_TEXT:
+        return None
+    when = ""
+    if observed_at is not None:
+        ts = observed_at if observed_at.tzinfo else observed_at.replace(tzinfo=timezone.utc)
+        if (datetime.now(timezone.utc) - ts).days > OBS_MAX_AGE_DAYS:
+            return None
+        when = f" on {ts:%Y-%m-%d}"
+    label = _OBS_LABEL.get(outcome) or ("STRONG" if pkce_s256 else "MODERATE")
+    extra = " with PKCE" if outcome == "oauth" and pkce_s256 else ""
+    return label, f"Observed{when}: the endpoint {_OBS_TEXT[outcome]}{extra} (passive check, no login attempted)"
+
+
+def listing_endpoints(source_url: Optional[str], meta: Any) -> list:
+    eps = []
+    remotes = _meta(meta).get("remotes")
+    for r in remotes if isinstance(remotes, list) else []:
+        if isinstance(r, dict):
+            eps.append(norm_endpoint(r.get("url")))
+    eps.append(norm_endpoint(source_url))
+    return [e for e in dict.fromkeys(eps) if e]
+
+
+def find_observation(db, server_id: str, source_url: Optional[str], meta: Any):
+    """Newest observation for this server: by server_id, else by an exact listed endpoint.
+    Fails open (None) if the table is missing or the query errors."""
+    from sqlalchemy import bindparam, text
+    eps = listing_endpoints(source_url, meta)
+    try:
+        with db.begin_nested():
+            row = db.execute(text(
+                "SELECT outcome, pkce_s256, observed_at FROM mcp_auth_observations "
+                "WHERE server_id = :sid OR endpoint IN :eps ORDER BY (server_id = :sid) DESC, "
+                "observed_at DESC LIMIT 1").bindparams(bindparam("eps", expanding=True)),
+                {"sid": server_id, "eps": eps or ["-"]}).first()
+    except Exception:  # noqa: BLE001
+        return None
+    return tuple(row) if row else None
+
+
 def overlay(axes: Mapping[str, str], source: Optional[str], name: Optional[str],
-            meta: Any) -> tuple:
-    """Return (new_axes, evidence_by_axis). Fill-in only; input mapping is not modified."""
+            meta: Any = None, observation: Optional[tuple] = None) -> tuple:
+    """Return (new_axes, evidence_by_axis). Fill-in only; input mapping is not modified.
+    `observation` = (outcome, pkce_s256, observed_at) from find_observation, or None."""
     out, ev = dict(axes), {}
-    if (out.get("auth_strength") or "UNKNOWN").upper() == "UNKNOWN":
-        got = auth_from_metadata(meta)
+    if (out.get("auth_strength") or "UNKNOWN").upper() == "UNKNOWN" and observation:
+        got = auth_from_observation(*observation)
         if got:
             out["auth_strength"], ev["auth_strength"] = got
     if (out.get("maintainer_trust") or "UNKNOWN_AUTHOR").upper() == "UNKNOWN_AUTHOR":

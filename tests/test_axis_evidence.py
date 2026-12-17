@@ -47,6 +47,11 @@ def test_no_evidence_no_label(raw):
     ("mcp_registry", "io.modelcontextprotocol/everything", True),
     ("mcp_registry", "io.github.alice/weather", False),     # GitHub login only, not a domain
     ("mcp_registry", "com.github.alice/weather", False),
+    ("mcp_registry", "ai.smithery/some-server", False),          # aggregator's own domain
+    ("mcp_registry", "live.alpic.foo/x", False),
+    ("mcp_registry", "dev.workers.alice/x", False),              # x.workers.dev subdomain
+    ("mcp_registry", "com.pulsemcp/x", False),
+    ("mcp_registry", "ai.smitheryfake/x", True),                 # prefix match is label-exact
     ("mcp_registry", "weather-server", False),
     ("mcp_registry", "ch.opencaselaw/a/b", False),
     ("mcp_registry", "-bad.example/x", False),

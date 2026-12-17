@@ -24,7 +24,8 @@ against the sweep they were wrong more often than right (auth_from_metadata is k
 
 Maintainer record: a server listed in the official MCP Registry under a reverse-DNS namespace
 (e.g. ch.opencaselaw/...) has proven control of that domain to publish (DNS TXT or
-/.well-known/mcp-registry-auth). io.github.* names prove only a GitHub login, so they do not count.
+/.well-known/mcp-registry-auth). io.github.* names prove only a GitHub login, and hosting/aggregator platform namespaces
+(_PLATFORM_NS) prove only the platform, so neither counts.
 -> VERIFIED ("Verified publisher").
 """
 from __future__ import annotations
@@ -46,7 +47,11 @@ _STRONG_RE = re.compile(r"pkce|oauth\s*2\.1", re.I)
 
 # Reverse-DNS namespace: at least two dot-separated labels before the slash, e.g. ch.opencaselaw/x.
 _DNS_NS_RE = re.compile(r"^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)/[^/\s]+$")
-_GITHUB_NS = ("io.github.", "com.github.")
+# Namespaces that prove only an account on a shared platform, or that a hosting/aggregator platform
+# published the listing under ITS domain: neither says who wrote the server (Argon review 12-17).
+_PLATFORM_NS = ("io.github", "com.github", "com.gitlab", "org.gitlab", "app.vercel", "app.netlify",
+                "dev.workers", "dev.pages", "co.huggingface", "ai.smithery", "live.alpic",
+                "com.pulsemcp", "com.mcpbundles")
 
 
 def enabled() -> bool:
@@ -103,10 +108,11 @@ def maintainer_from_registry(source: Optional[str], name: Optional[str]) -> Opti
     if (source or "") != "mcp_registry" or not name:
         return None
     n = name.strip().lower()
-    if n.startswith(_GITHUB_NS):
-        return None
     m = _DNS_NS_RE.match(n)
     if not m:
+        return None
+    ns = m.group(1)
+    if any(ns == p or ns.startswith(p + ".") for p in _PLATFORM_NS):
         return None
     domain = ".".join(reversed(m.group(1).split(".")))
     return "VERIFIED", f"Publisher proved control of {domain} to list in the official MCP Registry"

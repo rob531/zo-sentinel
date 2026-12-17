@@ -130,11 +130,13 @@ class HeadRequestMiddleware:
     uptime checkers (which probe with HEAD), social-card unfurlers that HEAD the
     og:image first, and the standard ``curl -I`` debugging path.
 
-    This runs as the OUTERMOST middleware: it serves a HEAD by dispatching the
-    request to the GET handler and returning its status + headers (including the
-    Content-Length GET would send) with the body dropped, exactly as HEAD requires.
-    GET is never touched, so the change is non-regressive; methods other than HEAD
-    (e.g. a genuinely unsupported DELETE) still reach the router and still 405.
+    It serves a HEAD by dispatching the request to the GET handler and returning
+    its status + headers (including the Content-Length GET would send) with the
+    body dropped, exactly as HEAD requires. GET is never touched, so the change is
+    non-regressive; methods other than HEAD (e.g. a genuinely unsupported DELETE)
+    still reach the router and still 405. It only needs to sit above the router
+    (it does) -- the later security/vanity/traffic middlewares wrap it, which is
+    fine: _vanity_redirect already handles HEAD and the others are method-agnostic.
     """
 
     def __init__(self, app):
@@ -161,8 +163,8 @@ class HeadRequestMiddleware:
         await self.app(get_scope, receive, send_headers_only)
 
 
-# Added last so it sits OUTERMOST: it rewrites HEAD -> GET before CORS/routing run,
-# so every GET route answers HEAD without each route having to opt in.
+# Registered above the router so it rewrites HEAD -> GET before CORS/mcp-CORS and
+# routing run, so every GET route answers HEAD without opting in route by route.
 app.add_middleware(HeadRequestMiddleware)
 
 

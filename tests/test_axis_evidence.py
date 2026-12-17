@@ -95,7 +95,10 @@ def test_page_shows_evidence_and_keeps_tier():
          "axis_evidence": {"maintainer_trust": "Publisher proved control of acme.com <b>"},
          "scored_at": None, "model_version": "v5", "trusted_cap": False, "held_back": False}
     h = P.render_page(v)
-    assert "Verified publisher" in h and "acme.com &lt;b&gt;" in h and "MEDIUM" in h
+    assert "domain verified" in h and "Verified publisher" not in h
+    assert "acme.com &lt;b&gt;" in h and "MEDIUM" in h
+    # a model-committed VERIFIED (no overlay evidence) keeps the generic phrase
+    assert "Verified publisher" in P.render_page({**v, "axis_evidence": {}})
 
 
 def test_overlay_runs_after_tier_is_fixed():

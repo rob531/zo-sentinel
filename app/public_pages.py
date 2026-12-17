@@ -344,7 +344,7 @@ def render_page(view: dict) -> str:
             src = (view.get("axis_evidence") or {}).get(a)
             src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
             rows.append(f'<tr><td>{_esc(AXIS_TITLES[a])}<div class="help">{_esc(AXIS_HELP[a])}</div></td>'
-                        f'<td class="v">{_esc(label_phrase(a, view["axes"][a]))}{src_html}</td></tr>')
+                        f'<td class="v">{_esc(_axis_evidence.phrase(a, view.get("axis_evidence")) or label_phrase(a, view["axes"][a]))}{src_html}</td></tr>')
         rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
                      if rows else "")
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"

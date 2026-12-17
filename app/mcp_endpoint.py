@@ -99,7 +99,8 @@ def assessment_payload(view: dict) -> dict:
             status="assessed", tier=view["tier"],
             summary=P.TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed")),
             evidence=(round(view["evidence"], 2) if view["evidence"] is not None else None),
-            axes={P.AXIS_TITLES[a]: P.label_phrase(a, view["axes"][a])
+            axes={P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
+                                     or P.label_phrase(a, view["axes"][a]))
                   for a in P.AXES if a in view["axes"]},
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
             stale=P._is_stale(view["scored_at"]),

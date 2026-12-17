@@ -124,3 +124,12 @@ def overlay(axes: Mapping[str, str], source: Optional[str], name: Optional[str],
         if got:
             out["maintainer_trust"], ev["maintainer_trust"] = got
     return out, ev
+
+
+# Shown instead of the generic "Verified publisher" when the label came from this overlay: the
+# registry proves domain control, not a track record, and the wording must not claim more.
+PHRASES = {"maintainer_trust": "Publisher's domain verified"}
+
+
+def phrase(axis: str, evidence: Optional[Mapping]) -> Optional[str]:
+    return PHRASES.get(axis) if evidence and axis in evidence else None

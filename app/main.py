@@ -119,6 +119,55 @@ from .mcp_endpoint import public_mcp_cors as _public_mcp_cors  # noqa: E402
 app.middleware("http")(_public_mcp_cors)
 
 
+class HeadRequestMiddleware:
+    """Answer HEAD wherever GET is served (RFC 9110 s9.3.2).
+
+    FastAPI's ``@app.get`` / ``@router.get`` routes register GET only -- unlike a
+    plain Starlette ``Route``, FastAPI does NOT auto-add HEAD. So the entire public
+    crawlable surface (/, /robots.txt, /llms.txt, /sitemap.xml, /sitemaps/{s}.xml,
+    /s/{id}, /badge/{id}.svg, /static/*, the social-card image) answered 405 to a
+    HEAD request while GET returned 200. That trips SEO site-auditors and link /
+    uptime checkers (which probe with HEAD), social-card unfurlers that HEAD the
+    og:image first, and the standard ``curl -I`` debugging path.
+
+    It serves a HEAD by dispatching the request to the GET handler and returning
+    its status + headers (including the Content-Length GET would send) with the
+    body dropped, exactly as HEAD requires. GET is never touched, so the change is
+    non-regressive; methods other than HEAD (e.g. a genuinely unsupported DELETE)
+    still reach the router and still 405. It only needs to sit above the router
+    (it does) -- the later security/vanity/traffic middlewares wrap it, which is
+    fine: _vanity_redirect already handles HEAD and the others are method-agnostic.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") != "HEAD":
+            await self.app(scope, receive, send)
+            return
+        get_scope = dict(scope, method="GET")
+        body_sent = False
+
+        async def send_headers_only(message):
+            nonlocal body_sent
+            if message["type"] == "http.response.body":
+                # Collapse the GET body to a single empty, final frame (HEAD has none);
+                # the response-start headers, incl. Content-Length, are forwarded as-is.
+                if not body_sent:
+                    body_sent = True
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                return
+            await send(message)
+
+        await self.app(get_scope, receive, send_headers_only)
+
+
+# Registered above the router so it rewrites HEAD -> GET before CORS/mcp-CORS and
+# routing run, so every GET route answers HEAD without opting in route by route.
+app.add_middleware(HeadRequestMiddleware)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "app": settings.APP_NAME, "env": settings.ENV}

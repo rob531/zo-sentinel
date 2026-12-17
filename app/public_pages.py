@@ -56,6 +56,7 @@ SHARDS = "0123456789abcdef"
 # derivation shared with the registry writer (tools/rescore/apply_risk_tier_backfill.py). REGISTRY-TIER-RESYNC.
 from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
 import served_tier as _served  # noqa: E402
+from . import axis_evidence as _axis_evidence  # noqa: E402
 
 HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model, with a reviewer floor that keeps "
                "payment servers flagged as spending, signing or holding funds at HIGH or above.")
@@ -265,6 +266,10 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
     })
+    # Display-only evidence fill-in, AFTER the tier is fixed above (app/axis_evidence.py).
+    if _axis_evidence.enabled():
+        view["axes"], view["axis_evidence"] = _axis_evidence.overlay(
+            view["axes"], reg.registry_source, reg.name, reg.meta)
     return view
 
 
@@ -336,8 +341,10 @@ def render_page(view: dict) -> str:
         for a in AXES:
             if a not in view["axes"]:
                 continue
+            src = (view.get("axis_evidence") or {}).get(a)
+            src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
             rows.append(f'<tr><td>{_esc(AXIS_TITLES[a])}<div class="help">{_esc(AXIS_HELP[a])}</div></td>'
-                        f'<td class="v">{_esc(label_phrase(a, view["axes"][a]))}</td></tr>')
+                        f'<td class="v">{_esc(label_phrase(a, view["axes"][a]))}{src_html}</td></tr>')
         rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
                      if rows else "")
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"

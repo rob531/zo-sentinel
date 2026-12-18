@@ -205,6 +205,10 @@ from . import public_pages as _public_pages
 app.include_router(_public_pages.router)
 from . import mcp_endpoint as _mcp_endpoint  # public read-only MCP lookup at POST /mcp
 app.include_router(_mcp_endpoint.router)
+from . import privacy_page as _privacy_page  # public privacy notice at /privacy
+app.include_router(_privacy_page.router)
+from . import terms_page as _terms_page  # public terms of use at /terms
+app.include_router(_terms_page.router)
 
 _STATIC = pathlib.Path(__file__).parent / "static"
 

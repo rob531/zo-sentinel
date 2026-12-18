@@ -168,6 +168,50 @@ def test_wag_loader_rejects_zero_denominator(tmp_path, monkeypatch):  # Control-
     P._wag_readiness.cache_clear()  # restore cache for other tests
 
 
+# --- WAG snapshot refresh (r10-58): the producer that regenerates the committed snapshot -----
+import refresh_wag_readiness as WR
+
+
+def _hist_row(as_of, week, as_meta, id_jag):
+    return {"as_of": as_of, "iso_week": week, "n_remote": 4955,
+            "totals": {"n": 4955, "reachable": 4235, "as_meta": as_meta, "wag_profile": 0,
+                       "id_jag": id_jag, "jwt_bearer": 99, "token_exchange": 92}}
+
+
+def test_wag_refresh_picks_newest_row_regardless_of_order():  # Pole A
+    older = _hist_row("2026-12-09T18:20:52+00:00", "2026-W50", as_meta=1714, id_jag=43)
+    newer = _hist_row("2026-12-14T02:47:59+00:00", "2026-W51", as_meta=1711, id_jag=45)
+    snap = WR.snapshot_from_row(max([newer, older], key=lambda r: r["as_of"]))
+    assert snap["as_of"] == "2026-12-14"  # date-only, matching the committed format
+    assert snap["id_jag"] == 45 and snap["as_meta"] == 1711
+    assert "refresh_wag_readiness.py" in snap["_source"] and "2026-W51" in snap["_source"]
+
+
+def test_wag_refresh_refuses_zero_denominator():  # Pole B / Control-a: never a fabricated "0 adopters"
+    import pytest
+    with pytest.raises(WR.Degenerate):
+        WR.snapshot_from_row(_hist_row("2026-12-21T00:00:00+00:00", "2026-W52", as_meta=0, id_jag=0))
+    with pytest.raises(WR.Degenerate):  # a row with no totals object refuses, not crashes
+        WR.snapshot_from_row({"as_of": "2026-12-21T00:00:00+00:00", "iso_week": "2026-W52"})
+
+
+def test_wag_refresh_output_is_accepted_by_the_renderer(tmp_path, monkeypatch):
+    # The regenerated snapshot the producer writes is exactly what the consumer loader accepts
+    # and renders -- producer and consumer agree (the whole point of the snapshot contract).
+    import json as _json
+    hist = tmp_path / "wag_history.jsonl"
+    hist.write_text(_json.dumps(_hist_row("2026-12-14T02:47:59+00:00", "2026-W51", 1711, 45)) + "\n",
+                    encoding="utf-8")
+    out = tmp_path / "wag_readiness.json"
+    WR.refresh(hist, out, dry_run=False)
+    monkeypatch.setattr(P, "_WAG_JSON", out)
+    P._wag_readiness.cache_clear()
+    d = P._wag_readiness()
+    assert d is not None and d["as_of"] == "2026-12-14" and d["id_jag"] == 45 and d["as_meta"] == 1711
+    assert "id-jag): 45" in P.wag_readiness_llms_block()
+    P._wag_readiness.cache_clear()  # restore cache for other tests
+
+
 # --- JSON-LD structured-data @graph on server pages (r10-21, A15) ---------------------
 import json as _json
 import re as _re

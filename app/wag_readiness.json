@@ -1,12 +1,12 @@
 {
-  "as_of": "2026-12-09",
+  "as_of": "2026-12-14",
   "n_remote": 4955,
-  "as_meta": 1714,
+  "as_meta": 1711,
   "wag_profile": 0,
-  "id_jag": 43,
-  "jwt_bearer": 97,
-  "token_exchange": 90,
+  "id_jag": 45,
+  "jwt_bearer": 99,
+  "token_exchange": 92,
   "_note": "Passive, periodic read of remote MCP servers' OAuth authorization-server metadata (RFC 8414 / OIDC) and RFC 9728 protected-resource metadata. No authentication, no token calls. Observed-metadata counts only, never an input to any score, label, badge or feed. No per-tier split and no host names in public copy. Grant-profile counts are against the AS-metadata denominator (as_meta), not n_remote.",
-  "_source": "wag_history.jsonl row 1 (iso_week 2026-W50). Refreshed per weekly ZoProtocolSweepWeekly fire by replacing this snapshot from the latest history row.",
+  "_source": "Regenerated from the latest wag_history.jsonl row (iso_week 2026-W51, as_of 2026-12-14T02:47:59+00:00) by refresh_wag_readiness.py. The weekly ZoProtocolSweepWeekly fire appends the history row; this script maps the latest row into this committed snapshot and is run + PR'd (the weekly auto-invocation into the gated deploy is not yet wired).",
   "_keys": "as_of=sweep date; n_remote=remote MCP hosts read; as_meta=hosts publishing an authorization-server metadata document; wag_profile=draft-carleton Workload Authorization Grant profile; id_jag=draft-ietf-oauth Identity-Assertion JWT Authorization Grant; jwt_bearer=RFC 7523; token_exchange=RFC 8693."
 }

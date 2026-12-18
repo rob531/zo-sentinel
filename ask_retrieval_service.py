@@ -156,6 +156,34 @@ def _like_escape(tok: str) -> str:
     return tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# Ubiquitous "stop needles": generic terms that, as a standalone
+# `snippet ILIKE '%needle%'`, OR-match a large fraction of an MCP-server corpus
+# (measured ~575k of ~625k rows for 'mcp'/'server', FU-1546) and so force the
+# planner into a near-full-table scan (~69s/query over 626k rows). They are
+# dropped from the SQL pre-filter (the WHERE) ONLY -- they remain in match_count
+# ordering AND in score_doc / pool_term_weights (whose idf already down-weights
+# ubiquitous terms), so the top-k RANKING is unchanged; only the set of rows the
+# planner must scan shrinks. Fixed + auditable, like SYNONYMS above; reversible.
+STOP_NEEDLES = frozenset({"mcp", "server", "servers"})
+MIN_PREFILTER_LEN = 3   # a 1-2 char needle ('ai', 'js', '%go%') is equally unselective
+
+
+def _prefilter_needles(needles: List[str], idents: set) -> List[str]:
+    """The SELECTIVE subset of `needles` used for the SQL WHERE pre-filter.
+
+    Drops ubiquitous stop-needles and <MIN_PREFILTER_LEN generic tokens, but
+    ALWAYS keeps identifiers (CVE-..., GHSA-...: highly selective exact ids).
+    Control-(a) degenerate guard: if EVERY needle is a stop/short generic
+    (e.g. the whole query is 'mcp server'), there is no selective anchor -> fall
+    back to the FULL needle set rather than emit an empty WHERE that would
+    return nothing. In that fallback the behaviour is byte-identical to the
+    pre-change full-OR pre-filter, so the worst case is never worse than today."""
+    selective = [n for n in needles
+                 if n in idents
+                 or (len(n) >= MIN_PREFILTER_LEN and n not in STOP_NEEDLES)]
+    return selective or list(needles)
+
+
 def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     """Top-k [{server_id, score, snippet, provenance}] for a query. Bounded:
     scores at most CANDIDATE_LIMIT docs in-process.
@@ -191,11 +219,17 @@ def retrieve(db: Session, query: str, k: int = DEFAULT_K) -> List[dict]:
     if not q_terms and not idents:
         return []
     needles = sorted(set(q_terms) | set(idents))
+    # match_count (ranking) is over ALL needles; the WHERE pre-filter uses only
+    # the SELECTIVE needles so a ubiquitous 'mcp'/'server' no longer drags the
+    # planner across the whole corpus (FU-1546: ~575k/626k rows, ~69s/query).
+    prefilter = _prefilter_needles(needles, set(idents))
     clauses = [AskCorpusDoc.snippet.ilike(f"%{_like_escape(n)}%", escape="\\")
                for n in needles]
     match_count = reduce(operator.add,
                          (case((c, 1), else_=0) for c in clauses))
-    stmt = (select(AskCorpusDoc).where(or_(*clauses))
+    prefilter_clauses = [AskCorpusDoc.snippet.ilike(f"%{_like_escape(n)}%", escape="\\")
+                         for n in prefilter]
+    stmt = (select(AskCorpusDoc).where(or_(*prefilter_clauses))
             .order_by(match_count.desc(), AskCorpusDoc.server_id)
             .limit(CANDIDATE_LIMIT))
     docs = list(db.execute(stmt).scalars())
@@ -310,4 +344,29 @@ if __name__ == "__main__":
     assert pool_term_weights([], [{"name": ["x"]}]) == {}
     assert pool_term_weights(["x"], []) == {}
     assert score_doc(["mcp"], {"name": ["mcp"]}, {}) == score_doc(["mcp"], {"name": ["mcp"]})
+
+    # STOP-NEEDLE PRE-FILTER (FU-1546 recall/latency floor). A ubiquitous
+    # 'mcp'/'server' as an ILIKE needle OR-matches ~575k/626k rows and forces a
+    # ~69s near-full-table scan. The pre-filter must drop such needles from the
+    # WHERE (but keep them in match_count + scoring) and never lose a real target.
+    # Pole B (RED): the full needle set still carries the ubiquitous terms.
+    needles_mix = sorted({"mcp", "server", "weak", "abhiz123"})
+    assert "mcp" in needles_mix and "server" in needles_mix, needles_mix
+    # Pole A (GREEN): the SQL WHERE pre-filter keeps only the SELECTIVE needles.
+    pf = _prefilter_needles(needles_mix, set())
+    assert "mcp" not in pf and "server" not in pf, pf          # stop-needles dropped
+    assert "abhiz123" in pf and "weak" in pf, pf               # selective kept
+    assert _prefilter_needles(sorted({"ai", "weak"}), set()) == ["weak"]  # <3-char dropped
+    # identifiers are ALWAYS kept (a CVE id is the most selective needle there is)
+    assert "cve-2025-49596" in _prefilter_needles(
+        sorted({"mcp", "cve-2025-49596"}), {"cve-2025-49596"})
+    # Control-(a): an all-stop query has no selective anchor -> FULL fallback,
+    # never an empty WHERE (which would return nothing). Byte-identical to today.
+    assert _prefilter_needles(["mcp", "server"], set()) == ["mcp", "server"]
+    # recall-neutral at retrieval: the rare target survives the narrowed WHERE
+    # (its selective token 'abhiz123' keeps it a candidate) and the stop-only
+    # crowd never displaces it -- reuses the s2 corpus from the rarity test.
+    assert retrieve(s2, "abhiz123 server")[0]["server_id"] == "zzz_target"
+    # a purely-ubiquitous query still returns candidates (fallback), not []
+    assert retrieve(s2, "mcp server"), "all-stop query must fall back, not empty"
     print("PASS")

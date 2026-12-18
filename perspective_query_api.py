@@ -34,8 +34,9 @@ from sqlalchemy import and_, case, exists, false, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.db import get_session
-from app.read_surface_guard import RequestDeadline, is_statement_timeout
+from app.db import SessionLocal, get_session
+from app.read_surface_guard import (RequestDeadline, SharedSnapshot,
+                                     is_statement_timeout)
 from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
                                 cached_facets, latest_global_model_version)
@@ -335,6 +336,99 @@ def query_perspective_servers(db: Session, filters: dict, page: int = 1,
     return servers, total, facet_counts
 
 
+# ---------------------------------------------------------------------------
+# FU-1902 / r10-45: per-saved-perspective stale-while-revalidate aggregate cache.
+#
+# query_perspective_servers runs count(*) + the page query + a ~13-statement
+# facet fan-out. Measured read-only on the Fly PG (2026-12-18, EXPLAIN ANALYZE):
+# for the 5 curated saved perspectives the fan-out costs 5-31s (3 of 5 exceed the
+# 12s cumulative RequestDeadline -> the /perspectives HTTP 503), while count(*)
+# is <=1.2s and the page query <=0.2s. `total` and `facet_counts` are
+# PAGE-INVARIANT -- they depend only on the perspective's facet_filters and the
+# serving model_version -- so ONE advisory-lock-elected background worker
+# computes them deadline-free for every saved perspective and persists them via
+# SharedSnapshot/freshness_stats (the FU-667 pattern). The request then reads the
+# warm blob O(1) and runs ONLY the cheap page query live.
+#
+# STRICTLY NON-REGRESSIVE: on a cold or missing snapshot the endpoint falls back
+# to the full live query_perspective_servers path -- byte-for-byte today's
+# behaviour, including a 503 for an oversized view until the first sweep warms.
+# Ad-hoc filter sets are NOT cached (unbounded key space) and keep the live path.
+# The cached counts can lag the serving model by at most one refresh cadence
+# after a (rare, gated) model deploy; the page ROWS are always live and current.
+
+
+def _compute_perspective_aggregates(db: Session) -> dict:
+    """SharedSnapshot compute: {perspective_id: {total, facet_counts, mv}} for
+    every SAVED perspective with a non-empty filter set, computed deadline-free.
+    One perspective failing (e.g. a transient timeout) is skipped, never fatal,
+    so a single bad row can't blank the whole blob -- a skipped id simply falls
+    back to the live path. An empty DB yields an empty map, never a fabricated
+    count (Control-a: degenerate input -> no cached entry, not a false zero)."""
+    from perspective_model import list_perspectives
+    mv = latest_global_model_version(db)
+    bounds = _trust_bounds(db)
+    out: Dict[str, dict] = {}
+    for p in list_perspectives(db):
+        filters = p.facet_filters or {}
+        if not filters:
+            continue  # empty = the global universe, already served from cached_facets
+        try:
+            preds = compile_filters(filters, mv, trust_bounds=bounds)
+            count_q = select(func.count()).select_from(McpServerRegistry)
+            if preds:
+                count_q = count_q.where(and_(*preds))
+            total = int(db.execute(count_q).scalar_one())
+            facet_counts = conditional_facet_counts(db, filters, mv, bounds)
+            out[p.id] = {"total": total, "facet_counts": facet_counts, "mv": mv}
+        except Exception:  # noqa: BLE001 -- skip one perspective, never poison the blob
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            continue
+    return {"perspectives": out, "mv": mv}
+
+
+_PERSPECTIVE_AGG = SharedSnapshot(
+    "perspective_aggregates", _compute_perspective_aggregates, SessionLocal,
+    advisory_lock_key=667004, ttl_seconds=3600, refresh_interval_seconds=1800)
+
+
+def _page_rows(db: Session, filters: dict, page: int, page_size: int) -> List[dict]:
+    """The cheap, page-VARIANT half of query_perspective_servers: compile the
+    filters and fetch ONE page (ORDER BY server_id LIMIT/OFFSET), serialised
+    identically to the full path. Bounded by a RequestDeadline so a page that
+    ever runs long is still a fast honest 503, not a worker-pinning hang."""
+    deadline = RequestDeadline()
+    try:
+        deadline.arm(db)
+        mv = latest_global_model_version(db)
+        bounds = _trust_bounds(db)
+        preds = compile_filters(filters, mv, trust_bounds=bounds)
+        deadline.arm(db)
+        q = select(McpServerRegistry)
+        if preds:
+            q = q.where(and_(*preds))
+        q = (q.order_by(McpServerRegistry.server_id)
+             .limit(page_size).offset(max(0, (page - 1) * page_size)))
+        page_rows = list(db.execute(q).scalars())
+    except OperationalError as e:
+        if is_statement_timeout(e):
+            raise HTTPException(
+                status_code=503,
+                detail=("this perspective is too large to serve right now -- the query "
+                        "exceeded the read budget; retry shortly or narrow the filters"),
+            ) from e
+        raise
+    return [{
+        "server_id": r.server_id, "name": r.name, "url": r.url,
+        "registry_source": r.registry_source, "risk_tier": r.risk_tier,
+        "verdict": r.verdict, "trust_score": r.trust_score,
+        "last_assessed": r.last_assessed.isoformat() if r.last_assessed else None,
+    } for r in page_rows]
+
+
 @router.get("/perspectives/adhoc/servers")
 def adhoc_servers(filters: str = Query("{}", description="facet_filters JSON"),
                   page: int = Query(1, ge=1),
@@ -368,12 +462,24 @@ def perspective_servers(perspective_id: str,
     p = get_perspective(db, perspective_id)
     if p is None:
         raise HTTPException(status_code=404, detail="Perspective not found")
+    filters = p.facet_filters or {}
+    meta = {"id": p.id, "name": p.name, "facet_filters": p.facet_filters}
+    # SWR fast path: a warm per-perspective aggregate lets us skip the heavy
+    # count(*) + facet fan-out and serve only the cheap page query. A cold or
+    # missing snapshot (peek -> None) falls through to the full live path below,
+    # so the endpoint is never worse than it is today.
+    if filters:
+        snap = _PERSPECTIVE_AGG.peek(db)
+        cached = (snap or {}).get("perspectives", {}).get(perspective_id)
+        if cached is not None:
+            servers = _page_rows(db, filters, page, page_size)
+            return {"perspective": meta, "servers": servers,
+                    "total": cached["total"], "page": page,
+                    "page_size": page_size, "facet_counts": cached["facet_counts"]}
     servers, total, facet_counts = query_perspective_servers(
-        db, p.facet_filters or {}, page=page, page_size=page_size)
-    return {"perspective": {"id": p.id, "name": p.name,
-                            "facet_filters": p.facet_filters},
-            "servers": servers, "total": total, "page": page,
-            "page_size": page_size, "facet_counts": facet_counts}
+        db, filters, page=page, page_size=page_size)
+    return {"perspective": meta, "servers": servers, "total": total,
+            "page": page, "page_size": page_size, "facet_counts": facet_counts}
 
 
 if __name__ == "__main__":
@@ -606,5 +712,38 @@ if __name__ == "__main__":
     assert "LOW" not in oracle_all["axis:overall_risk"], oracle_all["axis:overall_risk"]
     assert _as_maps(query_perspective_servers(
         s2, {"risk_tier": ["CRITICAL"]})[2])["axis:overall_risk"] == {"CRITICAL": 2}
+
+    # ---- FU-1902 / r10-45: per-perspective SWR aggregate cache ----
+    # Prove the cache path serves the SAME numbers as the live path and that the
+    # page split is faithful -- the cache must be a pure speed-up, never a change
+    # to what /perspectives/{id}/servers returns.
+    from perspective_model import create_perspective  # noqa: E402
+    p_crit = create_perspective(s2, "Critical", {"risk_tier": ["CRITICAL"]}, "admin")
+    p_empty = create_perspective(s2, "Everything", {}, "admin")
+
+    live_servers, live_total, live_fc = query_perspective_servers(
+        s2, {"risk_tier": ["CRITICAL"]})
+    payload = _compute_perspective_aggregates(s2)
+    # Pole A (GREEN): the cached aggregate equals the live aggregate, exactly.
+    entry = payload["perspectives"][p_crit.id]
+    assert entry["total"] == live_total, (entry["total"], live_total)
+    assert entry["facet_counts"] == live_fc, "cached facet_counts must equal live"
+    # the page split returns byte-identical server dicts to the full path.
+    assert _page_rows(s2, {"risk_tier": ["CRITICAL"]}, 1, 25) == live_servers, \
+        "page-only rows must equal the full path's servers"
+    # Control-a: an EMPTY-filter perspective is the global universe -> it is NOT
+    # cached per-perspective (no fabricated entry), and an empty DB yields an
+    # empty map, never a false zero-count row.
+    assert p_empty.id not in payload["perspectives"], "empty-filter perspective must not be cached"
+    eng3 = create_engine("sqlite://")
+    Base.metadata.create_all(eng3)
+    s3 = sessionmaker(bind=eng3)()
+    assert _compute_perspective_aggregates(s3)["perspectives"] == {}, \
+        "Control-a: empty DB must cache no perspective aggregate"
+    # Pole B (RED): a cache that dropped the filter (served the global universe as
+    # the perspective's total) would NOT match -- prove the equality discriminates.
+    global_total = int(s2.execute(select(func.count()).select_from(R)).scalar_one())
+    assert global_total != live_total, \
+        "Pole B: the curated total must differ from the unfiltered universe"
 
     print("PASS")

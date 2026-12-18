@@ -338,6 +338,21 @@ class SharedSnapshot:
         out["computed_at"] = ca.isoformat()
         return out
 
+    def peek(self, db: Session) -> Optional[dict]:
+        """Read the persisted payload O(1), or None when it has not been
+        computed yet. Unlike get(), NEVER raises and NEVER 503s -- for callers
+        that FALL BACK to a live compute path on a cold/missing snapshot instead
+        of surfacing a warming 503 (keeps a route non-regressive: cold behaves
+        exactly as it did before the snapshot existed). Lazy-kicks the refresher
+        so a never-warmed surface starts warming on first peek."""
+        if self._thread is None or not self._thread.is_alive():
+            self.start()
+        try:
+            row = self._read_row(db)
+        except Exception:  # noqa: BLE001 -- a best-effort peek must never break its caller
+            return None
+        return row.payload if row is not None else None
+
 
 if __name__ == "__main__":
     # Self-test: sqlite no-op + timeout classification (no Postgres needed).
@@ -513,5 +528,12 @@ if __name__ == "__main__":
     except HTTPException as he:
         boomed = he.status_code == 503 and "db blip" in he.detail
     assert boomed, "a never-succeeded snapshot must 503 and surface the error"
+
+    # peek(): Pole A (warm) returns the payload WITHOUT the staleness envelope;
+    # Pole B (never-warmed) returns None and never raises -- the contract a
+    # fall-back-to-live caller relies on. snap2's compute always raises, so it
+    # can never write a row -> its peek is deterministically None (no daemon race).
+    assert snap.peek(TS2()) == {"scores_rows": 42}, snap.peek(TS2())
+    assert snap2.peek(TS2()) is None, "never-warmed snapshot peek must be None, never 503"
 
     print("PASS")

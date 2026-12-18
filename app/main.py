@@ -87,6 +87,20 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "facets periodic refresher not started; route will lazy-compute", exc_info=True
         )
+    # FU-1902: warm the per-saved-perspective aggregate cache on boot so curated
+    # Perspectives (whose facet fan-out can exceed the request read budget -> 503)
+    # serve from the precomputed snapshot. One elected worker computes fleet-wide
+    # (advisory lock); the route peeks O(1) and falls back to the live path on a
+    # cold snapshot. BEST-EFFORT: never blocks boot, and peek() lazy-starts it too.
+    try:
+        from perspective_query_api import _PERSPECTIVE_AGG
+
+        _PERSPECTIVE_AGG.start()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "perspective aggregate refresher not started; route will fall back to live",
+            exc_info=True,
+        )
     # Auto-invite real people from the Clerk waitlist (prod runs sign_up_mode=
     # waitlist and nobody was pressing Invite). Free Backend API only; filters
     # junk and caps per run. One worker per machine via a file lock. Disable

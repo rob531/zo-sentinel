@@ -82,7 +82,10 @@ def _latest_row(history_path: Path) -> dict:
     if not rows:
         raise Degenerate("no well-formed history rows")
     # One row per iso_week in canonical files; pick the newest by as_of regardless of order.
-    return max(rows, key=lambda r: str(r.get("as_of")))
+    # Break an as_of tie in favour of the later-appended row (append index), so a duplicated
+    # timestamp never silently returns the stale first copy.
+    _, row = max(enumerate(rows), key=lambda t: (str(t[1].get("as_of")), t[0]))
+    return row
 
 
 def snapshot_from_row(row: dict) -> dict:
@@ -101,9 +104,19 @@ def snapshot_from_row(row: dict) -> dict:
     n_remote = row.get("n_remote")
     if n_remote is None:
         n_remote = totals.get("n")
+
+    def _count(v):
+        # bool is an int subclass: int(True)==1 would silently launder a boolean into a count.
+        if isinstance(v, bool):
+            raise Degenerate(f"boolean where a count was expected: {v!r}")
+        iv = int(v)  # TypeError/ValueError (None/str) -> caught and reclassed as Degenerate below
+        if iv < 0:
+            raise Degenerate(f"negative count: {iv}")
+        return iv
+
     try:
-        n_remote = int(n_remote)
-        counts = {k: int(totals[k]) for k in _COUNT_KEYS}
+        n_remote = _count(n_remote)
+        counts = {k: _count(totals[k]) for k in _COUNT_KEYS}
     except (KeyError, TypeError, ValueError) as ex:
         raise Degenerate(f"row missing/invalid count field: {ex}")
 
@@ -231,6 +244,26 @@ def selftest() -> int:
             snapshot_from_row(_latest_row(notot)); check("C row without totals refused", False)
         except Degenerate:
             check("C row without totals refused", True)
+
+        # ---- Control (Argon r10-58 nit): a boolean / negative count is NOT laundered into a snapshot ----
+        try:
+            snapshot_from_row(row("2026-12-14T00:00:00+00:00", "2026-W51", as_meta=True))
+            check("C boolean count refused", False)
+        except Degenerate:
+            check("C boolean count refused", True)
+        try:
+            snapshot_from_row(row("2026-12-14T00:00:00+00:00", "2026-W51", as_meta=1711, id_jag=-3))
+            check("C negative count refused", False)
+        except Degenerate:
+            check("C negative count refused", True)
+
+        # ---- tie-break: same as_of, later-appended row wins (not the stale first copy) ----
+        tie = tmp / "tie.jsonl"
+        tie.write_text("\n".join(json.dumps(r) for r in [
+            row("2026-12-14T00:00:00+00:00", "2026-W51", as_meta=1, id_jag=11),
+            row("2026-12-14T00:00:00+00:00", "2026-W51", as_meta=2, id_jag=22),
+        ]) + "\n", encoding="utf-8")
+        check("tie-break keeps later-appended row", _latest_row(tie)["totals"]["id_jag"] == 22)
 
         # ---- dry-run writes nothing ----
         dr = tmp / "dryrun.json"

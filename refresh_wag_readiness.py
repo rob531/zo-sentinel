@@ -95,6 +95,8 @@ def _latest_row(history_path: Path, now: Optional[datetime] = None) -> dict:
     ``now``, are skipped (reported on stderr) rather than allowed to win.
     """
     now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:  # a naive `now` would TypeError against the aware row times
+        now = now.replace(tzinfo=timezone.utc)
     try:
         text = history_path.read_text(encoding="utf-8")
     except OSError as ex:
@@ -139,9 +141,13 @@ def snapshot_from_row(row: dict) -> dict:
     as_of_full = str(row.get("as_of") or "").strip()
     if not as_of_full:
         raise Degenerate("row has no as_of")
-    if _parse_as_of(as_of_full) is None:
+    parsed = _parse_as_of(as_of_full)
+    if parsed is None:
         raise Degenerate(f"row as_of is not an ISO-8601 timestamp: {as_of_full!r}")
-    as_of = as_of_full.split("T", 1)[0]  # date-only, matching the committed snapshot format
+    # Canonical UTC date (YYYY-MM-DD), matching the committed snapshot format. Derived from the
+    # parsed time, not by splitting the raw string, so a space-separated / compact ISO form or a
+    # cross-midnight offset can never leak a non-date or a local date (Argon r10-70 nit 1).
+    as_of = parsed.date().isoformat()
 
     n_remote = row.get("n_remote")
     if n_remote is None:
@@ -337,6 +343,11 @@ def selftest() -> int:
             snapshot_from_row(row("unknown", "2026-W52", as_meta=1711)); check("D direct unparseable as_of refused", False)
         except Degenerate:
             check("D direct unparseable as_of refused", True)
+
+        check("D space-separated / offset as_of emits canonical UTC date",
+              snapshot_from_row(row("2026-12-14 22:00:00-05:00", "2026-W51", as_meta=1711))["as_of"] == "2026-12-15")
+        check("D naive `now` accepted (read as UTC), no TypeError",
+              _latest_row(near, now=datetime(2026, 12, 20, 20, 0))["totals"]["id_jag"] == 46)
 
         # ---- dry-run writes nothing ----
         dr = tmp / "dryrun.json"

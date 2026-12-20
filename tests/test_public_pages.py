@@ -91,6 +91,24 @@ def test_routes_mounted():
     assert c.get("/s/bad id!").status_code == 404
 
 
+def test_sitemap_lists_static_pages():
+    # The home page and /dispute were in no sitemap; only /s/<id> shards were listed.
+    idx = P.sitemap_index().body.decode()
+    assert "/sitemaps/pages.xml" in idx and "/sitemaps/0.xml" in idx
+    body = P.sitemap_pages().body.decode()
+    o = P._origin()
+    assert f"<loc>{o}/</loc>" in body and f"<loc>{o}/dispute</loc>" in body
+    assert "/docs" not in body  # Swagger UI is API tooling, not a page to index
+
+
+def test_sitemap_pages_route_wins_over_shard_route():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from app.main import app
+    r = TestClient(app).get("/sitemaps/pages.xml")
+    assert r.status_code == 200 and "<urlset" in r.text and "/dispute</loc>" in r.text
+
+
 def test_sql_held_back_pattern_matches_python():
     # The SQL pattern must name every alternative the Python one does.
     for word in ("x402", "ap2", "agent payments", "universal commerce protocol", "ucp",

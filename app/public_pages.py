@@ -653,13 +653,29 @@ def _sitemap_ids(shard: str) -> Optional[list]:
     return (_SITEMAP["shards"] or {}).get(shard) if _SITEMAP["shards"] is not None else None
 
 
+# The site's own indexable HTML pages: served as HTML, no noindex, not API tooling
+# (/docs is Swagger UI, so it stays out).
+STATIC_PAGES = ("/", "/dispute")
+
+
 @router.get("/sitemap.xml", include_in_schema=False)
 def sitemap_index():
     o = _origin()
-    parts = "".join(f"<sitemap><loc>{o}/sitemaps/{s}.xml</loc></sitemap>" for s in SHARDS)
+    parts = f"<sitemap><loc>{o}/sitemaps/pages.xml</loc></sitemap>" + "".join(
+        f"<sitemap><loc>{o}/sitemaps/{s}.xml</loc></sitemap>" for s in SHARDS)
     xml = ('<?xml version="1.0" encoding="UTF-8"?>'
            '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
            f'{parts}</sitemapindex>')
+    return Response(xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
+
+
+# Declared before /sitemaps/{shard}.xml so "pages" never reaches the shard route. No DB read.
+@router.get("/sitemaps/pages.xml", include_in_schema=False)
+def sitemap_pages():
+    o = _origin()
+    urls = "".join(f"<url><loc>{o}{_esc(p)}</loc></url>" for p in STATIC_PAGES)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
     return Response(xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
 
 

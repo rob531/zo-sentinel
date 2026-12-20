@@ -35,7 +35,9 @@ import argparse
 import json
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 # The committed snapshot the app renders from. Resolved __file__-relative so the
 # script works from a Tower checkout or a Windows worktree without a hardcoded root.
@@ -58,12 +60,41 @@ _KEYS = ("as_of=sweep date; n_remote=remote MCP hosts read; as_meta=hosts publis
 _COUNT_KEYS = ("as_meta", "wag_profile", "id_jag", "jwt_bearer", "token_exchange")
 
 
+# A history row dated further than this into the future is clock skew or a typo, never a real
+# sweep. Without this bound one such row would win "latest" FOREVER (every honest later row
+# compares older), silently freezing the public snapshot again -- the exact r10-58 failure.
+MAX_FUTURE_SKEW = timedelta(hours=36)
+
+
 class Degenerate(Exception):
     """A history input that must NOT produce a snapshot (Control-a: refuse, never fabricate)."""
 
 
-def _latest_row(history_path: Path) -> dict:
-    """Return the most recent well-formed row (max as_of), or raise Degenerate."""
+def _parse_as_of(value) -> Optional[datetime]:
+    """Parse an ISO-8601 as_of to an aware UTC datetime, or None if it is not a real timestamp.
+
+    Ordering must be chronological, not lexicographic: as a raw string "unknown" sorts after
+    every "2026-..." date and would be selected as the newest row and published verbatim.
+    A naive timestamp (no offset) is read as UTC, the sweep's own convention.
+    """
+    if isinstance(value, bool) or not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _latest_row(history_path: Path, now: Optional[datetime] = None) -> dict:
+    """Return the most recent well-formed row (max parsed as_of), or raise Degenerate.
+
+    Rows whose as_of is not a parseable timestamp, or lies more than MAX_FUTURE_SKEW past
+    ``now``, are skipped (reported on stderr) rather than allowed to win.
+    """
+    now = now or datetime.now(timezone.utc)
     try:
         text = history_path.read_text(encoding="utf-8")
     except OSError as ex:
@@ -77,14 +108,23 @@ def _latest_row(history_path: Path) -> dict:
             r = json.loads(line)
         except ValueError:
             continue  # skip a corrupt line rather than crash; a run with zero good rows still refuses
-        if isinstance(r, dict) and r.get("as_of"):
-            rows.append(r)
+        if not (isinstance(r, dict) and r.get("as_of")):
+            continue
+        dt = _parse_as_of(r.get("as_of"))
+        if dt is None:
+            print(f"skipping history row with unparseable as_of: {r.get('as_of')!r}", file=sys.stderr)
+            continue
+        if dt > now + MAX_FUTURE_SKEW:
+            print(f"skipping future-dated history row as_of={r.get('as_of')!r} (now {now.isoformat()})",
+                  file=sys.stderr)
+            continue
+        rows.append((dt, r))
     if not rows:
         raise Degenerate("no well-formed history rows")
-    # One row per iso_week in canonical files; pick the newest by as_of regardless of order.
-    # Break an as_of tie in favour of the later-appended row (append index), so a duplicated
-    # timestamp never silently returns the stale first copy.
-    _, row = max(enumerate(rows), key=lambda t: (str(t[1].get("as_of")), t[0]))
+    # One row per iso_week in canonical files; pick the newest by parsed as_of regardless of
+    # order. Break an as_of tie in favour of the later-appended row (append index), so a
+    # duplicated timestamp never silently returns the stale first copy.
+    _, (_, row) = max(enumerate(rows), key=lambda t: (t[1][0], t[0]))
     return row
 
 
@@ -99,6 +139,8 @@ def snapshot_from_row(row: dict) -> dict:
     as_of_full = str(row.get("as_of") or "").strip()
     if not as_of_full:
         raise Degenerate("row has no as_of")
+    if _parse_as_of(as_of_full) is None:
+        raise Degenerate(f"row as_of is not an ISO-8601 timestamp: {as_of_full!r}")
     as_of = as_of_full.split("T", 1)[0]  # date-only, matching the committed snapshot format
 
     n_remote = row.get("n_remote")
@@ -264,6 +306,37 @@ def selftest() -> int:
             row("2026-12-14T00:00:00+00:00", "2026-W51", as_meta=2, id_jag=22),
         ]) + "\n", encoding="utf-8")
         check("tie-break keeps later-appended row", _latest_row(tie)["totals"]["id_jag"] == 22)
+
+        # ---- Control (r10-70): as_of must order CHRONOLOGICALLY and be a real, non-future time ----
+        def hist_of(name, rows_):
+            f = tmp / name
+            f.write_text("\n".join(json.dumps(r) for r in rows_) + "\n", encoding="utf-8")
+            return f
+        good = row("2026-12-14T02:47:59+00:00", "2026-W51", as_meta=1711, id_jag=45)
+        fixed_now = datetime(2026, 12, 20, 20, 0, tzinfo=timezone.utc)
+        g = hist_of("garbage.jsonl", [good, row("unknown", "2026-W52", as_meta=1711, id_jag=999)])
+        check("D garbage as_of skipped (would sort after every date as a string)",
+              _latest_row(g, now=fixed_now)["totals"]["id_jag"] == 45)
+        fut = hist_of("future.jsonl", [good, row("2099-01-01T00:00:00+00:00", "2099-W01", as_meta=1711, id_jag=777)])
+        check("D far-future as_of skipped (would freeze 'latest' forever)",
+              _latest_row(fut, now=fixed_now)["totals"]["id_jag"] == 45)
+        near = hist_of("near.jsonl", [good, row("2026-12-21T02:00:00+00:00", "2026-W52", as_meta=1711, id_jag=46)])
+        check("D within-skew next-week row still accepted (no over-rejection)",
+              _latest_row(near, now=fixed_now)["totals"]["id_jag"] == 46)
+        # offsets: 2026-12-14T01:00-05:00 == 06:00Z is LATER than 02:47Z, though it sorts EARLIER as a string
+        off = hist_of("offset.jsonl", [good, row("2026-12-14T01:00:00-05:00", "2026-W51", as_meta=1711, id_jag=50)])
+        check("D mixed UTC offsets ordered by real time, not string",
+              _latest_row(off, now=fixed_now)["totals"]["id_jag"] == 50)
+        onlybad = hist_of("onlybad.jsonl", [row("unknown", "2026-W52", as_meta=1711),
+                                            row("2099-01-01T00:00:00+00:00", "2099-W01", as_meta=1711)])
+        try:
+            _latest_row(onlybad, now=fixed_now); check("D only-bad-timestamp history refused", False)
+        except Degenerate:
+            check("D only-bad-timestamp history refused", True)
+        try:
+            snapshot_from_row(row("unknown", "2026-W52", as_meta=1711)); check("D direct unparseable as_of refused", False)
+        except Degenerate:
+            check("D direct unparseable as_of refused", True)
 
         # ---- dry-run writes nothing ----
         dr = tmp / "dryrun.json"

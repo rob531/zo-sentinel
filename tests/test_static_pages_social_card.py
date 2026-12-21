@@ -22,15 +22,19 @@ from app.public_pages import STATIC_PAGES  # noqa: E402
 ORIGIN = "https://ai-assaymark.ai"
 _REQUIRED = (
     ("property", "og:type"),
+    ("property", "og:site_name"),
     ("property", "og:title"),
     ("property", "og:description"),
     ("property", "og:url"),
     ("property", "og:image"),
+    ("property", "og:image:width"),
+    ("property", "og:image:height"),
     ("property", "og:image:alt"),
     ("name", "twitter:card"),
     ("name", "twitter:title"),
     ("name", "twitter:description"),
     ("name", "twitter:image"),
+    ("name", "twitter:image:alt"),
 )
 
 

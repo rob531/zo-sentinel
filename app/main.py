@@ -184,6 +184,47 @@ class HeadRequestMiddleware:
 app.add_middleware(HeadRequestMiddleware)
 
 
+class ForwardedProtoUpgradeMiddleware:
+    """Stop redirects built from the request URL from downgrading https to http (r11-09).
+
+    Fly terminates TLS and forwards plain HTTP to the machine. gunicorn's
+    UvicornWorker trusts X-Forwarded-Proto only from 127.0.0.1, and Fly's proxy
+    connects from its private network, so every request reached the app with
+    scope["scheme"] == "http". Starlette's trailing-slash redirect builds its
+    Location from that scope. Measured 2026-12-21 on prod:
+    GET https://ai-assaymark.ai/badge -> 307 Location: http://ai-assaymark.ai/badge/
+    (also /s, /scan/, /dispute/), i.e. a cleartext hop and an extra 301 back.
+
+    Scope of the fix (trust boundary): it ONLY upgrades the scheme, http -> https
+    (ws -> wss), and only when the first X-Forwarded-Proto token is exactly
+    "https". It never downgrades and never touches client/host, so the client IP
+    stays anchored on Fly-Client-IP (public_pages) rather than on a
+    client-controllable X-Forwarded-For, which a blanket
+    --forwarded-allow-ips='*' would have changed. A spoofed header can only make a
+    redirect point at https, which force_https serves anyway. No header, an empty
+    one, or any other value leaves the scheme unchanged (no inference).
+    """
+
+    _UPGRADE = {"http": "https", "ws": "wss"}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") in ("http", "websocket") and scope.get("scheme") in self._UPGRADE:
+            proto = b""
+            for k, v in scope.get("headers") or ():
+                if k == b"x-forwarded-proto":
+                    proto = v
+                    break
+            if proto.split(b",")[0].strip().lower() == b"https":
+                scope = dict(scope, scheme=self._UPGRADE[scope["scheme"]])
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ForwardedProtoUpgradeMiddleware)
+
+
 # --- Browser 404 page (r10-89) ----------------------------------------------
 # A person who follows a stale link or mistypes a URL got FastAPI's raw
 # `{"detail":"Not Found"}` JSON, with no way back to the site. This serves a

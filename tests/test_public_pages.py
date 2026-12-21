@@ -134,7 +134,7 @@ def test_every_listed_static_page_is_served_indexable_html():
         r = c.get(p, follow_redirects=False)
         assert r.status_code == 200, p
         assert "text/html" in r.headers.get("content-type", ""), p
-        assert "noindex" not in r.text.lower() and "noindex" not in r.headers.get("x-robots-tag", ""), p
+        assert "noindex" not in r.text.lower() and "noindex" not in r.headers.get("x-robots-tag", "").lower(), p
 
 
 def test_sql_held_back_pattern_matches_python():

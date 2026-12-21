@@ -12,11 +12,16 @@ c = TestClient(app)  # TestClient speaks plain http, like Fly's proxy -> machine
 HTTPS = {"x-forwarded-proto": "https"}
 
 
-@pytest.mark.parametrize("path,target", [("/scan/", "/scan"), ("/dispute/", "/dispute")])
+@pytest.mark.parametrize("path,target", [("/scan/", "/scan"), ("/dispute/", "/dispute"),
+                                         ("/badge", "/badge/")])  # /badge = the measured prod case
 def test_slash_redirect_behind_tls_proxy_stays_https(path, target):  # Pole A
     r = c.get(path, headers=HTTPS, follow_redirects=False)
     assert r.status_code in (307, 308)
     assert r.headers["location"] == f"https://testserver{target}"
+
+def test_head_slash_redirect_also_stays_https():  # sits outside HeadRequestMiddleware
+    r = c.head("/scan/", headers=HTTPS, follow_redirects=False)
+    assert r.status_code in (307, 308) and r.headers["location"] == "https://testserver/scan"
 
 
 @pytest.mark.parametrize("headers", [{}, {"x-forwarded-proto": ""}, {"x-forwarded-proto": "http"},

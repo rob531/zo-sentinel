@@ -127,6 +127,12 @@ async def chat_completions(request: ChatCompletionRequest):
                             detail=f"ladder exception: {type(e).__name__}: {e}")
 
     if not result.success or (not result.text and not result.tool_calls):
+        try:
+            _shadow_corpus.capture_ladder_failure(
+                prompt=prompt, tier=_base_model, directive_id=_directive_id,
+                error=result.error, attempts=result.attempts)
+        except Exception:
+            pass  # capture must never change the shim's answer
         raise HTTPException(
             status_code=502,
             detail=f"ladder exhausted: {result.error or 'no text'} | "
@@ -152,6 +158,10 @@ async def chat_completions(request: ChatCompletionRequest):
             finish_reason=finish_reason,
             tier=_base_model,  # Goose sends the ladder tier as the model id
             directive_id=_directive_id,  # rode in on "<tier>#<id>"; NULL until goose_runner encodes it
+            tool_calls=result.tool_calls,
+            backend=getattr(result, "backend", None),
+            latency_ms=getattr(result, "latency_ms", None),
+            attempts=getattr(result, "attempts", None),
         )
     except Exception:
         pass  # defense-in-depth: the helper already swallows everything

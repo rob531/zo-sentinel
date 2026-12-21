@@ -198,7 +198,8 @@ app.add_middleware(HeadRequestMiddleware)
 # Status stays 404 and the page is noindex, so crawlers never index it.
 # Matched on whole path segments: "/mcp" covers /mcp and /mcp/..., never /mcpx.
 _JSON_404_PREFIXES = ("/api", "/mcp", "/v1", "/rbac", "/auth", "/spine", "/static",
-                      "/webhooks", "/.well-known")
+                      "/webhooks", "/.well-known", "/probes", "/registry", "/disputes",
+                      "/entity", "/search")
 
 
 def _accepts_html(accept: str) -> bool:
@@ -227,7 +228,7 @@ _NOT_FOUND_HTML = (
     "padding:0 1rem;line-height:1.5}a{color:inherit}</style></head><body><main>"
     '<a class="brand" href="/">AssayMark</a><h1>Page not found</h1>'
     "<p>There is no page at this address. It may have moved, or the link may be mistyped.</p>"
-    '<ul><li><a href="/">Home</a></li><li><a href="/explore">Explore MCP servers</a></li>'
+    '<ul><li><a href="/">Home</a></li><li><a href="/scan">Scan an agent protocol server</a></li>'
     '<li><a href="/dispute">Dispute or correct a listing</a></li></ul>'
     "</main></body></html>"
 )

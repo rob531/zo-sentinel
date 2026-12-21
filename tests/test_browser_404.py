@@ -14,7 +14,7 @@ def test_browser_on_unknown_path_gets_html_404():  # Pole A
     r = c.get("/no-such-page-r10-89", headers=BROWSER, follow_redirects=False)
     assert r.status_code == 404
     assert r.headers["content-type"].startswith("text/html")
-    assert "Page not found" in r.text and 'href="/"' in r.text
+    assert "Page not found" in r.text and 'href="/"' in r.text and 'href="/explore"' not in r.text
     assert 'content="noindex"' in r.text and r.headers.get("x-robots-tag") == "noindex"
 
 
@@ -46,7 +46,7 @@ def test_prefix_match_is_by_segment():  # red-team nit 2: /mcpx is not /mcp
 
 @pytest.mark.parametrize("path", ["/api/no-such-endpoint", "/mcp/nope", "/auth/nope",
                                   "/rbac/nope", "/webhooks/nope", "/static/nope.css",
-                                  "/.well-known/nope", "/api", "/mcp"])
+                                  "/.well-known/nope", "/api", "/mcp", "/probes/nope", "/registry/x/y"])
 def test_api_prefixes_keep_json_even_for_browsers(path):
     r = c.get(path, headers=BROWSER)
     assert r.status_code in (404, 405)

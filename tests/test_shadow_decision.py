@@ -50,6 +50,7 @@ sys.modules["shadow_decision"] = shadow_decision
 _spec.loader.exec_module(shadow_decision)
 
 _REAL_LIVE_PROD_SHA = shadow_decision._live_prod_sha
+_REAL_SELF_FIRE_ACTIVE = shadow_decision._delegated_self_fire_active
 
 SHA_CAND = "ae71dafd1295ce03463a520f38678edb8a78a3a3"
 SHA_LIVE = "7fc39201d8aea5f50017bf893843694e5a77f7f1"
@@ -67,7 +68,26 @@ def _isolated_store(tmp_path, monkeypatch):
         "_live_prod_sha",
         lambda: pytest.fail("test did not stub the prod probe"),
     )
+    # Never read the host's live authority.json either.  The self-fire guard
+    # reads D:\zo\Zocomputer Agents\authority.json; on a host where
+    # delegated.prod_deploy_fire.granted=True every --fired-sha reconcile is
+    # REFUSED, so 14 tests went red on the Tower while staying green on CI
+    # (no such file -> unreadable -> inactive).  Default to "no delegated
+    # grant"; the guard's own tests below set it explicitly.
+    monkeypatch.setattr(
+        shadow_decision,
+        "_delegated_self_fire_active",
+        lambda: (False, "test stub: no delegated grant"),
+    )
     yield
+
+
+def _self_fire(monkeypatch, active):
+    monkeypatch.setattr(
+        shadow_decision,
+        "_delegated_self_fire_active",
+        lambda: (active, "test stub: granted=%s" % active),
+    )
 
 
 def _prod_serving(monkeypatch, sha, err=""):
@@ -869,3 +889,84 @@ def test_an_explicit_blocked_row_is_excluded_even_when_marked_a_prediction():
                 "blocked_by": "x", "would_fire": False, "human_fired": False,
                 "post_hoc": False, "restages": 1})
     assert shadow_decision._counted(_read_store()[0]) is False
+
+
+# --------------------------------------------------------------------------
+# the delegated self-fire guard (reconcile-must-refuse-delegated-self-fire)
+# -- previously untested; the suite only exercised it by accident, through
+# the host's live authority.json.
+# --------------------------------------------------------------------------
+
+def test_delegated_self_fire_refuses_fired_sha_and_leaves_it_pending(monkeypatch, capsys):
+    _prod_serving(monkeypatch, SHA_LIVE)
+    _self_fire(monkeypatch, True)
+    shadow_decision.record(_rec_args_full(sha=SHA_CAND, would_fire="yes"))
+    capsys.readouterr()
+    assert shadow_decision.reconcile(_reconcile_args(fired_sha=SHA_CAND)) == 2
+    assert "DELEGATED self-fire" in capsys.readouterr().err
+    (rec,) = _read_store()
+    assert rec["outcome"] == "pending"
+    out = _status_dict(capsys)
+    assert out["agreements"] == 0
+
+
+def test_delegated_self_fire_admits_an_attended_human_fire(monkeypatch):
+    _prod_serving(monkeypatch, SHA_LIVE)
+    _self_fire(monkeypatch, True)
+    shadow_decision.record(_rec_args_full(sha=SHA_CAND, would_fire="yes"))
+    a = _reconcile_args(fired_sha=SHA_CAND)
+    a.fired_by = "human"
+    assert shadow_decision.reconcile(a) == 0
+    (rec,) = _read_store()
+    assert rec["outcome"] != "pending"
+
+
+def test_held_sha_is_not_subject_to_the_self_fire_guard(monkeypatch):
+    _prod_serving(monkeypatch, SHA_LIVE)
+    _self_fire(monkeypatch, True)
+    shadow_decision.record(_rec_args_full(sha=SHA_CAND, would_fire="yes"))
+    # task=FIRE vs human=HOLD is a disagreement (rc=1), but it is RECORDED --
+    # never the guard's rc=2 refusal.  A hold is not a self-fire.
+    assert shadow_decision.reconcile(
+        _reconcile_args(held_sha=SHA_CAND, evidence="observed decline")) == 1
+    (rec,) = _read_store()
+    assert rec["outcome"] != "pending"
+
+
+def test_superseded_sha_is_not_subject_to_the_self_fire_guard(monkeypatch):
+    _prod_serving(monkeypatch, SHA_LIVE)
+    _self_fire(monkeypatch, True)
+    shadow_decision.record(_rec_args_full(sha=SHA_CAND, would_fire="yes"))
+    assert shadow_decision.reconcile(_reconcile_args(
+        superseded_sha=SHA_CAND, superseded_by=SHA_OTHER)) != 2
+    (rec,) = _read_store()
+    assert rec["outcome"] != "pending"
+
+
+def _authority_file(monkeypatch, tmp_path, text):
+    """Route ONLY the authority.json open to a tmp file; the real parser runs."""
+    import builtins
+    f = tmp_path / "authority.json"
+    if text is not None:
+        f.write_text(text, encoding="utf-8")
+    real_open = builtins.open
+
+    def fake_open(path, *a, **kw):
+        if str(path).endswith("authority.json"):
+            return real_open(str(f), *a, **kw)
+        return real_open(path, *a, **kw)
+    monkeypatch.setattr(builtins, "open", fake_open)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('{"delegated": {"prod_deploy_fire": {"granted": true}}}', True),
+    ('{"delegated": {"prod_deploy_fire": {"granted": false}}}', False),
+    ('{"delegated": {}}', False),
+    ('{not json', False),          # unreadable -> NOT active (R6)
+    (None, False),                 # file absent (the CI case)
+])
+def test_self_fire_parser_reads_only_the_grant(monkeypatch, tmp_path, text, expected):
+    _authority_file(monkeypatch, tmp_path, text)
+    active, basis = _REAL_SELF_FIRE_ACTIVE()
+    assert active is expected
+    assert basis

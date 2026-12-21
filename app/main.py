@@ -10,7 +10,9 @@ import logging
 import pathlib
 import threading
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler as _default_http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -35,7 +37,7 @@ async def lifespan(app: FastAPI):
         init_db()
     # Start attestation_refresher in a background thread so it does not block
     # uvicorn startup.  The daemon heartbeats to service_health every <=60 s
-    # (PRODUCT_SPEC §6) and the loop is inside run(), not here.
+    # (PRODUCT_SPEC Â§6) and the loop is inside run(), not here.
     #
     # BEST-EFFORT, NEVER FATAL. This module is a host-side daemon and is not in
     # the Dockerfile COPY list, so `import attestation_refresher` raises
@@ -180,6 +182,54 @@ class HeadRequestMiddleware:
 # Registered above the router so it rewrites HEAD -> GET before CORS/mcp-CORS and
 # routing run, so every GET route answers HEAD without opting in route by route.
 app.add_middleware(HeadRequestMiddleware)
+
+
+# --- Browser 404 page (r10-89) ----------------------------------------------
+# A person who follows a stale link or mistypes a URL got FastAPI's raw
+# `{"detail":"Not Found"}` JSON, with no way back to the site. This serves a
+# small HTML page instead, but ONLY when all of these hold, so no API contract
+# moves:
+#   * the router matched NO route (scope has no "endpoint"); a 404 a handler
+#     raised itself (unknown server id, missing record) keeps its own body;
+#   * the method is GET (HEAD arrives here as GET via HeadRequestMiddleware);
+#   * the client explicitly accepts text/html (browsers do; curl, fetch(),
+#     SDKs and MCP clients send */* or application/json and keep JSON);
+#   * the path is not an API/machine prefix.
+# Status stays 404 and the page is noindex, so crawlers never index it.
+_JSON_404_PREFIXES = ("/api/", "/mcp", "/v1/", "/rbac/", "/auth/", "/spine/", "/static/",
+                      "/webhooks/")
+
+_NOT_FOUND_HTML = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<meta name="robots" content="noindex"><title>Page not found: AssayMark</title>'
+    '<link rel="stylesheet" href="/static/tokens.css">'
+    "<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;"
+    "padding:0 1rem;line-height:1.5}a{color:inherit}</style></head><body><main>"
+    '<a class="brand" href="/">AssayMark</a><h1>Page not found</h1>'
+    "<p>There is no page at this address. It may have moved, or the link may be mistyped.</p>"
+    '<ul><li><a href="/">Home</a></li><li><a href="/explore">Explore MCP servers</a></li>'
+    '<li><a href="/dispute">Dispute or correct a listing</a></li></ul>'
+    "</main></body></html>"
+)
+
+
+def _wants_html_404(request: Request) -> bool:
+    if request.method != "GET" or request.scope.get("endpoint") is not None:
+        return False
+    path = request.url.path
+    if any(path == p.rstrip("/") or path.startswith(p) for p in _JSON_404_PREFIXES):
+        return False
+    accept = request.headers.get("accept", "").lower()
+    return "text/html" in accept
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_with_browser_404(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404 and _wants_html_404(request):
+        return HTMLResponse(_NOT_FOUND_HTML, status_code=404,
+                            headers={"X-Robots-Tag": "noindex", "Cache-Control": "no-store"})
+    return await _default_http_exception_handler(request, exc)
 
 
 @app.get("/health")

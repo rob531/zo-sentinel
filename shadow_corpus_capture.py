@@ -46,6 +46,7 @@ CAPTURE_FLAG = "SHADOW_CORPUS_CAPTURE"
 # --- output paths (best-effort; dirs created lazily, failures swallowed) ----
 LOG_DIR = "/home/workspace/logs"
 PROMPT_RESPONSE_LOG = LOG_DIR + "/goose_prompt_response.jsonl"
+LADDER_FAILURE_LOG = LOG_DIR + "/ladder_failed_calls.jsonl"
 PR_LEDGER_LOG = LOG_DIR + "/pr_publisher_ledger.jsonl"
 FAILURE_LOG = LOG_DIR + "/shadow_corpus_capture_failures.log"
 
@@ -107,6 +108,10 @@ def capture_prompt_response(
     directive_id=None,
     task=None,
     tier=None,
+    tool_calls=None,
+    backend=None,
+    latency_ms=None,
+    attempts=None,
 ) -> bool:
     """Append one prompt/response tuple to goose_prompt_response.jsonl.
 
@@ -138,12 +143,35 @@ def capture_prompt_response(
             "prompt_tokens": prompt_tokens,
             "response_tokens": response_tokens,
             "finish_reason": finish_reason,
+            # Goose writes files through tool calls: on those turns the generated
+            # code is HERE and `response` is null.
+            "tool_calls": tool_calls,
+            "backend": backend,
+            "latency_ms": latency_ms,
+            # rungs tried before the one in `model`: [model, reason, detail]
+            "attempts": attempts,
         }
         return _append_jsonl(PROMPT_RESPONSE_LOG, record, "capture_prompt_response")
     except Exception as e:
         # Belt-and-braces: even assembling the record must not escape.
         _log_failure("capture_prompt_response", e)
         return False
+
+
+def capture_ladder_failure(*, prompt=None, tier=None, directive_id=None,
+                           error=None, attempts=None) -> bool:
+    """Record a call no rung answered. A separate file, so the harvester can never
+    join an empty response to a build. Flag-gated + fully swallowed."""
+    if not capture_enabled():
+        return False
+    return _append_jsonl(LADDER_FAILURE_LOG, {
+        "ts": _iso_now(),
+        "directive_id": directive_id,
+        "tier": tier,
+        "prompt": prompt,
+        "error": error,
+        "attempts": attempts,
+    }, "capture_ladder_failure")
 
 
 # --- Hook 2: PR <-> build join ledger ---------------------------------------

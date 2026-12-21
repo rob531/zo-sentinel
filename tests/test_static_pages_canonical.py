@@ -11,12 +11,23 @@ from __future__ import annotations
 import re
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.main import app
-from app.public_pages import STATIC_PAGES
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+from app.public_pages import STATIC_PAGES  # noqa: E402
 
 ORIGIN = "https://ai-assaymark.ai"
+_LOC = re.compile(r"<loc>([^<]+)</loc>")
+
+
+def _sitemap_locs() -> set:
+    resp = TestClient(app).get("/sitemaps/pages.xml")
+    assert resp.status_code == 200
+    return set(_LOC.findall(resp.text))
+
+
 _CANON = re.compile(r'<link\s+rel="canonical"\s+href="([^"]+)"\s*/?>', re.IGNORECASE)
 
 
@@ -26,7 +37,8 @@ def test_static_page_has_one_canonical_matching_sitemap(path):
     assert resp.status_code == 200
     found = _CANON.findall(resp.text)
     assert len(found) == 1, f"{path}: expected exactly 1 canonical link, got {found}"
-    assert found[0] == ORIGIN + path, f"{path}: canonical {found[0]!r} != sitemap loc"
+    assert found[0] == ORIGIN + path, f"{path}: canonical {found[0]!r} != {ORIGIN + path!r}"
+    assert found[0] in _sitemap_locs(), f"{path}: canonical {found[0]!r} not listed in sitemaps/pages.xml"
 
 
 def test_static_pages_list_is_not_empty():

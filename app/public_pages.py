@@ -655,8 +655,9 @@ def _sitemap_ids(shard: str) -> Optional[list]:
 
 # The site's own indexable HTML pages: served as HTML, no noindex, not API tooling
 # (/docs is Swagger UI, so it stays out). Lookup forms with no content of their own
-# (/threat-intel, /ask, /perspectives) stay out too.
-STATIC_PAGES = ("/", "/roadmap", "/scan", "/dispute")
+# (/threat-intel, /ask, /perspectives) stay out too. /disclaimer is the full legal
+# notice every /s/<id> page links to as "Full notice", so it is indexable content.
+STATIC_PAGES = ("/", "/roadmap", "/scan", "/dispute", "/disclaimer")
 
 
 @router.get("/sitemap.xml", include_in_schema=False)

@@ -70,4 +70,4 @@ def test_static_page_has_complete_social_card(path):
 
 def test_static_pages_list_is_not_empty():
     # Degenerate guard: an emptied STATIC_PAGES would make the parametrized test vacuous.
-    assert {"/", "/roadmap", "/scan", "/dispute"} <= set(STATIC_PAGES)
+    assert {"/", "/roadmap", "/scan", "/dispute", "/disclaimer"} <= set(STATIC_PAGES)

@@ -58,7 +58,8 @@ def test_flag_on_writes_expected_line(tmp_path, monkeypatch):
     assert len(rows) == 1
     row = rows[0]
     assert set(row) == {"ts", "directive_id", "task", "tier", "model", "prompt",
-                        "response", "prompt_tokens", "response_tokens", "finish_reason"}
+                        "response", "prompt_tokens", "response_tokens", "finish_reason",
+                        "tool_calls", "backend", "latency_ms", "attempts"}
     assert row["model"] == "zo-ladder-low"
     assert row["directive_id"] == "d-1"
     assert row["response"] == "def f(): ..."
@@ -136,6 +137,45 @@ def test_hook1_flag_on_writes_line(tmp_path, monkeypatch):
     assert rows[0]["response"] == "def built(): return 42"
     assert rows[0]["tier"] == "zo-ladder-low"      # Goose sends tier as model id
     assert rows[0]["finish_reason"] == "stop"
+
+
+def test_hook1_records_tool_call_and_serving_rung(tmp_path, monkeypatch):
+    """Goose writes files via tool calls; the code must reach the log."""
+    ladder_shim = _shim_or_skip()
+    monkeypatch.setenv(scc.CAPTURE_FLAG, "1")
+    pr = tmp_path / "goose_prompt_response.jsonl"
+    monkeypatch.setattr(scc, "PROMPT_RESPONSE_LOG", str(pr))
+    call = {"id": "c1", "type": "function",
+            "function": {"name": "write", "arguments": '{"content": "x = 1"}'}}
+    monkeypatch.setattr(_FakeResult, "text", "")
+    monkeypatch.setattr(_FakeResult, "tool_calls", [call])
+    monkeypatch.setattr(_FakeResult, "attempts", [("rung-a", "call_failed", "429")])
+    client = _client_with_fake_ladder(ladder_shim, monkeypatch)
+    assert client.post("/v1/chat/completions", json=_CHAT_REQ).status_code == 200
+    row = _read_jsonl(pr)[0]
+    assert row["response"] is None
+    assert row["tool_calls"] == [call]
+    assert row["model"] == "fake-model-xyz" and row["tier"] == "zo-ladder-low"
+    assert row["backend"] == "fake"
+    assert row["attempts"] == [["rung-a", "call_failed", "429"]]
+
+
+@pytest.mark.parametrize("flag", ["1", ""])
+def test_hook1_exhausted_ladder_goes_to_its_own_log(tmp_path, monkeypatch, flag):
+    ladder_shim = _shim_or_skip()
+    monkeypatch.setenv(scc.CAPTURE_FLAG, flag)
+    pr, failed = tmp_path / "ok.jsonl", tmp_path / "failed.jsonl"
+    monkeypatch.setattr(scc, "PROMPT_RESPONSE_LOG", str(pr))
+    monkeypatch.setattr(scc, "LADDER_FAILURE_LOG", str(failed))
+    monkeypatch.setattr(_FakeResult, "success", False)
+    monkeypatch.setattr(_FakeResult, "error", "all exhausted")
+    client = _client_with_fake_ladder(ladder_shim, monkeypatch)
+    assert client.post("/v1/chat/completions", json=_CHAT_REQ).status_code == 502
+    assert not pr.exists()
+    if flag:
+        assert _read_jsonl(failed)[0]["error"] == "all exhausted"
+    else:
+        assert not failed.exists()
 
 
 def test_hook1_flag_off_no_write_same_response(tmp_path, monkeypatch):

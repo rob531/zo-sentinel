@@ -106,6 +106,12 @@ def load_incremental(con):
     scur.close()
     cur = con.cursor()
     keys = {base_key(l) for l in new}
+    # Hash plan for this one query. The planner has no stats on upper(coalesce(risk_tier,'')), so
+    # it guesses ~13k scored listings (real ~394k) and picks a nested loop. On prod 2026-12-21
+    # that plan ran past the 900s statement_timeout (hourly ZoIdentitySync red from 20:48Z); the
+    # same query with nested loops off returned the same 0 rows in 115s. RESET right after keeps
+    # every later query on its normal plan; if the query fails, the caller's rollback undoes SET.
+    cur.execute("SET enable_nestloop = off")
     cur.execute(
         "SELECT DISTINCT si.base_key FROM server_identity si "
         "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
@@ -114,6 +120,7 @@ def load_incremental(con):
         "  ON mr.server_id = m.server_id WHERE m.identity_key = si.identity_key "
         "  AND upper(coalesce(mr.risk_tier,'')) IN ('LOW','MEDIUM','HIGH','CRITICAL'))")
     keys |= {k for (k,) in cur.fetchall()}
+    cur.execute("RESET enable_nestloop")
     cur.execute("SELECT DISTINCT si.base_key FROM server_identity si "
                 "LEFT JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
                 "WHERE c.server_id IS NULL")

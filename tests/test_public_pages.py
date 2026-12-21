@@ -109,6 +109,34 @@ def test_sitemap_pages_route_wins_over_shard_route():
     assert r.status_code == 200 and "<urlset" in r.text and "/dispute</loc>" in r.text
 
 
+def test_sitemap_lists_roadmap_and_scan_not_thin_lookup_forms():
+    # /roadmap (product roadmap) and /scan (paste-your-mcp.json tool) are public content
+    # pages that were in no sitemap. Lookup forms with no content of their own stay out.
+    body = P.sitemap_pages().body.decode()
+    o = P._origin()
+    assert f"<loc>{o}/roadmap</loc>" in body and f"<loc>{o}/scan</loc>" in body
+    for thin in ("/threat-intel", "/ask", "/perspectives"):
+        assert f"<loc>{o}{thin}</loc>" not in body
+
+
+def test_every_listed_static_page_is_served_indexable_html():
+    # A sitemap entry must be a real page: 200, HTML, no redirect, no noindex.
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    assert P.STATIC_PAGES, "degenerate: an empty page list proves nothing"
+    disallow = [ln.split(":", 1)[1].strip() for ln in c.get("/robots.txt").text.splitlines()
+                if ln.lower().startswith("disallow:") and ln.split(":", 1)[1].strip()]
+    assert disallow, "degenerate: robots.txt read returned no Disallow rules"
+    for p in P.STATIC_PAGES:
+        assert not any(p.startswith(d) for d in disallow), f"{p} is robots-disallowed"
+        r = c.get(p, follow_redirects=False)
+        assert r.status_code == 200, p
+        assert "text/html" in r.headers.get("content-type", ""), p
+        assert "noindex" not in r.text.lower() and "noindex" not in r.headers.get("x-robots-tag", ""), p
+
+
 def test_sql_held_back_pattern_matches_python():
     # The SQL pattern must name every alternative the Python one does.
     for word in ("x402", "ap2", "agent payments", "universal commerce protocol", "ucp",

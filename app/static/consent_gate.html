@@ -82,7 +82,7 @@
   enter.addEventListener('click',function(){
     try{ sessionStorage.setItem('zo_consent_v1', new Date().toISOString()); }catch(e){}
     document.cookie = "zo_consent_v1=1; path=/; max-age=86400; samesite=Lax";
-    window.location.href = "/dashboard";   // app entry (overview dashboard) -- adjust as the FE assembles
+    window.location.href = "/";   // landing: sends signed-in users on to /app (no /dashboard route exists)
   });
 </script>
 </body>

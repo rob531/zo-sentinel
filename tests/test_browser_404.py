@@ -32,12 +32,26 @@ def test_non_browser_keeps_json_404(headers):  # Pole B: curl/fetch/SDK unchange
     assert r.json() == {"detail": "Not Found"}
 
 
+@pytest.mark.parametrize("accept", ["application/json, text/html;q=0",
+                                    "application/json;x=text/html", "text/htmlx"])
+def test_refused_or_spoofed_html_accept_keeps_json(accept):  # red-team nit 1
+    r = c.get("/no-such-page-r10-89", headers={"accept": accept})
+    assert r.headers["content-type"].startswith("application/json"), accept
+
+
+def test_prefix_match_is_by_segment():  # red-team nit 2: /mcpx is not /mcp
+    assert c.get("/mcpx", headers=BROWSER).headers["content-type"].startswith("text/html")
+    assert c.get("/apix", headers=BROWSER).headers["content-type"].startswith("text/html")
+
+
 @pytest.mark.parametrize("path", ["/api/no-such-endpoint", "/mcp/nope", "/auth/nope",
-                                  "/rbac/nope", "/webhooks/nope", "/static/nope.css"])
+                                  "/rbac/nope", "/webhooks/nope", "/static/nope.css",
+                                  "/.well-known/nope", "/api", "/mcp"])
 def test_api_prefixes_keep_json_even_for_browsers(path):
     r = c.get(path, headers=BROWSER)
     assert r.status_code in (404, 405)
-    assert not r.headers["content-type"].startswith("text/html"), path
+    assert not r.headers.get("content-type", "").startswith("text/html"), path
+    assert "Page not found" not in r.text, path
 
 
 def test_route_raised_404_keeps_its_own_body():

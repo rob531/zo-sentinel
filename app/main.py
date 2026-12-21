@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
         init_db()
     # Start attestation_refresher in a background thread so it does not block
     # uvicorn startup.  The daemon heartbeats to service_health every <=60 s
-    # (PRODUCT_SPEC Â§6) and the loop is inside run(), not here.
+    # (PRODUCT_SPEC §6) and the loop is inside run(), not here.
     #
     # BEST-EFFORT, NEVER FATAL. This module is a host-side daemon and is not in
     # the Dockerfile COPY list, so `import attestation_refresher` raises
@@ -196,8 +196,27 @@ app.add_middleware(HeadRequestMiddleware)
 #     SDKs and MCP clients send */* or application/json and keep JSON);
 #   * the path is not an API/machine prefix.
 # Status stays 404 and the page is noindex, so crawlers never index it.
-_JSON_404_PREFIXES = ("/api/", "/mcp", "/v1/", "/rbac/", "/auth/", "/spine/", "/static/",
-                      "/webhooks/")
+# Matched on whole path segments: "/mcp" covers /mcp and /mcp/..., never /mcpx.
+_JSON_404_PREFIXES = ("/api", "/mcp", "/v1", "/rbac", "/auth", "/spine", "/static",
+                      "/webhooks", "/.well-known")
+
+
+def _accepts_html(accept: str) -> bool:
+    """True iff a media range in Accept is exactly text/html with q > 0."""
+    for part in accept.lower().split(","):
+        fields = [f.strip() for f in part.split(";")]
+        if fields[0] != "text/html":
+            continue
+        q = 1.0
+        for f in fields[1:]:
+            if f.startswith("q="):
+                try:
+                    q = float(f[2:])
+                except ValueError:
+                    q = 0.0
+        if q > 0:
+            return True
+    return False
 
 _NOT_FOUND_HTML = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -218,10 +237,9 @@ def _wants_html_404(request: Request) -> bool:
     if request.method != "GET" or request.scope.get("endpoint") is not None:
         return False
     path = request.url.path
-    if any(path == p.rstrip("/") or path.startswith(p) for p in _JSON_404_PREFIXES):
+    if any(path == p or path.startswith(p + "/") for p in _JSON_404_PREFIXES):
         return False
-    accept = request.headers.get("accept", "").lower()
-    return "text/html" in accept
+    return _accepts_html(request.headers.get("accept", ""))
 
 
 @app.exception_handler(StarletteHTTPException)

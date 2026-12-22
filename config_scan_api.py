@@ -30,6 +30,7 @@ from facet_enum_service import latest_global_model_version
 from vuln_exposure_api import server_vulns
 from vuln_identity import repo_key, server_identities
 from verdict_breakdown_api import Principal, charge_lookup, get_principal
+from server_registry_search_api import _like_literal
 
 router = APIRouter(prefix="/api", tags=["scan"])
 MAX_ENTRIES = 50
@@ -71,7 +72,13 @@ def extract_servers(config_text: str) -> List[dict]:
                     if isinstance(a, str) and ("/" in a or "@" in a):
                         hint = a
                         break
-        servers.append({"name": str(name), "hint": hint})
+        name = str(name)
+        # A JSON "\u0000" decodes to NUL, which psycopg refuses with an unmapped
+        # ValueError (HTTP 500); the URL NUL guard does not read bodies.
+        if "\x00" in name or (isinstance(hint, str) and "\x00" in hint):
+            raise HTTPException(status_code=400,
+                                detail="config must not contain a NUL (\\u0000) character")
+        servers.append({"name": name, "hint": hint})
     return servers
 
 
@@ -122,9 +129,12 @@ def _resolve_registry_server(db: Session, name: str,
         if tokens:
             like_clauses = []
             for tok in tokens:
-                pat = f"%{tok}%"
-                like_clauses.append(McpServerRegistry.url.ilike(pat))
-                like_clauses.append(McpServerRegistry.name.ilike(pat))
+                # The token comes from the caller's config: escape % _ and \ so it
+                # narrows on its own text, not as a pattern that can fill the
+                # candidate limit with non-matches and crowd the true server out.
+                pat = f"%{_like_literal(tok)}%"
+                like_clauses.append(McpServerRegistry.url.ilike(pat, escape="\\"))
+                like_clauses.append(McpServerRegistry.name.ilike(pat, escape="\\"))
             candidates = db.execute(
                 select(McpServerRegistry)
                 .where(or_(*like_clauses))
@@ -145,9 +155,13 @@ def _resolve_registry_server(db: Session, name: str,
                         srv.url and f"/package/{h_low}" in srv.url.lower()
                     ):
                         return srv
-    # exact name fallback (case-insensitive)
+    # exact name fallback (case-insensitive). The config key is caller text:
+    # unescaped, "%" matched the first registry row and "my_srv" matched "my-srv",
+    # so an unknown entry was reported with another server's verdict.
+    if not name or not name.strip():
+        return None
     row = db.execute(select(McpServerRegistry).where(
-        McpServerRegistry.name.ilike(name))).scalars().first()
+        McpServerRegistry.name.ilike(_like_literal(name), escape="\\"))).scalars().first()
     return row
 
 

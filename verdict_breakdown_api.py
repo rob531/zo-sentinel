@@ -404,10 +404,13 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     limit = max(1, min(limit, 100)); offset = max(0, offset)
     conds = []
     if q.strip():
-        like = f"%{q.strip()}%"
-        conds.append(or_(McpServerRegistry.name.ilike(like),
-                         McpServerRegistry.url.ilike(like),
-                         McpServerRegistry.server_id.ilike(like)))
+        # q is caller text: match it literally (r11-29). Imported here because
+        # server_registry_search_api imports this module.
+        from server_registry_search_api import _like_literal
+        like = f"%{_like_literal(q.strip())}%"
+        conds.append(or_(McpServerRegistry.name.ilike(like, escape="\\"),
+                         McpServerRegistry.url.ilike(like, escape="\\"),
+                         McpServerRegistry.server_id.ilike(like, escape="\\")))
     if source.strip():
         conds.append(McpServerRegistry.registry_source == source.strip())
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)

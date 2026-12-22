@@ -6,8 +6,9 @@ from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
-from app.models import McpServerRegistry
-from served_tier import held_back
+from app.models import McpLlmAxisScore, McpServerRegistry
+from served_tier import held_back, is_hidden, published_tier
+from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter()
 
@@ -29,6 +30,35 @@ class ServerSearchResult(BaseModel):
 class ServerSearchResponse(BaseModel):
     results: List[ServerSearchResult]
     count: int
+
+def _payments_pool_tiers(db_session, servers) -> dict:
+    """server_id -> publishable tier (or None) for the agent-payments servers in `servers`.
+
+    Same rule as the public page (app/public_pages.load_public_view): the served
+    model_version, which honours the serving allowlist, decides whether the server is
+    released, and a released server shows the tier published from that version. The
+    registry's risk_tier is not used: it is left untouched while a server is hidden,
+    so it can still hold the over-rated label."""
+    pool = {s.server_id: s for s in servers if held_back(s.name, s.description, s.url)}
+    tiers = dict.fromkeys(pool)
+    served = {}
+    for sid, s in pool.items():
+        mv = _latest_model_version(db_session, sid)
+        if not is_hidden(s.name, s.description, s.url, mv):
+            served[sid] = mv
+    if served:
+        labels = {sid: {} for sid in served}
+        for row in db_session.query(
+                McpLlmAxisScore.server_id, McpLlmAxisScore.model_version,
+                McpLlmAxisScore.axis_name, McpLlmAxisScore.label,
+        ).filter(McpLlmAxisScore.server_id.in_(served),
+                 McpLlmAxisScore.model_version.in_(set(served.values()))):
+            if row.label and served[row.server_id] == row.model_version:
+                labels[row.server_id][row.axis_name] = row.label
+        for sid, found in labels.items():
+            tiers[sid] = published_tier(pool[sid].url, pool[sid].name, found)
+    return tiers
+
 
 @router.get("/servers/search", response_model=ServerSearchResponse)
 def search_servers(
@@ -62,6 +92,7 @@ def search_servers(
     arm_statement_timeout(db_session)
     try:
         results = query.limit(limit).all()
+        pool_tiers = _payments_pool_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -71,12 +102,12 @@ def search_servers(
             ) from e
         raise
 
-    # Agent-payments servers (x402, AP2, UCP) are under recalibration: their tier is
-    # hidden on every public surface, so it must not be readable here either, nor
-    # inferable from which rows a risk_tier filter returns.
-    held = {s.server_id for s in results if held_back(s.name, s.description, s.url)}
+    def shown_tier(server):
+        return pool_tiers.get(server.server_id, server.risk_tier)
+
     if risk_tier:
-        results = [s for s in results if s.server_id not in held]
+        # A hidden tier must not be inferable from which rows the filter returns.
+        results = [s for s in results if shown_tier(s) == risk_tier]
 
     return {
         "results": [
@@ -86,7 +117,7 @@ def search_servers(
                 "registry_source": server.registry_source,
                 "url": server.url,
                 "description": server.description,
-                "risk_tier": None if server.server_id in held else server.risk_tier,
+                "risk_tier": shown_tier(server),
                 "last_assessed": server.last_assessed
             } for server in results
         ],

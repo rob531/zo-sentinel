@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 
 import server_registry_search_api as sapi
 from app.db import get_session
-from app.models import Base, McpServerRegistry
+from app.models import Base, McpLlmAxisScore, McpServerRegistry
 
 
 @pytest.fixture()
@@ -41,7 +41,17 @@ def client():
                               registry_source="npm", risk_tier="LOW"),
             McpServerRegistry(server_id="pay", name="x402 payments", url="https://e.com/p",
                               registry_source="npm", risk_tier="HIGH"),
+            # Scored by the x402 hybrid (LOW) after an older served model (HIGH).
+            McpServerRegistry(server_id="hybrid", name="x402 rescored", url="https://e.com/h",
+                              registry_source="npm", risk_tier="HIGH"),
         ])
+        for i, (sid, mv, label, day) in enumerate([
+                ("pay", "v5", "HIGH", 1),
+                ("hybrid", "v5", "HIGH", 1),
+                ("hybrid", "v6c_x402_hybrid", "LOW", 2)], start=1):
+            s.add(McpLlmAxisScore(id=i, server_id=sid, model_version=mv,
+                                  axis_name="overall_risk", label=label,
+                                  scored_at=datetime(2026, 12, day)))
         s.commit()
 
     def session():
@@ -76,11 +86,23 @@ def test_unfiltered_search_serves_rows_with_null_columns(client):
 
 def test_limit_is_clamped(client):
     assert len(_ids(client.get("/servers/search", params={"limit": -1}))) == 1
-    assert len(_ids(client.get("/servers/search", params={"limit": 10**9}))) == 5
+    assert len(_ids(client.get("/servers/search", params={"limit": 10**9}))) == 6
 
 
-def test_tier_under_recalibration_is_not_exposed(client):
-    r = client.get("/servers/search", params={"q": "x402"})
-    assert _ids(r) == {"pay"}
-    assert r.json()["results"][0]["risk_tier"] is None
-    assert _ids(client.get("/servers/search", params={"risk_tier": "HIGH"})) == set()
+def _tiers(client, **params):
+    r = client.get("/servers/search", params=params)
+    _ids(r)
+    return {x["server_id"]: x["risk_tier"] for x in r.json()["results"]}
+
+
+def test_hybrid_off_the_allowlist_keeps_every_payments_tier_hidden(client, monkeypatch):
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v5")
+    assert _tiers(client, q="x402") == {"pay": None, "hybrid": None}
+    assert _tiers(client, risk_tier="HIGH") == {}
+
+
+def test_hybrid_on_the_allowlist_shows_its_published_tier_only(client, monkeypatch):
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v5,v6c_x402_hybrid")
+    # The hybrid's own tier, not the stale HIGH in the registry; "pay" stays hidden.
+    assert _tiers(client, q="x402") == {"pay": None, "hybrid": "LOW"}
+    assert _tiers(client, risk_tier="HIGH") == {}

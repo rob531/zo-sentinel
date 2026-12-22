@@ -103,8 +103,8 @@ async def lifespan(app: FastAPI):
             "perspective aggregate refresher not started; route will fall back to live",
             exc_info=True,
         )
-    # Auto-invite real people from the Clerk waitlist (prod runs sign_up_mode=
-    # waitlist and nobody was pressing Invite). Free Backend API only; filters
+    # Auto-invite real people from the Clerk waitlist when Clerk is in
+    # sign_up_mode=waitlist (idles in public mode). Free Backend API only; filters
     # junk and caps per run. One worker per machine via a file lock. Disable
     # with WAITLIST_AUTO_INVITE=0. BEST-EFFORT: never blocks boot.
     try:

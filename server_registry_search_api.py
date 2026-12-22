@@ -1,3 +1,8 @@
+import base64
+import hashlib
+import json
+
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
@@ -5,6 +10,7 @@ from datetime import datetime
 from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
+from app.settings import settings
 from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
@@ -63,21 +69,38 @@ class ServerSearchResponse(BaseModel):
     next_cursor: Optional[str] = None
 
 
+def _cursor_fernet() -> Fernet:
+    # Domain-separated key derived from the app secret already in use: no new credential.
+    raw = hashlib.sha256(b"servers-search-cursor:v1:" + settings.JWT_SECRET.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(raw))
+
+
+def _seal_cursor(bucket: str, server_id: str) -> str:
+    """A resume point in the order (assessed, server_id), sealed (encrypted + MAC).
+
+    The resume point can be a row the page did not show (a held-back row dropped by
+    ?risk_tier=), and its bucket says whether the stored tier is assessed. Sealed, the
+    client can neither read that nor forge a cursor to probe an id (Argon r11-45)."""
+    return _cursor_fernet().encrypt(json.dumps([bucket, server_id]).encode()).decode()
+
+
 def _parse_cursor(after: Optional[str]):
     """?after= -> (bucket, server_id), or None for the first page.
 
-    The cursor names the last row a page READ in the total order (assessed,
-    server_id): "a:<id>" inside the assessed read, "u:<id>" inside the rest.
     Before r11-45 there was no way past page one: page= and offset= were ignored
     and count was the page length (prod 2026-12-22, q=slack page=2 returned page 1).
-    A malformed cursor is a 400, never a silent restart from page one."""
+    A malformed or tampered cursor is a 400, never a silent restart from page one."""
     if after is None or after == "":
         return None
+    bad = HTTPException(status_code=400, detail="invalid ?after= cursor")
     if len(after) > _MAX_CURSOR_LEN:
-        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
-    bucket, sep, key = after.partition(":")
-    if not sep or bucket not in ("a", "u") or not key or "\x00" in key:
-        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
+        raise bad
+    try:
+        bucket, key = json.loads(_cursor_fernet().decrypt(after.encode()))
+    except (InvalidToken, ValueError, TypeError) as e:
+        raise bad from e
+    if bucket not in ("a", "u") or not isinstance(key, str) or not key:
+        raise bad
     return bucket, key
 
 def _shown_tiers(db_session, servers) -> dict:
@@ -220,28 +243,31 @@ def search_servers(
 
         # With ?risk_tier= a row whose shown tier differs from its stored one is
         # dropped below; a hidden tier must not be inferable from which rows the
-        # filter returns. So the cursor names only a row the caller was SHOWN: read
-        # on (internal cursor, never returned) until limit+1 rows are kept or the
-        # matches run out. A dropped row's id must never reach next_cursor.
-        kept, tiers, cur = [], {}, cursor
+        # filter returns. So the page reads on (internal cursor) until limit+1 rows
+        # are kept or the matches run out. If the round budget runs out first, the
+        # cursor resumes after the last row SCANNED (sealed), so the next page always
+        # makes progress instead of re-reading the same dropped rows (Argon r11-45 v2).
+        kept, kept_ids, tiers, cur = [], set(), {}, cursor
+        exhausted = False
         for _ in range(_MAX_READ_ROUNDS):
             batch = read_after(cur)
             tiers.update(_shown_tiers(db_session, [s for _, s in batch]))
-            kept += [(b, s) for b, s in batch
-                     if not risk_tier or tiers[s.server_id] == risk_tier]
+            for b, s in batch:
+                if s.server_id not in kept_ids and (
+                        not risk_tier or tiers[s.server_id] == risk_tier):
+                    kept.append((b, s))
+                    kept_ids.add(s.server_id)
+            if batch:
+                cur = (batch[-1][0], batch[-1][1].server_id)
             if len(kept) > limit or len(batch) < batch_size:
                 exhausted = len(batch) < batch_size
                 break
-            cur = (batch[-1][0], batch[-1][1].server_id)
+        if len(kept) > limit:
+            kept = kept[:limit]
+            resume = (kept[-1][0], kept[-1][1].server_id)
         else:
-            exhausted = False
-        if not kept and not exhausted:
-            # Same answer as the statement timeout below, so it says nothing about
-            # how many hidden rows the filter matched.
-            raise HTTPException(status_code=503, detail=_READ_BUDGET_DETAIL)
-        more = len(kept) > limit or not exhausted
-        kept = kept[:limit]
-        next_cursor = f"{kept[-1][0]}:{kept[-1][1].server_id}" if more else None
+            resume = None if exhausted else cur
+        next_cursor = _seal_cursor(*resume) if resume else None
         results = [s for _, s in kept]
     except OperationalError as e:
         if is_statement_timeout(e):

@@ -83,7 +83,7 @@ def test_first_page_unchanged_and_names_its_cursor(client):
     body = client.get("/servers/search", params={"q": "pg", "limit": 3}).json()
     assert [x["server_id"] for x in body["results"]] == ORDER[:3]
     assert body["count"] == 3
-    assert body["next_cursor"] == f"a:{ORDER[2]}"
+    assert sapi._parse_cursor(body["next_cursor"]) == ("a", ORDER[2])
 
 
 def test_last_page_has_no_cursor(client):
@@ -94,11 +94,11 @@ def test_last_page_has_no_cursor(client):
 def test_cursor_crosses_into_the_unassessed_read(client):
     n = len(ASSESSED)
     body = client.get("/servers/search", params={"q": "pg", "limit": n}).json()
-    assert body["next_cursor"] == f"a:{ASSESSED[-1]}"
+    assert sapi._parse_cursor(body["next_cursor"]) == ("a", ASSESSED[-1])
     nxt = client.get("/servers/search", params={"q": "pg", "limit": 2,
                                                  "after": body["next_cursor"]}).json()
     assert [x["server_id"] for x in nxt["results"]] == UNASSESSED[:2]
-    assert nxt["next_cursor"] == f"u:{UNASSESSED[1]}"
+    assert sapi._parse_cursor(nxt["next_cursor"]) == ("u", UNASSESSED[1])
 
 
 def test_walk_with_tier_filter(client):
@@ -106,7 +106,7 @@ def test_walk_with_tier_filter(client):
     assert seen == ["k01", "k09", "k13"]
 
 
-@pytest.mark.parametrize("bad", ["x:k01", "k01", "a:", ":k01", "a:k\x0001"])
+@pytest.mark.parametrize("bad", ["x:k01", "k01", "a:", ":k01", "a:k\x0001", "a:k01"])
 def test_malformed_cursor_is_400_not_page_one(client, bad):
     r = client.get("/servers/search", params={"q": "pg", "after": bad})
     assert r.status_code == 400, r.text
@@ -118,5 +118,21 @@ def test_empty_cursor_is_first_page(client):
 
 
 def test_cursor_past_the_end_is_empty(client):
-    body = client.get("/servers/search", params={"q": "pg", "after": "u:zzzz"}).json()
+    body = client.get("/servers/search", params={"q": "pg",
+                                                 "after": sapi._seal_cursor("u", "zzzz")}).json()
     assert body["results"] == [] and body["next_cursor"] is None
+
+
+def test_cursor_is_opaque_and_tamper_evident(client):
+    c = client.get("/servers/search", params={"q": "pg", "limit": 3}).json()["next_cursor"]
+    assert ORDER[2] not in c and not c.startswith(("a:", "u:"))
+    flipped = c[:-6] + ("A" if c[-6] != "A" else "B") + c[-5:]
+    r = client.get("/servers/search", params={"q": "pg", "after": flipped})
+    assert r.status_code == 400, r.text
+
+
+def test_cursor_sealed_under_another_secret_is_rejected(client, monkeypatch):
+    c = client.get("/servers/search", params={"q": "pg", "limit": 3}).json()["next_cursor"]
+    monkeypatch.setattr(sapi.settings, "JWT_SECRET", "another-secret-at-least-32-bytes-long")
+    r = client.get("/servers/search", params={"q": "pg", "after": c})
+    assert r.status_code == 400, r.text

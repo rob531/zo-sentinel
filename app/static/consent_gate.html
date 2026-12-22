@@ -82,6 +82,9 @@
   enter.addEventListener('click',function(){
     try{ sessionStorage.setItem('zo_consent_v1', new Date().toISOString()); }catch(e){}
     document.cookie = "zo_consent_v1=1; path=/; max-age=86400; samesite=Lax";
+    // consent_ack is the cookie the / gate and the /s/ notice read; without it this
+    // acknowledgement was ignored and the visitor was asked again on the next page.
+    document.cookie = "consent_ack=1; path=/; max-age=2592000; samesite=Lax";
     window.location.href = "/";   // landing: sends signed-in users on to /app (no /dashboard route exists)
   });
 </script>

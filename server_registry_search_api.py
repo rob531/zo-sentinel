@@ -2,13 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
 from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
-from served_tier import held_back, is_hidden, published_tier
+from served_tier import TIERS, held_back, is_hidden, published_tier
 from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter()
@@ -122,7 +122,30 @@ def search_servers(
         # matching rows its scan reaches first, so the same search gave a different
         # shortlist each time (r11-31: postgres shared 1/10 then 0/10 across 3 calls).
         # server_id is the primary key, so the order is total and index-backed.
-        results = query.order_by(McpServerRegistry.server_id).limit(limit).all()
+        #
+        # Assessed rows first (r11-35): ordered by key alone, a risk lookup's first
+        # page mixed in rows with no verdict while hundreds existed (prod 2026-12-22:
+        # q=slack 5/10 unassessed with 725/1107 assessed). Two PK-ordered reads, not
+        # a CASE sort key: a computed key forces a full sort of every match (prod
+        # EXPLAIN 0.2ms -> 477ms bare, 732ms q=mcp), while each read below walks the
+        # index and stops at its LIMIT. The pair is the total order
+        # (assessed, server_id); the second read fills only what the first left.
+        # "Assessed" is the allowlist the served tier uses, so a blank, padded or
+        # sentinel tier ("pending", " unassessed ") never ranks as a verdict.
+        # With ?risk_tier= every matched row stores exactly that value, so its bucket is
+        # known here and goes to SQL as a constant the planner folds. Without it,
+        # risk_tier=unassessed made the first read walk all 665k keys to return 0 rows
+        # (prod EXPLAIN 1.7s vs 0.3ms).
+        fixed = None if not risk_tier else risk_tier.strip().upper() in TIERS
+        assessed = (func.upper(func.trim(McpServerRegistry.risk_tier)).in_(TIERS)
+                    if fixed is None else (true() if fixed else false()))
+        unassessed = (or_(McpServerRegistry.risk_tier.is_(None), ~assessed)
+                      if fixed is None else (false() if fixed else true()))
+        first = query.filter(assessed).order_by(McpServerRegistry.server_id).limit(limit).all()
+        rest = (query.filter(unassessed)
+                .order_by(McpServerRegistry.server_id).limit(limit - len(first)).all())
+        seen = [s.server_id for s in first]  # a tier that flips between the reads
+        results = first + [s for s in rest if s.server_id not in seen]
         tiers = _shown_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):

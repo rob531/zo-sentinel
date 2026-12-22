@@ -60,9 +60,11 @@ def _ids(resp):
 
 
 def _search_sql(seen):
+    # Two limited reads since r11-35 (assessed first, then the rest); each must be
+    # ordered by the primary key. Returns them joined so a check covers both.
     sel = [s for s in seen if "FROM mcp_server_registry" in s and "LIMIT" in s.upper()]
-    assert len(sel) == 1, sel
-    return " ".join(sel[0].split()).lower()
+    assert len(sel) == 2, sel
+    return [" ".join(x.split()).lower() for x in sel]
 
 
 @pytest.mark.parametrize("params", [
@@ -71,9 +73,9 @@ def _search_sql(seen):
 def test_limited_search_sql_is_ordered_by_primary_key(env, params):
     c, seen = env
     _ids(c.get("/servers/search", params=dict(params, limit=2)))
-    sql = _search_sql(seen)
-    assert "order by mcp_server_registry.server_id" in sql
-    assert sql.index("order by") < sql.index("limit")
+    for sql in _search_sql(seen):
+        assert "order by mcp_server_registry.server_id" in sql
+        assert sql.index("order by") < sql.index("limit")
 
 
 def test_limit_takes_the_lowest_keys_not_scan_order(env):

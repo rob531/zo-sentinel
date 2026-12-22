@@ -35,7 +35,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_session
-from app.read_surface_guard import (RequestDeadline, SharedSnapshot,
+from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
+                                    RequestDeadline, SharedSnapshot,
                                      is_statement_timeout)
 from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
@@ -392,7 +393,8 @@ def _compute_perspective_aggregates(db: Session) -> dict:
 
 _PERSPECTIVE_AGG = SharedSnapshot(
     "perspective_aggregates", _compute_perspective_aggregates, SessionLocal,
-    advisory_lock_key=667004, ttl_seconds=3600, refresh_interval_seconds=1800)
+    advisory_lock_key=667004, ttl_seconds=SNAPSHOT_TTL_SECONDS,
+    refresh_interval_seconds=SNAPSHOT_REFRESH_SECONDS)
 
 
 def _page_rows(db: Session, filters: dict, page: int, page_size: int) -> List[dict]:

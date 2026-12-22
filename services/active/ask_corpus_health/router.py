@@ -1,9 +1,13 @@
+import json
+import time
+from collections import Counter
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import AskCorpusDoc
-import json
 
 router = APIRouter(prefix="/api/ask/corpus", tags=["corpus"])
 
@@ -15,46 +19,56 @@ class CorpusHealthResponse(BaseModel):
     hash_distribution: dict[str, int]
 
 
+# The table holds one row per scored server (hundreds of thousands, each with a term index).
+# This page used to load every row into the web worker, which then ran out of memory. The
+# database counts instead, terms come from a small sample, and the answer is kept for an hour.
+TERM_SAMPLE_DOCS = 500
+TOP_TERMS = 100
+TOP_HASH_PREFIXES = 100
+_CACHE_SECONDS = 3600.0
+_CACHE: dict = {"at": 0.0, "value": None}
+
+
+def _terms_of(raw) -> list[str]:
+    """Terms of one document: {field: [terms]}, a list, or either of those as text."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = raw.split(",") if "," in raw else raw.split()
+    if isinstance(raw, dict):
+        raw = [t for v in raw.values() for t in (v if isinstance(v, list) else [v])]
+    return [s for s in (str(t).strip() for t in raw or []) if s]
+
+
 def health(session: Session) -> CorpusHealthResponse:
-    docs = session.query(AskCorpusDoc).all()
+    size, last = session.execute(
+        select(func.count(), func.max(AskCorpusDoc.indexed_at)).select_from(AskCorpusDoc)).one()
 
-    size = len(docs)
+    term_counts: Counter = Counter()
+    for raw in session.execute(select(AskCorpusDoc.terms).limit(TERM_SAMPLE_DOCS)).scalars():
+        term_counts.update(_terms_of(raw))
 
-    last_indexed_at = None
-    if docs:
-        max_dt = max(d.indexed_at for d in docs if d.indexed_at)
-        if max_dt:
-            last_indexed_at = max_dt.isoformat()
-
-    term_counts: dict[str, int] = {}
-    hash_counts: dict[str, int] = {}
-
-    for doc in docs:
-        if doc.content_hash:
-            hash_key = doc.content_hash[:8]
-            hash_counts[hash_key] = hash_counts.get(hash_key, 0) + 1
-
-        if doc.terms:
-            try:
-                terms_list = json.loads(doc.terms) if doc.terms.startswith("[") else doc.terms.split(",")
-            except (json.JSONDecodeError, AttributeError):
-                terms_list = doc.terms.split()
-            for t in terms_list:
-                t = t.strip()
-                if t:
-                    term_counts[t] = term_counts.get(t, 0) + 1
+    prefix = func.substr(AskCorpusDoc.content_hash, 1, 8)
+    n = func.count()
+    hashes = session.execute(
+        select(prefix, n).where(AskCorpusDoc.content_hash.is_not(None))
+        .group_by(prefix).order_by(n.desc(), prefix).limit(TOP_HASH_PREFIXES)).all()
 
     return CorpusHealthResponse(
         size=size,
-        last_indexed_at=last_indexed_at,
-        term_distribution=term_counts,
-        hash_distribution=hash_counts,
+        last_indexed_at=last.isoformat() if last else None,
+        term_distribution=dict(term_counts.most_common(TOP_TERMS)),
+        hash_distribution={h: int(c) for h, c in hashes if h},
     )
 
 
 @router.get("/health", response_model=CorpusHealthResponse)
 def get_health(session: Session = Depends(get_session)) -> CorpusHealthResponse:
-    return health(session)
+    now = time.monotonic()
+    if _CACHE["value"] is None or now - _CACHE["at"] > _CACHE_SECONDS:
+        _CACHE.update(value=health(session), at=now)
+    return _CACHE["value"]
 
 
 if __name__ == "__main__":

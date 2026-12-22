@@ -380,8 +380,8 @@ def render_page(view: dict) -> str:
                          f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '
                          f'{_esc(_RE.summary(view["rating_evidence"]))}</div>')
         elif view.get("rating_evidence"):
-            tier_html += f'<p class="note">{_esc(_RE.basis(view["rating_evidence"]))}: '
-                          f'{_esc(_RE.summary(view["rating_evidence"]))}.</p>'
+            ev = view["rating_evidence"]
+            tier_html += f'<p class="note">{_esc(_RE.basis(ev))}: {_esc(_RE.summary(ev))}.</p>'
         tier_html += _evidence_html(view)
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'

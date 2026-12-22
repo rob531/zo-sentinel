@@ -66,7 +66,8 @@ def _search_sql(seen):
 
 
 @pytest.mark.parametrize("params", [
-    {"q": "pg"}, {}, {"q": "pg", "registry_source": "npm"}, {"name": "pg"}])
+    {"q": "pg"}, {}, {"q": "pg", "registry_source": "npm"}, {"name": "pg"},
+    {"q": "pg", "risk_tier": "LOW"}])
 def test_limited_search_sql_is_ordered_by_primary_key(env, params):
     c, seen = env
     _ids(c.get("/servers/search", params=dict(params, limit=2)))

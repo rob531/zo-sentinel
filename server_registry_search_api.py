@@ -15,6 +15,11 @@ router = APIRouter()
 MAX_LIMIT = 100
 
 
+def _like_literal(s: str) -> str:
+    """Escape LIKE metacharacters so ``s`` matches only itself (escape char ``\\``)."""
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class ServerSearchResult(BaseModel):
     # Mirrors McpServerRegistry: every column but the key is nullable, and
     # last_assessed is a datetime. Declaring them str made the response fail
@@ -76,7 +81,11 @@ def search_servers(
     query = db_session.query(McpServerRegistry)
 
     if name:
-        query = query.filter(McpServerRegistry.name.ilike(f"%{name}%"))
+        # Match the text the caller typed, literally: % and _ are LIKE wildcards and
+        # \ is the escape character, so unescaped, q=_ matched every name and q=50%
+        # matched any name containing "50" (r11-28).
+        query = query.filter(
+            McpServerRegistry.name.ilike(f"%{_like_literal(name)}%", escape="\\"))
 
     if registry_source:
         query = query.filter(McpServerRegistry.registry_source == registry_source)

@@ -14,7 +14,7 @@ class CadenceJobRunResponse(BaseModel):
     status: str
     started_at: Optional[datetime]
     finished_at: Optional[datetime]
-    rows_affected: int
+    rows_affected: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -39,7 +39,7 @@ def get_cadence(
 
     query = query.order_by(CadenceJobRun.started_at.desc())
 
-    job_runs = query.all()
+    job_runs = query.limit(500).all()
 
     return CadenceJobRunsResponse(
         job_runs=[

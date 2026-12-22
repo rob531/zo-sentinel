@@ -255,6 +255,77 @@ def ph_bundle(run: Run, args) -> None:
     log(f"bundle OK: pushed {score_branch} (adapter pin verified)")
 
 
+AUTH_HEADROOM_MARGIN_MIN = 30
+
+
+def _github_auth_expiry(pat: str):
+    """(status, expires_at) for the credential the pod will clone AND push with.
+
+    status: "expiring" (expires_at set) | "non_expiring" | "rejected" (HTTP 401) |
+    "unknown" (unreachable / unparseable -- R6, never read as green or red).
+
+    Wave 20261222-084115: the rebuilt tower's `gh` login issues 8h self-refreshing
+    tokens. The driver read the live one at ~08:41Z, `gh` rotated it at 08:49:02Z,
+    and the pod's clone at 08:55Z got "Invalid username or token" five times and
+    hit SCORE_FAIL -- then the watch burned the full 174m deadline (~$1) against a
+    pod that had already quit. GitHub states the expiry on every authenticated
+    response (`github-authentication-token-expiration`), so it is read, not guessed.
+    """
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(
+        "https://api.github.com/user",
+        headers={"Authorization": f"token {pat}", "User-Agent": "zo-rescore-preflight"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            hdr = r.headers.get("github-authentication-token-expiration")
+    except urllib.error.HTTPError as e:
+        return ("rejected", None) if e.code == 401 else ("unknown", None)
+    except Exception:  # noqa: BLE001
+        return ("unknown", None)
+    if not hdr:
+        return ("non_expiring", None)
+    try:
+        exp = datetime.strptime(hdr.replace("UTC", "").strip(), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return ("unknown", None)
+    return ("expiring", exp.replace(tzinfo=timezone.utc))
+
+
+def _auth_headroom_guard(run: Run, args, pat: str, now=None) -> None:
+    """Refuse to rent a GPU whose pod cannot outlive its own credential.
+
+    The pod clones at boot and pushes results at the END of the job, so the
+    credential must stay valid for the whole deadline plus a margin. Raises
+    SystemExit BEFORE create_instance (nothing rented, $0); the run keeps
+    phases.fire unset, so the next launch resumes it and fires once `gh` has
+    self-refreshed. "unknown" proceeds with a log line: a GitHub API blip must
+    not become a new way to skip a week (the pod would surface a real outage).
+    """
+    need_min = _eff_deadline(run, args) + AUTH_HEADROOM_MARGIN_MIN
+    status, exp = _github_auth_expiry(pat)
+    if status == "rejected":
+        ledger("auth_rejected_prefire", run.state["run_id"])
+        raise SystemExit("ABORT: github credential REJECTED (401) before fire -- the pod "
+                         "clone would fail; nothing rented")
+    if status == "expiring":
+        now = now or datetime.now(timezone.utc)
+        left_min = (exp - now).total_seconds() / 60
+        run.state["auth_expires_at"] = exp.isoformat()
+        run.save()
+        if left_min < need_min:
+            ledger("auth_headroom_short", run.state["run_id"],
+                   expires_at=exp.isoformat(), left_min=round(left_min, 1),
+                   need_min=need_min)
+            raise SystemExit(
+                f"ABORT: github credential expires {exp.isoformat()} ({left_min:.0f}m left) "
+                f"< deadline+margin {need_min}m -- the pod could not clone/push; nothing "
+                f"rented. Re-run after `gh` self-refreshes (any `gh api user` past expiry).")
+        log(f"auth headroom OK: expires in {left_min:.0f}m >= {need_min}m")
+    else:
+        log(f"auth headroom: {status} (no expiry to bound)")
+
+
 def ph_fire(run: Run, args) -> None:
     if run.done("fire") or run.state["phases"].get("fire") == "skipped":
         return
@@ -285,10 +356,12 @@ def ph_fire(run: Run, args) -> None:
     if not best:
         raise SystemExit("ABORT: no eligible GPU offer under price/geo guard")
     dph = float(best["dph_total"])
+    gh_cred = secret("github")
+    _auth_headroom_guard(run, args, gh_cred)      # BEFORE anything is rented
     launch_credit = _read_launch_credit(args)   # BEFORE the rental starts billing
     resp = v.create_instance(
         id=best["id"], image=IMAGE, disk=50,
-        env={"RUnpodGHAPI": secret("github"),
+        env={"RUnpodGHAPI": gh_cred,
              "SCORE_BRANCH": run.state["score_branch"],
              "RESULTS_BRANCH": run.state["results_branch"]},
         onstart_cmd=ONSTART, runtype="ssh", label="zo-sentinel-score")
@@ -443,6 +516,11 @@ def _billed_dph(run, args) -> float:
 
 WEDGE_GRACE_MIN_DEFAULT = 25
 POD_PROGRESS_EVERY_SECS = 300
+# The pod's fail() prints this, then tries to push a `-fail` branch. When the
+# push itself cannot authenticate (wave 20261222-084115) no branch ever appears
+# and, without this, the watch waits out the whole deadline on a dead pod.
+POD_FAIL_MARKER = "===== SCORE_FAIL ====="
+POD_FAIL_GRACE_SECS = 600   # time for fail()'s own `-fail` push to land first
 
 
 def _instance_probe(run) -> dict:
@@ -508,6 +586,11 @@ def _pod_progress(run) -> str:
     except Exception as e:  # noqa: BLE001
         log(f"watch: pod progress unreadable ({e.__class__.__name__}); progress UNKNOWN")
         text = ""
+    if POD_FAIL_MARKER in str(text) and not run.state.get("_pod_score_fail_at"):
+        fl = _re.search(r"\[score-onstart\] FATAL: [^\n]*", str(text))
+        run.state["_pod_score_fail_at"] = now
+        run.state["_pod_fail_line"] = (fl.group(0) if fl else POD_FAIL_MARKER)[:300]
+        log(f"watch: pod printed SCORE_FAIL -- {run.state['_pod_fail_line']}")
     frag = ""
     for m in _re.finditer(r"(\d+)/(\d+)\s*\[", str(text)):
         done, total = m.group(1), m.group(2)
@@ -651,6 +734,12 @@ def ph_watch_collect(run: Run, args) -> None:
                            elapsed_h=round(elapsed_h, 2))
                     run.mark("watch", "failed", result="wedge")
                     break
+        fail_at = run.state.get("_pod_score_fail_at")
+        if fail_at and time.time() - fail_at >= POD_FAIL_GRACE_SECS:
+            ledger("pod_score_fail", run.state["run_id"],
+                   line=run.state.get("_pod_fail_line", ""), elapsed_h=round(elapsed_h, 2))
+            run.mark("watch", "failed", result="pod_score_fail")
+            break
         cap_usd = _eff_cap_usd(run, args)
         if cap_usd is not None:
             spent, basis = _spent_since_launch(run, est_cost)
@@ -675,7 +764,8 @@ def ph_watch_collect(run: Run, args) -> None:
         time.sleep(args.poll_secs)
     # COLLECT (forensics ALWAYS -- I3), from ok or fail branch
     url = f"https://x-access-token:{pat}@github.com/{SFT_REPO}.git"
-    branch = run.state["results_branch"] + ("-fail" if run.state.get("result") == "fail" else "")
+    branch = run.state["results_branch"] + (
+        "-fail" if run.state.get("result") in ("fail", "pod_score_fail") else "")
     coll = run.dir / "results"
     coll.mkdir(exist_ok=True)
     got = []
@@ -700,7 +790,7 @@ def ph_watch_collect(run: Run, args) -> None:
         _pull_instance_logs(run)
     # DESTROY decision (I4): success+forensics, or any breach => destroy now.
     if run.state.get("result") in ("ok", "fail", "cost_breach", "cap_hit", "deadline",
-                                   "wedge", "vanished"):
+                                   "wedge", "vanished", "pod_score_fail"):
         _destroy(run, run.state.get("result", "unknown"))
         run.mark("destroy")
     if run.state.get("result") != "ok":

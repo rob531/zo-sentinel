@@ -531,6 +531,20 @@ def server_page(server_id: str, request: Request):
         if view is not None:
             view["also_listed"] = also_listed(db, server_id)
     if view is None:
+        # "/s/<id>/" (a trailing slash some sharers and editors append) used to 404
+        # while every static page 307s to its slashless form. Ids may contain "/",
+        # so only fall back here, after the exact id found nothing: a real id that
+        # ends in "/" still gets its own page. Same-origin by construction (fixed
+        # "/s/" prefix, id fully percent-encoded); the target 404s on its own if
+        # the slashless id is not a server either.
+        bare = server_id.rstrip("/")
+        if bare != server_id and bare and _SAFE_ID.match(bare):
+            from urllib.parse import quote
+            loc = "/s/" + quote(bare, safe="")
+            if request.url.query:
+                loc += "?" + request.url.query
+            return RedirectResponse(loc, status_code=301,
+                                    headers={"Cache-Control": "public, max-age=600"})
         return HTMLResponse(render_not_found(server_id), status_code=404)
     return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
 

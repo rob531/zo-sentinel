@@ -3,11 +3,12 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, and_
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.read_surface_guard import require_small_corpus
 
 router = APIRouter()
 
@@ -36,9 +37,7 @@ def get_axis_stats(session: Session, server_id: Optional[str] = None, axis_name:
         func.avg(McpLlmAxisScore.p_critical).label('avg_p_critical'),
         func.stddev(McpLlmAxisScore.p_top).label('p_top_stddev'),
         func.count(McpLlmAxisScore.server_id).label('servers_scored'),
-        func.sum(func.case([
-            (McpServerRegistry.risk_tier == 'escalated', 1)
-        ], else_=0)).label('servers_escalated')
+        func.sum(case((McpLlmAxisScore.escalated.is_(True), 1), else_=0)).label('servers_escalated')
     ).join(
         McpServerRegistry,
         McpLlmAxisScore.server_id == McpServerRegistry.server_id
@@ -100,6 +99,8 @@ def get_scoring_axis_summary(
     min_scored_at: Optional[datetime] = None,
     session: Session = Depends(get_session)
 ):
+    if server_id is None:
+        require_small_corpus(session)
     axis_stats = get_axis_stats(session, server_id, axis_name, min_scored_at)
     tier_distribution = get_tier_distribution(session, server_id, axis_name, min_scored_at)
     last_updated = get_last_updated(session, server_id, axis_name, min_scored_at)
@@ -120,7 +121,7 @@ def get_scoring_axis_summary(
             for item in axis_stats
         ],
         "tier_distribution": [
-            {"risk_tier": item.risk_tier, "count": item.count}
+            {"risk_tier": item.risk_tier or "unassessed", "count": item.count}
             for item in tier_distribution
         ],
         "last_updated": last_updated

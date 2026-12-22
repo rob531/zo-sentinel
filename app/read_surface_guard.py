@@ -155,6 +155,21 @@ def timeout_as_503(exc: BaseException) -> HTTPException:
     raise exc
 
 
+# Some reports work over whole tables in memory, so they are only offered on a small corpus.
+WHOLE_TABLE_REPORT_MAX_SERVERS = 5000
+
+
+def require_small_corpus(db: Session) -> None:
+    """Refuse, before reading anything, a report that cannot run on a corpus this size."""
+    from app.models import McpServerRegistry
+    beyond = db.query(McpServerRegistry.server_id).order_by(McpServerRegistry.server_id).offset(
+        WHOLE_TABLE_REPORT_MAX_SERVERS).limit(1).first()
+    if beyond is not None:
+        raise HTTPException(status_code=503, detail=(
+            "this report is only available on a corpus of up to "
+            f"{WHOLE_TABLE_REPORT_MAX_SERVERS} servers"))
+
+
 # Background statement budget: the full corpus aggregates cost ~460s cold on
 # the 1-vCPU Fly PG (distinct-servers over 4.7M scores + the never-scored
 # anti-join over 560k registry rows), fundamentally more than any client will

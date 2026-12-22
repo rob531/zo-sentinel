@@ -19,8 +19,20 @@ from app.main import app  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-# Writers: document.cookie = "name=1; ..."  (either quote style)
-_WRITE = re.compile(r"""document\.cookie\s*=\s*["']\s*([A-Za-z0-9_]+)=1\b""")
+# Writers: document.cookie = "name=1; ...; path=/; ..."  (either quote style). The
+# cookie must be site-wide: without path=/ it would be scoped to /disclaimer and the
+# / gate and /s/ notice could not see it.
+_WRITE = re.compile(
+    r"""document\.cookie\s*=\s*["']\s*([A-Za-z0-9_]+)=1;[^"']*?\bpath=/(?=[;\s"'])""",
+    re.IGNORECASE,
+)
+_LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+
+
+def _code(text: str) -> str:
+    """Drop JS comments so a commented-out cookie write cannot satisfy the test."""
+    return _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", text))
 # Readers: /(^|;\s*)name=1/.test(document.cookie)  (the \s may be escaped in Python source)
 _READ = re.compile(r"""\(\^\|;\\{1,2}s\*\)([A-Za-z0-9_]+)=1/\.test\(document\.cookie\)""")
 
@@ -28,7 +40,7 @@ _READ = re.compile(r"""\(\^\|;\\{1,2}s\*\)([A-Za-z0-9_]+)=1/\.test\(document\.co
 def _written_by_disclaimer(c: TestClient) -> set[str]:
     page = c.get("/disclaimer")
     assert page.status_code == 200
-    return set(_WRITE.findall(page.text))
+    return set(_WRITE.findall(_code(page.text)))
 
 
 def test_disclaimer_writes_the_cookie_the_landing_gate_reads():

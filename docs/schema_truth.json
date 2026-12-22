@@ -358,15 +358,21 @@
     "public_names": [
       "Base",
       "DATABASE_URL",
+      "REQUEST_STATEMENT_TIMEOUT_MS",
+      "RequestSession",
+      "RequestSessionLocal",
       "Session",
       "SessionLocal",
       "create_engine",
       "declarative_base",
       "engine",
+      "event",
       "get_session",
       "init_db",
+      "os",
       "sessionmaker",
-      "settings"
+      "settings",
+      "text"
     ]
   },
   "does_not_exist": [

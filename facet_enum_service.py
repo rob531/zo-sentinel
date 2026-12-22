@@ -45,6 +45,7 @@ _REFRESH_LOCK = threading.Lock()
 CACHE_TTL_SECS = 300
 STALE_MAX_SECS = 3600
 FACETS_STATS_KEY = "facets_cache"
+FACETS_ADVISORY_LOCK = 20261221
 
 
 def latest_global_model_version(db: Session) -> Optional[str]:
@@ -230,6 +231,13 @@ def _run_locked_refresh(session_factory=None) -> None:
             db = SessionLocal()
         else:
             db = session_factory()
+        if _dialect_name(db) == "postgresql":
+            # One refresh at a time across all workers and machines (each has its own
+            # _REFRESH_LOCK), and never past 5 minutes. Both end with the transaction.
+            if not db.execute(text("SELECT pg_try_advisory_xact_lock(:k)"),
+                              {"k": FACETS_ADVISORY_LOCK}).scalar():
+                return
+            db.execute(text("SET LOCAL statement_timeout = 300000"))
         facets = compute_facets(db)
         _CACHE["facets"] = facets
         _CACHE["at"] = time.time()

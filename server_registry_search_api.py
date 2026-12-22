@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
 from app.identity import canonical_map
@@ -14,6 +14,13 @@ from verdict_breakdown_api import _latest_model_version
 router = APIRouter()
 
 MAX_LIMIT = 100
+
+# Rows whose registry tier carries no verdict. They sort after assessed rows so a
+# risk lookup's first page shows verdicts: on prod 2026-12-22, ordered by key alone,
+# q=slack put 5 unassessed rows in its top 10 while 725 of its 1107 matches were
+# assessed (r11-35).
+_UNASSESSED = or_(McpServerRegistry.risk_tier.is_(None),
+                  func.lower(McpServerRegistry.risk_tier).in_(("unassessed", "unknown", "")))
 
 
 def _like_literal(s: str) -> str:
@@ -122,7 +129,12 @@ def search_servers(
         # matching rows its scan reaches first, so the same search gave a different
         # shortlist each time (r11-31: postgres shared 1/10 then 0/10 across 3 calls).
         # server_id is the primary key, so the order is total and index-backed.
-        results = query.order_by(McpServerRegistry.server_id).limit(limit).all()
+        # Assessed rows rank first; server_id stays the last key, so the order is
+        # still total. Prod read-only EXPLAIN 2026-12-22: worst 732ms (q=mcp, 524k
+        # matches) against the 8000ms read budget, every other shape under 250ms.
+        results = (query.order_by(case((_UNASSESSED, 1), else_=0),
+                                  McpServerRegistry.server_id)
+                   .limit(limit).all())
         tiers = _shown_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):

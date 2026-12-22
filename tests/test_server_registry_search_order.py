@@ -72,8 +72,10 @@ def test_limited_search_sql_is_ordered_by_primary_key(env, params):
     c, seen = env
     _ids(c.get("/servers/search", params=dict(params, limit=2)))
     sql = _search_sql(seen)
-    assert "order by mcp_server_registry.server_id" in sql
-    assert sql.index("order by") < sql.index("limit")
+    assert "order by" in sql and sql.index("order by") < sql.index("limit")
+    # The primary key is the LAST sort key, so the order stays total.
+    order = sql[sql.index("order by"):sql.index("limit")]
+    assert order.rstrip().endswith("mcp_server_registry.server_id")
 
 
 def test_limit_takes_the_lowest_keys_not_scan_order(env):

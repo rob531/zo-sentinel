@@ -101,7 +101,8 @@
   </select>
 
   <label for="why">Explanation</label>
-  <textarea id="why" placeholder="What's wrong, and what evidence supports the tier you propose? (min 10 characters)"></textarea>
+  <textarea id="why" aria-describedby="whyHint" placeholder="What's wrong, and what evidence supports the tier you propose? (min 10 characters)"></textarea>
+  <div class="hint" id="whyHint">Your explanation will be public. Your account details won't be shown. Please leave out anything private.</div>
 
   <div class="bar">
     <button id="sendBtn">Submit dispute</button>

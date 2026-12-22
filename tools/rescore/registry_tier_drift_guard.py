@@ -211,7 +211,9 @@ def bucket_by_age(rows, cutoff):
     it is drift the hourly cure structurally CANNOT reach. Returns (transient, [stranded_id, ...])."""
     transient, stranded = 0, []
     for sid, newest in rows:
-        n = newest.replace(tzinfo=None) if (newest is not None and newest.tzinfo) else newest
+        n = newest
+        if n is not None and n.tzinfo is not None:      # aware -> naive UTC (never just strip the tz)
+            n = n.astimezone(_dt.timezone.utc).replace(tzinfo=None)
         if n is not None and n > cutoff:
             transient += 1
         else:
@@ -219,17 +221,30 @@ def bucket_by_age(rows, cutoff):
     return transient, stranded
 
 
-def age_split(cur, drifted_ids, window_hours):
+def transient_cutoff(now, window_hours, cadence_hours):
+    """PURE. Newest-score age below which the NEXT sync is GUARANTEED to still select a row.
+    The sync re-runs within cadence_hours and selects scored_at > its-now - window_hours, so a row
+    is only guaranteed reachable if it is younger than window - cadence (Argon-4 hole 1,
+    2026-12-22: with the bare window a 2.5h-old row read TRANSIENT yet is 3.5h old at the next
+    tick and strands). Clamped at 0: a cadence >= window means nothing is guaranteed."""
+    return now - _dt.timedelta(hours=max(0.0, window_hours - cadence_hours))
+
+
+def age_split(cur, drifted_ids, window_hours, cadence_hours=1.0, now=None):
     """Split the drifted set into sync-reachable (transient lag) vs stranded (a leak the hourly
-    cure cannot reach). Report-only; one bounded index query over the drifted server_ids."""
-    out = {"window_hours": window_hours, "transient": 0, "stranded": 0, "stranded_examples": []}
+    cure cannot reach, or will not reach before the row leaves its window). Report-only.
+    Newest score is taken over ANY axis, the same prefilter the sync uses (_iter_rows), not one axis."""
+    out = {"window_hours": window_hours, "cadence_hours": cadence_hours,
+           "transient": 0, "stranded": 0, "stranded_examples": []}
     ids = list(drifted_ids)
     if not ids:
         return out
-    cur.execute("SELECT server_id, max(scored_at) FROM mcp_llm_axis_scores "
-                "WHERE server_id = ANY(%s) AND axis_name = 'overall_risk' GROUP BY server_id", (ids,))
-    newest = dict(cur.fetchall())
-    cutoff = _dt.datetime.utcnow() - _dt.timedelta(hours=window_hours)
+    newest = {}
+    for i in range(0, len(ids), 5000):        # same chunking as _iter_rows
+        cur.execute("SELECT server_id, max(scored_at) FROM mcp_llm_axis_scores "
+                    "WHERE server_id = ANY(%s) GROUP BY server_id", (ids[i:i + 5000],))
+        newest.update(dict(cur.fetchall()))
+    cutoff = transient_cutoff(now or _dt.datetime.utcnow(), window_hours, cadence_hours)
     transient, stranded = bucket_by_age([(sid, newest.get(sid)) for sid in ids], cutoff)
     out["transient"], out["stranded"] = transient, len(stranded)
     out["stranded_examples"] = [{"server_id": s, "newest_score": str(newest.get(s))} for s in stranded[:10]]
@@ -249,7 +264,17 @@ def _self_test() -> int:
     assert tr2 == 2 and set(st2) == {"none"}, (tr2, st2)                # 'old' must FLIP to transient
     _, st3 = bucket_by_age([("none", None)], _dt.datetime(1970, 1, 1))  # score-less: stranded always
     assert st3 == ["none"], st3
-    print("self-test OK: fresh->transient, old/none->stranded, cutoff-shift flips 'old' (control)")
+    aware = _dt.datetime(2026, 1, 1, 8, 30, tzinfo=_dt.timezone(_dt.timedelta(hours=-5)))  # = 13:30 UTC
+    tr4, _ = bucket_by_age([("aware", aware)], c)                       # stripping tz would read 08:30
+    assert tr4 == 1, "aware timestamp must be converted to UTC, not stripped"
+    now = _dt.datetime(2026, 1, 1, 12, 0, 0)
+    cut = transient_cutoff(now, 3.0, 1.0)                               # guaranteed-reachable bound
+    assert cut == _dt.datetime(2026, 1, 1, 10, 0, 0), cut
+    tr5, st5 = bucket_by_age([("2.5h", _dt.datetime(2026, 1, 1, 9, 30))], cut)
+    assert tr5 == 0 and st5 == ["2.5h"], "a 2.5h-old row is NOT guaranteed reachable by a 3h/1h sync"
+    assert transient_cutoff(now, 1.0, 2.0) == now                       # cadence >= window: clamp
+    print("self-test OK: fresh->transient, old/none->stranded, cutoff-shift flips 'old', "
+          "aware->UTC, window-minus-cadence margin (control)")
     return 0
 
 
@@ -272,6 +297,9 @@ def main(argv=None) -> int:
     ap.add_argument("--sync-window-hours", type=float, default=3.0,
                     help="the hourly sync's --since-hours; drift whose newest score is older than "
                          "this is STRANDED -- unreachable by that cure. Report-only split, verdict unchanged.")
+    ap.add_argument("--sync-cadence-hours", type=float, default=1.0,
+                    help="how often the sync re-runs (hourly task); transient = younger than "
+                         "window - cadence, the age the next tick is guaranteed to still select")
     ap.add_argument("--self-test", action="store_true",
                     help="run the age-split negative control offline (no DB) and exit")
     a = ap.parse_args(argv)
@@ -307,7 +335,8 @@ def main(argv=None) -> int:
             B.release_tier_lock(conn)      # the paced live sample is light: do not hold up the sync
             # Report-only: is the drift normal sub-sync-interval lag, or a stranded tail the hourly
             # --since-hours cure can never reach? (verdict/alert below are unchanged.)
-            summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours)
+            summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours,
+                                                   a.sync_cadence_hours)
         summary["live_sample"] = sample(conn, a.sample, a.origin)
         conn.close()
     except Exception as e:  # noqa: BLE001

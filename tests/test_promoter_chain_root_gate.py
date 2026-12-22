@@ -100,3 +100,31 @@ def test_unmet_requires_helper(tmp_path, monkeypatch):
     assert promoter._unmet_requires({"requires": ["there.py"]}) == []
     assert promoter._unmet_requires({"requires": ["missing.py"]}) == ["missing.py"]
     assert promoter._unmet_requires({}) == []                      # leaf
+
+
+# --- held or colliding directives must not use up the per-cycle cap ------------
+
+def test_held_dependents_do_not_starve_promotable_leaf(tmp_path, monkeypatch):
+    """Builder idle 2026-12-09..21: ten held dependents sorted first and used the
+    whole cap every cycle, so no leaf behind them was ever promoted."""
+    monkeypatch.setattr(promoter, "REPO_ROOT", tmp_path)
+    proposed, pending = _dirs(tmp_path)
+    for i in range(10):
+        _write(proposed, f"a{i}_router_py.json",
+               _directive(f"services/staged/a{i}/router.py", [f"services/staged/a{i}/logic.py"]))
+    leaf = _write(proposed, "z_logic_py.json", _directive("services/staged/z/logic.py", []))
+    c = promoter.run_once(proposed, pending, min_age_secs=0, max_per_cycle=10)
+    assert (pending / leaf.name).exists()
+    assert c["promoted"] == 1 and c["skipped"] == 10
+
+
+def test_collisions_do_not_starve_promotable_leaf(tmp_path, monkeypatch):
+    monkeypatch.setattr(promoter, "REPO_ROOT", tmp_path)
+    proposed, pending = _dirs(tmp_path)
+    for i in range(3):
+        d = _directive(f"services/staged/a{i}/logic.py", [])
+        _write(proposed, f"a{i}_logic_py.json", d)
+        _write(pending, f"a{i}_logic_py.json", d)
+    leaf = _write(proposed, "z_logic_py.json", _directive("services/staged/z/logic.py", []))
+    promoter.run_once(proposed, pending, min_age_secs=0, max_per_cycle=3)
+    assert (pending / leaf.name).exists()

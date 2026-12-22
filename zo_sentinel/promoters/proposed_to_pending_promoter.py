@@ -756,8 +756,12 @@ def run_once(
             continue
 
         counters.eligible += 1
-        promoted_or_attempted += 1
-        _do_promote(src, pending_dir, dry_run, counters, directives_root=directives_root)
+        outcome = _do_promote(src, pending_dir, dry_run, counters, directives_root=directives_root)
+        # Files left where they are must not use up the cap: ten held dependents
+        # at the front of the scan starved every leaf behind them (builder idle
+        # 2026-12-09..21).
+        if outcome not in ("deferred_requires", "collision"):
+            promoted_or_attempted += 1
 
     log.info(counters.summary_line())
     return counters.as_dict()

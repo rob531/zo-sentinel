@@ -8,6 +8,7 @@ from sqlalchemy import select
 import served_tier
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import stored_unrated
 from app.read_surface_guard import require_small_corpus
 from serving_model_allowlist import serving_model_allowlist
 
@@ -33,7 +34,7 @@ class ScoringConsistencyResponse(BaseModel):
     """
     server_id: str
     name: Optional[str] = None
-    status: str                      # assessed | unassessed | under_recalibration
+    status: str                      # assessed | unassessed | unrated | under_recalibration
     sft_risk_tier: Optional[str] = None
     derived_risk_tier: int
     overall_risk_axis: AxisData
@@ -80,13 +81,15 @@ def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyRe
     scores = _newest_served(all_scores)
     model_version = scores[0].model_version if scores else None
     hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
+    # The rating is withheld for too little evidence: nothing to compare, and the label is not shown.
+    unrated = not hidden and stored_unrated(server)
     if hidden:
         scores = []
 
     labels = {s.axis_name: s.label for s in scores if s.label}
     gate = served_tier.gate(server.url, server.name, labels)
-    published = served_tier.published_tier(server.url, server.name, labels, gate)
-    override_tier = published if gate["capped"] else None
+    published = None if unrated else served_tier.published_tier(server.url, server.name, labels, gate)
+    override_tier = published if gate["capped"] and not unrated else None
     derived_tier = convert_to_tier(published)
     consistency = (round(compute_consistency(server.risk_tier, derived_tier, override_tier), 2)
                    if published else None)
@@ -94,16 +97,16 @@ def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyRe
     return ScoringConsistencyResponse(
         server_id=server.server_id,
         name=server.name,
-        status="under_recalibration" if hidden else "assessed" if published else "unassessed",
+        status="under_recalibration" if hidden else "unrated" if unrated else "assessed" if published else "unassessed",
         sft_risk_tier=None if hidden else server.risk_tier,
         derived_risk_tier=derived_tier,
-        overall_risk_axis=AxisData(axis_name="overall_risk", label=labels.get("overall_risk", "unknown")),
+        overall_risk_axis=AxisData(axis_name="overall_risk", label="unknown" if unrated else labels.get("overall_risk", "unknown")),
         derived_axes=[AxisData(axis_name=s.axis_name, label=s.label)
                       for s in scores if s.axis_name != "overall_risk"],
         trust_override=TrustOverrideResult(
-            triggered=gate["capped"],
+            triggered=gate["capped"] and not unrated,
             tier=override_tier,
-            reason=gate["trust_basis"] if gate["capped"] else None,
+            reason=gate["trust_basis"] if gate["capped"] and not unrated else None,
         ),
         consistency_score=consistency,
     )

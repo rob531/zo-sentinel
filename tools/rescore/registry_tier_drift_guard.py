@@ -75,6 +75,8 @@ def live_tier(origin: str, server_id: str, timeout: float = 15.0):
         return None, True
     if status == "unassessed":
         return ST.UNASSESSED, True
+    if status == "unrated":
+        return B.R.UNRATED, True
     if status == "assessed":
         return (sc.get("tier") or ST.UNASSESSED), True
     return None, False
@@ -177,9 +179,11 @@ def sample(conn, n: int, origin: str) -> dict:
             mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow])
         cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
                     [canon_ids] + mv_params)
-        for r in cur.fetchall():
+        rows = cur.fetchall()
+        held = B.withheld(cur, rows)
+        for r in rows:
             registry[r[0]] = r[4]
-            target, _ = B.plan_row(*r)
+            target, _ = B.plan_row(*r, withhold=r[0] in held)
             planned[r[0]] = target
     out = {"checked": len(live), "errors": errors}
     out.update(compare_live(live, cmap, registry, planned))
@@ -326,7 +330,7 @@ def main(argv=None) -> int:
             st = Counter()
             drifted_ids = []
             for batch in B.iter_rows(cur, None):
-                ch, s = B.plan(batch)
+                ch, s = B.plan(batch, B.withheld(cur, batch))
                 st.update(s)
                 drifted_ids.extend(sid for sid, _old, _new in ch)
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],

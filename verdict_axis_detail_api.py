@@ -20,6 +20,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app import rating_view as _rating
+from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
@@ -157,16 +159,21 @@ def get_verdict_axis_detail(
 
     gate = trust_gate(url, name, labels)
 
+    published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
+    if _rating.published(db, reg, labels, tier)[0] == UNRATED:
+        verdict = published = tier = UNRATED
+        axes.pop("overall_risk", None)
+
     return VerdictAxisDetailResponse(
         server_id=server_id,
         name=name,
         verdict=verdict,
         axes=axes,
         derived=DerivedFields(
-            published_overall_risk=gate.get("published_overall_risk"),
+            published_overall_risk=published,
             trusted=bool(gate.get("trusted")),
         ),
-        risk_tier=_compute_risk_tier(labels),
+        risk_tier=tier,
         scored_at=scored_at,
     )
 

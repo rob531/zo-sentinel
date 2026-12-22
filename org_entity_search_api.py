@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry, McpLlmAxisScore, User, Org
+from app.rating_view import shown_scores
 from app.security import Principal, get_principal
 from app.rbac import require_role
 from server_registry_search_api import _like_literal
@@ -160,7 +161,7 @@ def get_server_axes(
         q = q.filter(McpLlmAxisScore.model_version == model_version)
 
     rows = q.order_by(McpLlmAxisScore.axis_name).all()
-    return [AxisScoresResponse.model_validate(r) for r in rows]
+    return [AxisScoresResponse.model_validate(r) for r in shown_scores(db, rows)]
 
 
 @router.get("/users", response_model=SearchResponse)

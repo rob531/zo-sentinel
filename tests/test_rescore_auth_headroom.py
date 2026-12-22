@@ -1,0 +1,227 @@
+"""Wave 20261222-084115 died at the pod's `git clone`, and nobody noticed for 3h.
+
+The rebuilt tower's `gh` login issues 8h self-refreshing tokens. The driver read
+the live one at ~08:41Z; `gh` rotated it at 08:49:02Z; the pod cloned at 08:55Z
+and got "Invalid username or token" x5 -> SCORE_FAIL. Its fail() could not push
+a `-fail` branch with the same dead credential, so the watch loop saw no results
+branch and burned the whole 174m deadline (~$1) against a pod that had quit.
+
+Two guards, each tested on both poles:
+  1. pre-fire: refuse to rent when the credential cannot outlive deadline+margin
+     (nothing rented, run stays resumable) -- and do NOT refuse when it can.
+  2. watch: the pod's own SCORE_FAIL marker ends the watch after a grace, and the
+     instance is DESTROYED -- and a healthy pod log never trips it.
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import sys
+import types
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "tools" / "rescore" / "weekly_rescore.py"
+NOW = datetime(2026, 12, 22, 8, 41, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(scope="module")
+def wr():
+    spec = importlib.util.spec_from_file_location("weekly_rescore", MODULE_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["weekly_rescore"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Run:
+    def __init__(self, **state):
+        self.state = {"run_id": "T", "phases": {}, **state}
+        self.dir = None
+
+    def save(self):
+        pass
+
+    def done(self, phase):
+        return self.state["phases"].get(phase) == "done"
+
+    def mark(self, phase, status="done", **kw):
+        self.state["phases"][phase] = status
+        self.state.update(kw)
+
+
+@pytest.fixture
+def quiet(wr, monkeypatch):
+    events = []
+    monkeypatch.setattr(wr, "ledger", lambda ev, rid, **kw: events.append((ev, kw)))
+    monkeypatch.setattr(wr, "log", lambda msg: None)
+    monkeypatch.setattr(wr, "_eff_deadline", lambda run, args: 174)
+    return events
+
+
+def _expiry(wr, monkeypatch, status, exp=None):
+    monkeypatch.setattr(wr, "_github_auth_expiry", lambda pat: (status, exp))
+
+
+# ---------------------------------------------------------------- pre-fire guard
+def test_short_headroom_refuses_before_renting(wr, monkeypatch, quiet):
+    """POLE A: the 12-22 shape -- 8 minutes left vs 204 needed -> refuse, $0."""
+    _expiry(wr, monkeypatch, "expiring", NOW + timedelta(minutes=8))
+    run = _Run()
+    with pytest.raises(SystemExit) as e:
+        wr._auth_headroom_guard(run, None, "k", now=NOW)
+    assert "nothing rented" in str(e.value)
+    assert quiet and quiet[0][0] == "auth_headroom_short"
+    assert "fire" not in run.state["phases"]          # stays resumable
+
+
+def test_ample_headroom_proceeds(wr, monkeypatch, quiet):
+    """POLE B: a freshly refreshed 8h credential must NOT block the wave."""
+    _expiry(wr, monkeypatch, "expiring", NOW + timedelta(hours=8))
+    run = _Run()
+    wr._auth_headroom_guard(run, None, "k", now=NOW)   # no raise
+    assert run.state["auth_expires_at"].startswith("2026-12-22T16:41")
+    assert not quiet
+
+
+def test_boundary_is_deadline_plus_margin(wr, monkeypatch, quiet):
+    need = 174 + wr.AUTH_HEADROOM_MARGIN_MIN
+    _expiry(wr, monkeypatch, "expiring", NOW + timedelta(minutes=need))
+    wr._auth_headroom_guard(_Run(), None, "k", now=NOW)        # exactly enough: ok
+    _expiry(wr, monkeypatch, "expiring", NOW + timedelta(minutes=need - 1))
+    with pytest.raises(SystemExit):
+        wr._auth_headroom_guard(_Run(), None, "k", now=NOW)
+
+
+def test_rejected_credential_refuses(wr, monkeypatch, quiet):
+    _expiry(wr, monkeypatch, "rejected")
+    with pytest.raises(SystemExit):
+        wr._auth_headroom_guard(_Run(), None, "k", now=NOW)
+
+
+@pytest.mark.parametrize("status", ["non_expiring", "unknown"])
+def test_non_expiring_and_unknown_do_not_block(wr, monkeypatch, quiet, status):
+    """A GitHub API blip must not become a new way to skip a week."""
+    _expiry(wr, monkeypatch, status)
+    wr._auth_headroom_guard(_Run(), None, "k", now=NOW)
+
+
+# ------------------------------------------------------- expiry header parsing
+class _Resp:
+    def __init__(self, headers):
+        self.headers = headers
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_header_is_parsed_as_utc(wr, monkeypatch):
+    hdr = {"github-authentication-token-expiration": "2026-12-22 16:49:02 UTC"}
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: _Resp(hdr))
+    status, exp = wr._github_auth_expiry("k")
+    assert status == "expiring"
+    assert exp == datetime(2026, 12, 22, 16, 49, 2, tzinfo=timezone.utc)
+
+
+def test_absent_header_is_non_expiring(wr, monkeypatch):
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: _Resp({}))
+    assert wr._github_auth_expiry("k") == ("non_expiring", None)
+
+
+def test_401_is_rejected_other_errors_unknown(wr, monkeypatch):
+    def raise_code(code):
+        def f(req, timeout):
+            raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO())
+        return f
+    monkeypatch.setattr("urllib.request.urlopen", raise_code(401))
+    assert wr._github_auth_expiry("k")[0] == "rejected"
+    monkeypatch.setattr("urllib.request.urlopen", raise_code(503))
+    assert wr._github_auth_expiry("k")[0] == "unknown"
+
+
+# ------------------------------------------------------ SCORE_FAIL in the watch
+FAIL_LOG = (
+    "[score-onstart] clone attempt 5/5 FAILED rc=0; git said:\n"
+    "    | fatal: Authentication failed for 'https://github.com/x/y.git/'\n"
+    "[score-onstart] FATAL: clone (5 attempts, see git output above)\n"
+    "===== SCORE_FAIL =====\n"
+)
+OK_LOG = "inputs.jsonl:  30%|###   | 8600/28601 [09:12<21:44,  7.14it/s]\n"
+
+
+def _fake_vast(monkeypatch, wr, text):
+    monkeypatch.setattr(wr, "secret", lambda name: "k")
+    fake = type("V", (), {"logs": lambda self, *a, **k: text})
+    monkeypatch.setitem(sys.modules, "vastai_sdk",
+                        types.SimpleNamespace(VastAI=lambda **k: fake()))
+
+
+def test_pod_progress_records_the_fatal_line(wr, monkeypatch, quiet):
+    _fake_vast(monkeypatch, wr, FAIL_LOG)
+    run = _Run(instance_id=1)
+    wr._pod_progress(run)
+    assert run.state["_pod_score_fail_at"]
+    assert "FATAL: clone" in run.state["_pod_fail_line"]
+
+
+def test_healthy_pod_log_never_sets_the_flag(wr, monkeypatch, quiet):
+    _fake_vast(monkeypatch, wr, OK_LOG)
+    run = _Run(instance_id=1)
+    assert wr._pod_progress(run) == "8600/28601"
+    assert "_pod_score_fail_at" not in run.state
+
+
+def _drive_watch(wr, monkeypatch, tmp_path, fail_age_secs):
+    """Run ph_watch_collect with every external call stubbed; return (run, destroyed)."""
+    destroyed = []
+    monkeypatch.setattr(wr, "secret", lambda name: "k")
+    monkeypatch.setattr(wr, "_billed_dph", lambda run, args: 0.33)
+    monkeypatch.setattr(wr, "_results_state", lambda run, pat: "")
+    monkeypatch.setattr(wr, "_instance_probe",
+                        lambda run: {"present": True, "actual_status": "running"})
+    monkeypatch.setattr(wr, "_eff_cap_usd", lambda run, args: None)
+    monkeypatch.setattr(wr, "_eff_cost_cap", lambda run, args: 99.0)
+    monkeypatch.setattr(wr, "_watch_basis", lambda run, probe: "")
+    monkeypatch.setattr(wr, "_pull_instance_logs", lambda run: None)
+    monkeypatch.setattr(wr, "_destroy", lambda run, reason: destroyed.append(reason))
+    monkeypatch.setattr(wr.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr=""))
+    sleeps = []
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) > 3:
+            raise RuntimeError("watch did not stop")
+    monkeypatch.setattr(wr.time, "sleep", fake_sleep)
+    fired = datetime.now(timezone.utc) - timedelta(minutes=12)
+    run = _Run(fired_at=fired.isoformat(), results_branch="rb", instance_id=1,
+               status_seen=["running"],
+               _pod_score_fail_at=wr.time.time() - fail_age_secs, _pod_fail_line="FATAL: clone")
+    run.dir = tmp_path
+    args = types.SimpleNamespace(poll_secs=1, wedge_grace_min=25)
+    return run, destroyed, args
+
+
+def test_watch_ends_on_score_fail_and_destroys(wr, monkeypatch, quiet, tmp_path):
+    """POLE A: marker seen > grace ago, no branch -> pod_score_fail, instance destroyed."""
+    run, destroyed, args = _drive_watch(wr, monkeypatch, tmp_path, wr.POD_FAIL_GRACE_SECS + 5)
+    with pytest.raises(SystemExit) as e:
+        wr.ph_watch_collect(run, args)
+    assert run.state["result"] == "pod_score_fail"
+    assert destroyed == ["pod_score_fail"]           # no GPU left billing
+    assert "did not produce results" in str(e.value)
+    assert ("pod_score_fail" in [ev for ev, _ in quiet])
+
+
+def test_watch_waits_inside_grace_for_fail_branch(wr, monkeypatch, quiet, tmp_path):
+    """POLE B: marker just seen -> keep polling (fail() may still push `-fail`)."""
+    run, destroyed, args = _drive_watch(wr, monkeypatch, tmp_path, 0)
+    with pytest.raises(RuntimeError, match="did not stop"):
+        wr.ph_watch_collect(run, args)
+    assert "result" not in run.state and not destroyed

@@ -63,3 +63,8 @@ def test_tier_rule_describes_what_the_serving_code_does(body, url, name, labels,
 
 def test_disclaimer_is_word_for_word(body):
     assert body["disclaimer"] == DISCLAIMER
+
+
+def test_says_what_ratings_rest_on(body):
+    assert "public listing" in body["basis"] and "not read its code" in body["basis"]
+    assert "Six of the seven" in body["axes_note"]

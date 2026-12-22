@@ -118,7 +118,11 @@ def search_servers(
     # no worker pin); no-op on sqlite (dev/CI). Root cure (trigram index) is HELD.
     arm_statement_timeout(db_session)
     try:
-        results = query.limit(limit).all()
+        # A total order before the LIMIT: without one Postgres returns whichever
+        # matching rows its scan reaches first, so the same search gave a different
+        # shortlist each time (r11-31: postgres shared 1/10 then 0/10 across 3 calls).
+        # server_id is the primary key, so the order is total and index-backed.
+        results = query.order_by(McpServerRegistry.server_id).limit(limit).all()
         tiers = _shown_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):

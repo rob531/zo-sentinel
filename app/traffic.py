@@ -60,7 +60,7 @@ _BOT_RE = re.compile(
 _BUCKETS = {
     "", "app", "api", "static", "webhooks", "health", "disclaimer", "ask", "scan",
     "perspectives", "roadmap", "threat-intel", "dispute", "explore", "dashboard",
-    "s", "server", "badge", "robots.txt", "sitemap.xml", "llms.txt", ".well-known",
+    "s", "server", "badge", "mcp", "robots.txt", "sitemap.xml", "llms.txt", ".well-known",
     "favicon.ico", "spine", "auth", "rbac",
 }
 

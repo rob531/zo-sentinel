@@ -14,6 +14,8 @@ from verdict_breakdown_api import _latest_model_version
 router = APIRouter()
 
 MAX_LIMIT = 100
+# Reads one tier-filtered page may take while held-back rows are dropped (r11-45).
+_MAX_READ_ROUNDS = 4
 
 
 def _like_literal(s: str) -> str:
@@ -186,27 +188,51 @@ def search_servers(
         # whether another exists. Both reads stay PK range scans that stop at LIMIT.
         want = limit + 1
         sid = McpServerRegistry.server_id
-        if cursor is None or cursor[0] == "a":
-            head = query.filter(assessed)
-            if cursor is not None:
-                head = head.filter(sid > cursor[1])
-            first = head.order_by(sid).limit(want).all()
+
+        def read_after(cur):
+            if cur is None or cur[0] == "a":
+                head = query.filter(assessed)
+                if cur is not None:
+                    head = head.filter(sid > cur[1])
+                first = head.order_by(sid).limit(want).all()
+            else:
+                first = []
+            rest = []
+            if len(first) < want:
+                tail = query.filter(unassessed)
+                if cur is not None and cur[0] == "u":
+                    tail = tail.filter(sid > cur[1])
+                rest = tail.order_by(sid).limit(want - len(first)).all()
+            seen = {s.server_id for s in first}  # a tier that flips between the reads
+            return ([("a", s) for s in first]
+                    + [("u", s) for s in rest if s.server_id not in seen])
+
+        # With ?risk_tier= a row whose shown tier differs from its stored one is
+        # dropped below; a hidden tier must not be inferable from which rows the
+        # filter returns. So the cursor names only a row the caller was SHOWN: read
+        # on (internal cursor, never returned) until limit+1 rows are kept or the
+        # matches run out. A dropped row's id must never reach next_cursor.
+        kept, tiers, cur = [], {}, cursor
+        for _ in range(_MAX_READ_ROUNDS):
+            batch = read_after(cur)
+            tiers.update(_shown_tiers(db_session, [s for _, s in batch]))
+            kept += [(b, s) for b, s in batch
+                     if not risk_tier or tiers[s.server_id] == risk_tier]
+            if len(kept) > limit or len(batch) < want:
+                exhausted = len(batch) < want
+                break
+            cur = (batch[-1][0], batch[-1][1].server_id)
         else:
-            first = []
-        rest = []
-        if len(first) < want:
-            tail = query.filter(unassessed)
-            if cursor is not None and cursor[0] == "u":
-                tail = tail.filter(sid > cursor[1])
-            rest = tail.order_by(sid).limit(want - len(first)).all()
-        seen = {s.server_id for s in first}  # a tier that flips between the reads
-        read = ([("a", s) for s in first]
-                + [("u", s) for s in rest if s.server_id not in seen])
-        more = len(read) > limit
-        read = read[:limit]
-        next_cursor = f"{read[-1][0]}:{read[-1][1].server_id}" if more else None
-        results = [s for _, s in read]
-        tiers = _shown_tiers(db_session, results)
+            exhausted = False
+        if not kept and not exhausted:
+            raise HTTPException(
+                status_code=503,
+                detail=("search could not find a shown row within the read budget "
+                        "for this tier filter; narrow it and retry"))
+        more = len(kept) > limit or not exhausted
+        kept = kept[:limit]
+        next_cursor = f"{kept[-1][0]}:{kept[-1][1].server_id}" if more else None
+        results = [s for _, s in kept]
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -216,11 +242,6 @@ def search_servers(
             ) from e
         raise
 
-    if risk_tier:
-        # A hidden tier must not be inferable from which rows the filter returns.
-        # The cursor stays on the last row READ, so a page this drops rows from can
-        # come back short and still carry a next_cursor.
-        results = [s for s in results if tiers[s.server_id] == risk_tier]
 
     return {
         "results": [

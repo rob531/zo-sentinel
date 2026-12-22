@@ -99,6 +99,9 @@ def assessment_payload(view: dict) -> dict:
             status="assessed", tier=view["tier"],
             summary=P.TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed")),
             evidence=(round(view["evidence"], 2) if view["evidence"] is not None else None),
+            # Same number under its right name. `evidence` stays for clients that already read it.
+            model_certainty=(round(view["evidence"], 2) if view["evidence"] is not None else None),
+            model_certainty_note=P.CERTAINTY_NOTE,
             axes={P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
                                      or P.label_phrase(a, view["axes"][a]))
                   for a in P.AXES if a in view["axes"]},
@@ -117,7 +120,7 @@ def assessment_payload(view: dict) -> dict:
 def _assessment_text(p: dict) -> str:
     lines = [f"{p['name']} ({p['server_id']})"]
     if p["status"] == "assessed":
-        ev = f", evidence {p['evidence']:.2f}" if p.get("evidence") is not None else ""
+        ev = f", model certainty {p['model_certainty']:.2f}" if p.get("model_certainty") is not None else ""
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
         lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
         lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"

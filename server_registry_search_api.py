@@ -54,6 +54,24 @@ class ServerSearchResult(BaseModel):
 class ServerSearchResponse(BaseModel):
     results: List[ServerSearchResult]
     count: int
+    # Pass back as ?after= for the next page; None when no further row matches.
+    next_cursor: Optional[str] = None
+
+
+def _parse_cursor(after: Optional[str]):
+    """?after= -> (bucket, server_id), or None for the first page.
+
+    The cursor names the last row a page READ in the total order (assessed,
+    server_id): "a:<id>" inside the assessed read, "u:<id>" inside the rest.
+    Before r11-45 there was no way past page one: page= and offset= were ignored
+    and count was the page length (prod 2026-12-22, q=slack page=2 returned page 1).
+    A malformed cursor is a 400, never a silent restart from page one."""
+    if after is None or after == "":
+        return None
+    bucket, sep, key = after.partition(":")
+    if not sep or bucket not in ("a", "u") or not key or "\x00" in key:
+        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
+    return bucket, key
 
 def _shown_tiers(db_session, servers) -> dict:
     """server_id -> the tier its public page shows.
@@ -109,9 +127,11 @@ def search_servers(
     limit: int = Query(10),
     db_session=Depends(get_session),
     q: Optional[str] = Query(None, description="Alias for name"),
+    after: Optional[str] = Query(None, description="next_cursor from the previous page"),
 ):
     # Direct (non-HTTP) callers that omit q get the Query default object, not None.
     name = name or (q if isinstance(q, str) else None)
+    cursor = _parse_cursor(after if isinstance(after, str) else None)
     limit = max(1, min(limit, MAX_LIMIT))
     risk_tier = _canonical_tier(risk_tier if isinstance(risk_tier, str) else None)
 
@@ -160,11 +180,32 @@ def search_servers(
                     if fixed is None else (true() if fixed else false()))
         unassessed = (or_(McpServerRegistry.risk_tier.is_(None), ~assessed)
                       if fixed is None else (false() if fixed else true()))
-        first = query.filter(assessed).order_by(McpServerRegistry.server_id).limit(limit).all()
-        rest = (query.filter(unassessed)
-                .order_by(McpServerRegistry.server_id).limit(limit - len(first)).all())
-        seen = [s.server_id for s in first]  # a tier that flips between the reads
-        results = first + [s for s in rest if s.server_id not in seen]
+        #
+        # Paging (r11-45): ?after= resumes strictly after the cursor row in that same
+        # order, and each read takes one row more than the page so the page knows
+        # whether another exists. Both reads stay PK range scans that stop at LIMIT.
+        want = limit + 1
+        sid = McpServerRegistry.server_id
+        if cursor is None or cursor[0] == "a":
+            head = query.filter(assessed)
+            if cursor is not None:
+                head = head.filter(sid > cursor[1])
+            first = head.order_by(sid).limit(want).all()
+        else:
+            first = []
+        rest = []
+        if len(first) < want:
+            tail = query.filter(unassessed)
+            if cursor is not None and cursor[0] == "u":
+                tail = tail.filter(sid > cursor[1])
+            rest = tail.order_by(sid).limit(want - len(first)).all()
+        seen = {s.server_id for s in first}  # a tier that flips between the reads
+        read = ([("a", s) for s in first]
+                + [("u", s) for s in rest if s.server_id not in seen])
+        more = len(read) > limit
+        read = read[:limit]
+        next_cursor = f"{read[-1][0]}:{read[-1][1].server_id}" if more else None
+        results = [s for _, s in read]
         tiers = _shown_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):
@@ -177,6 +218,8 @@ def search_servers(
 
     if risk_tier:
         # A hidden tier must not be inferable from which rows the filter returns.
+        # The cursor stays on the last row READ, so a page this drops rows from can
+        # come back short and still carry a next_cursor.
         results = [s for s in results if tiers[s.server_id] == risk_tier]
 
     return {
@@ -191,7 +234,8 @@ def search_servers(
                 "last_assessed": server.last_assessed
             } for server in results
         ],
-        "count": len(results)
+        "count": len(results),
+        "next_cursor": next_cursor,
     }
 
 if __name__ == "__main__":

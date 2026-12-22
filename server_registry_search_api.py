@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, false, func, or_, true
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
 from app.identity import canonical_map
@@ -132,9 +132,17 @@ def search_servers(
         # (assessed, server_id); the second read fills only what the first left.
         # "Assessed" is the allowlist the served tier uses, so a blank, padded or
         # sentinel tier ("pending", " unassessed ") never ranks as a verdict.
-        assessed = func.upper(func.trim(McpServerRegistry.risk_tier)).in_(TIERS)
+        # With ?risk_tier= every matched row stores exactly that value, so its bucket is
+        # known here and goes to SQL as a constant the planner folds. Without it,
+        # risk_tier=unassessed made the first read walk all 665k keys to return 0 rows
+        # (prod EXPLAIN 1.7s vs 0.3ms).
+        fixed = None if not risk_tier else risk_tier.strip().upper() in TIERS
+        assessed = (func.upper(func.trim(McpServerRegistry.risk_tier)).in_(TIERS)
+                    if fixed is None else (true() if fixed else false()))
+        unassessed = (or_(McpServerRegistry.risk_tier.is_(None), ~assessed)
+                      if fixed is None else (false() if fixed else true()))
         first = query.filter(assessed).order_by(McpServerRegistry.server_id).limit(limit).all()
-        rest = (query.filter(or_(McpServerRegistry.risk_tier.is_(None), ~assessed))
+        rest = (query.filter(unassessed)
                 .order_by(McpServerRegistry.server_id).limit(limit - len(first)).all())
         seen = [s.server_id for s in first]  # a tier that flips between the reads
         results = first + [s for s in rest if s.server_id not in seen]

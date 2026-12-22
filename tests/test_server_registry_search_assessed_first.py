@@ -88,3 +88,49 @@ def test_order_is_repeatable(client):
     assert first == ["x", "y", "z", "a"]
     assert all(_ids(client.get("/servers/search", params={"q": "pg", "limit": 4})) == first
                for _ in range(5))
+
+
+
+@pytest.fixture()
+def client_sql():
+    from sqlalchemy import event
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    TS = sessionmaker(bind=eng)
+    with TS() as s:
+        s.add_all([McpServerRegistry(server_id=i, name=n, registry_source="npm",
+                                     risk_tier=t) for i, n, t in ROWS])
+        s.commit()
+    seen = []
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def _log(conn, cursor, statement, params, context, executemany):
+        if "FROM mcp_server_registry" in statement and "LIMIT" in statement.upper():
+            seen.append(" ".join(statement.split()).lower())
+
+    def session():
+        with TS() as s:
+            yield s
+
+    app = FastAPI()
+    app.include_router(sapi.router)
+    app.dependency_overrides[get_session] = session
+    return TestClient(app), seen
+
+
+@pytest.mark.parametrize("tier,want", [("unassessed", ["b", "f", "g"]), ("HIGH", ["x"]),
+                                       ("pending", ["c"])])
+def test_tier_filter_folds_the_bucket_to_a_constant(client_sql, tier, want):
+    # Prod 2026-12-22: risk_tier=unassessed made the "assessed" read walk all 665k
+    # keys to return 0 rows (1.7s vs 0.3ms). With the filter set, each row's bucket
+    # is known, so neither read may test the column with upper(trim(...)).
+    c, seen = client_sql
+    assert _ids(c.get("/servers/search", params={"risk_tier": tier, "limit": 5})) == want
+    assert len(seen) == 2 and not any("upper(trim(" in s for s in seen), seen
+
+
+def test_unfiltered_search_does_test_the_column(client_sql):
+    c, seen = client_sql
+    _ids(c.get("/servers/search", params={"q": "pg", "limit": 2}))
+    assert len(seen) == 2 and all("upper(trim(" in s for s in seen), seen

@@ -38,7 +38,13 @@ _REQUIRED = (
 )
 
 
+def _uncommented(html: str) -> str:
+    # A tag inside <!-- --> is not a tag a crawler reads; never let it satisfy the card.
+    return re.sub(r"<!--.*?-->", "", html, flags=re.S)
+
+
 def _meta(html: str, attr: str, key: str) -> list:
+    html = _uncommented(html)
     pat = re.compile(
         r'<meta\s+' + attr + r'="' + re.escape(key) + r'"\s+content="([^"]*)"\s*/?>',
         re.IGNORECASE,
@@ -80,8 +86,9 @@ def test_static_pages_list_is_not_empty():
 
 @pytest.mark.parametrize("path", SHARE_PAGES)
 def test_share_page_canonical_is_itself(path):
-    html = TestClient(app).get(path).text
-    canon = re.findall(r'<link\s+rel="canonical"\s+href="([^"]*)"\s*/?>', html, re.IGNORECASE)
+    resp = TestClient(app).get(path)
+    assert resp.status_code == 200
+    canon = re.findall(r'<link\s+rel="canonical"\s+href="([^"]*)"\s*/?>', _uncommented(resp.text), re.IGNORECASE)
     assert canon == [ORIGIN + path], f"{path}: canonical {canon!r} is not exactly this page"
 
 

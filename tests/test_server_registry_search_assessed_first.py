@@ -131,6 +131,15 @@ def test_tier_filter_folds_the_bucket_to_a_constant(client_sql, tier, want):
 
 
 def test_unfiltered_search_does_test_the_column(client_sql):
+    # limit spans both buckets, so both reads run and each tests the column.
     c, seen = client_sql
-    _ids(c.get("/servers/search", params={"q": "pg", "limit": 2}))
+    _ids(c.get("/servers/search", params={"q": "pg", "limit": 50}))
     assert len(seen) == 2 and all("upper(trim(" in s for s in seen), seen
+
+
+def test_page_the_assessed_read_fills_skips_the_second_read(client_sql):
+    # r11-45: when the assessed read returns limit+1 rows the page is full and has a
+    # next_cursor, so the unassessed read is not issued (it used to run with LIMIT 0).
+    c, seen = client_sql
+    r = c.get("/servers/search", params={"q": "pg", "limit": 1})
+    assert r.json()["next_cursor"] and len(seen) == 1, seen

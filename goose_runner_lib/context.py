@@ -58,13 +58,21 @@ def _graph_context(directive):
         out = declared_output(directive)
         if out is None:
             return ""
-        fname = str(out.name).replace("'", "''")   # basename; escape quotes (ws_query has no params)
-        if not fname:
+        # Match the file's own repo-relative path, never its basename. Every service
+        # bundle has a router.py / logic.py / contract.py, so the old
+        # `LIKE '%router.py'` returned 20 callers of OTHER services' files under a
+        # "do NOT break these contracts" header. Measured on the 2026-10-24..12-09
+        # capture: 1,464 service builds, 29,280 lines, none from the target service,
+        # ~16-20% of the prompt. code_nodes.source_file is always repo-relative.
+        try:
+            rel = out.relative_to(PROJECT_DIR).as_posix()
+        except ValueError:
             return ""
+        rel = rel.replace("'", "''")   # escape quotes (ws_query has no params)
         res = ws_query(
             "SELECT DISTINCT e.relation AS rel, n1.label AS who, n1.source_file AS file "
             "FROM code_edges e JOIN code_nodes n1 ON e.src=n1.id JOIN code_nodes n2 ON e.dst=n2.id "
-            f"WHERE n2.source_file LIKE '%{fname}' "
+            f"WHERE n2.source_file = '{rel}' "
             "AND e.relation IN ('calls','imports','imports_from','uses','inherits') LIMIT 20")
         rows = res.get("rows", []) if isinstance(res, dict) else []
         if not rows:

@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
+from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from served_tier import held_back, is_hidden, published_tier
@@ -35,6 +36,23 @@ class ServerSearchResult(BaseModel):
 class ServerSearchResponse(BaseModel):
     results: List[ServerSearchResult]
     count: int
+
+def _shown_tiers(db_session, servers) -> dict:
+    """server_id -> the tier its public page shows.
+
+    One server can be listed in several directories. Every listing's page shows the
+    canonical listing's assessment, so its tier (and whether it is hidden) is read from
+    the canonical row, not from the listing that matched the search."""
+    canon = canonical_map(db_session, [s.server_id for s in servers])
+    rows = {s.server_id: s for s in servers}
+    missing = set(canon.values()) - set(rows)
+    if missing:
+        rows.update((s.server_id, s) for s in db_session.query(McpServerRegistry)
+                    .filter(McpServerRegistry.server_id.in_(missing)))
+    subject = {s.server_id: rows.get(canon.get(s.server_id), s) for s in servers}
+    pool = _payments_pool_tiers(db_session, {s.server_id: s for s in subject.values()}.values())
+    return {sid: pool.get(s.server_id, s.risk_tier) for sid, s in subject.items()}
+
 
 def _payments_pool_tiers(db_session, servers) -> dict:
     """server_id -> publishable tier (or None) for the agent-payments servers in `servers`.
@@ -101,7 +119,7 @@ def search_servers(
     arm_statement_timeout(db_session)
     try:
         results = query.limit(limit).all()
-        pool_tiers = _payments_pool_tiers(db_session, results)
+        tiers = _shown_tiers(db_session, results)
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -111,12 +129,9 @@ def search_servers(
             ) from e
         raise
 
-    def shown_tier(server):
-        return pool_tiers.get(server.server_id, server.risk_tier)
-
     if risk_tier:
         # A hidden tier must not be inferable from which rows the filter returns.
-        results = [s for s in results if shown_tier(s) == risk_tier]
+        results = [s for s in results if tiers[s.server_id] == risk_tier]
 
     return {
         "results": [
@@ -126,7 +141,7 @@ def search_servers(
                 "registry_source": server.registry_source,
                 "url": server.url,
                 "description": server.description,
-                "risk_tier": shown_tier(server),
+                "risk_tier": tiers[server.server_id],
                 "last_assessed": server.last_assessed
             } for server in results
         ],

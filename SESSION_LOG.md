@@ -134,3 +134,9 @@ Routes: none
 ## 2026-12-05T23:58Z
 AssayMark rebrand v3: brand.json source of truth, tokens v3 (accent #9DB8FF), hallmark cartouche logo + favicon (Argon BRAND-ASSAYMARK-R1), wordmark/titles on 10 pages, heuristics disclaimer kept and widened to all scored protocols, Brand section in both directive generators, builder convention + frontend recipe rule, publisher brand_blocked gate, tests/test_brand_assaymark.py.
 Routes: /static/brand/{file}, /favicon.svg
+
+## 2026-12-22T11:45Z
+GR-23: promoted 2 staged services (score_provenance_lineage, threat_ref_indicator_mix) and added
+tools/staging_drain/pg_probe.py, which runs staged routers on Postgres at production scale. Grade stays C1:
+nothing is recorded as promoted until /spine/health shows both after a deploy.
+Routes: /api/scores/provenance, /api/threat/indicator-mix

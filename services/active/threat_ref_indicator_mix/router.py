@@ -8,7 +8,7 @@ promotion moves the directory, never rewrites an import.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -41,7 +41,7 @@ class MixResponse(BaseModel):
 
 @router.get("/threat/indicator-mix", response_model=MixResponse)
 def get_indicator_mix(
-    days: int = 30,
+    days: int = Query(30, ge=1, le=365),
     db: Session = Depends(get_session),
 ) -> MixResponse:
     """Return a roll‑up of threat‑intel indicators."""

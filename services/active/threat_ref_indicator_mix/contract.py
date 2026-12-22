@@ -130,6 +130,10 @@ def run() -> bool:
     assert ipv4_entry is not None, body
     assert ipv4_entry["count"] == 2, body
 
+    # out-of-range windows are refused, not a 500 from an overflowing date
+    for days in (0, 10**9):
+        assert client.get("/api/threat/indicator-mix", params={"days": days}).status_code == 422
+
     return True
 
 

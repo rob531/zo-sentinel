@@ -16,6 +16,9 @@ router = APIRouter()
 MAX_LIMIT = 100
 # Reads one tier-filtered page may take while held-back rows are dropped (r11-45).
 _MAX_READ_ROUNDS = 4
+_MAX_CURSOR_LEN = 512
+_READ_BUDGET_DETAIL = ("search exceeded the read budget -- this name filter is too "
+                       "slow to serve right now; narrow it and retry")
 
 
 def _like_literal(s: str) -> str:
@@ -70,6 +73,8 @@ def _parse_cursor(after: Optional[str]):
     A malformed cursor is a 400, never a silent restart from page one."""
     if after is None or after == "":
         return None
+    if len(after) > _MAX_CURSOR_LEN:
+        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
     bucket, sep, key = after.partition(":")
     if not sep or bucket not in ("a", "u") or not key or "\x00" in key:
         raise HTTPException(status_code=400, detail="invalid ?after= cursor")
@@ -187,6 +192,9 @@ def search_servers(
         # order, and each read takes one row more than the page so the page knows
         # whether another exists. Both reads stay PK range scans that stop at LIMIT.
         want = limit + 1
+        # A tier-filtered page reads at least a full page per round, so a caller's
+        # small limit cannot shrink the budget of dropped rows it reads past.
+        batch_size = max(want, MAX_LIMIT + 1) if risk_tier else want
         sid = McpServerRegistry.server_id
 
         def read_after(cur):
@@ -194,18 +202,21 @@ def search_servers(
                 head = query.filter(assessed)
                 if cur is not None:
                     head = head.filter(sid > cur[1])
-                first = head.order_by(sid).limit(want).all()
+                first = head.order_by(sid).limit(batch_size).all()
             else:
                 first = []
             rest = []
-            if len(first) < want:
+            if len(first) < batch_size:
                 tail = query.filter(unassessed)
+                if first:
+                    # A row whose tier flips between the two reads is excluded in SQL,
+                    # before LIMIT: deduped afterwards it cost a slot, so a short read
+                    # looked exhausted and cut every later row (Argon, r11-45 v1).
+                    tail = tail.filter(~sid.in_([s.server_id for s in first]))
                 if cur is not None and cur[0] == "u":
                     tail = tail.filter(sid > cur[1])
-                rest = tail.order_by(sid).limit(want - len(first)).all()
-            seen = {s.server_id for s in first}  # a tier that flips between the reads
-            return ([("a", s) for s in first]
-                    + [("u", s) for s in rest if s.server_id not in seen])
+                rest = tail.order_by(sid).limit(batch_size - len(first)).all()
+            return [("a", s) for s in first] + [("u", s) for s in rest]
 
         # With ?risk_tier= a row whose shown tier differs from its stored one is
         # dropped below; a hidden tier must not be inferable from which rows the
@@ -218,28 +229,23 @@ def search_servers(
             tiers.update(_shown_tiers(db_session, [s for _, s in batch]))
             kept += [(b, s) for b, s in batch
                      if not risk_tier or tiers[s.server_id] == risk_tier]
-            if len(kept) > limit or len(batch) < want:
-                exhausted = len(batch) < want
+            if len(kept) > limit or len(batch) < batch_size:
+                exhausted = len(batch) < batch_size
                 break
             cur = (batch[-1][0], batch[-1][1].server_id)
         else:
             exhausted = False
         if not kept and not exhausted:
-            raise HTTPException(
-                status_code=503,
-                detail=("search could not find a shown row within the read budget "
-                        "for this tier filter; narrow it and retry"))
+            # Same answer as the statement timeout below, so it says nothing about
+            # how many hidden rows the filter matched.
+            raise HTTPException(status_code=503, detail=_READ_BUDGET_DETAIL)
         more = len(kept) > limit or not exhausted
         kept = kept[:limit]
         next_cursor = f"{kept[-1][0]}:{kept[-1][1].server_id}" if more else None
         results = [s for _, s in kept]
     except OperationalError as e:
         if is_statement_timeout(e):
-            raise HTTPException(
-                status_code=503,
-                detail=("search exceeded the read budget -- this name filter is too "
-                        "slow to serve right now; narrow it and retry"),
-            ) from e
+            raise HTTPException(status_code=503, detail=_READ_BUDGET_DETAIL) from e
         raise
 
 

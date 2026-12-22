@@ -101,5 +101,16 @@ def test_first_page_cursor_is_the_shown_row(client):
 
 def test_only_hidden_rows_within_budget_is_503_not_an_empty_last_page(client, monkeypatch):
     monkeypatch.setattr(sapi, "_MAX_READ_ROUNDS", 1)
+    monkeypatch.setattr(sapi, "MAX_LIMIT", 1)  # one round of 2 rows: hybrid, pay
     r = _get(client, limit=1, after="a:a1")
     assert r.status_code == 503, r.text
+    # Indistinguishable from the statement-timeout answer.
+    assert r.json()["detail"] == sapi._READ_BUDGET_DETAIL
+
+
+def test_small_limit_does_not_shrink_the_read_budget(client, monkeypatch):
+    # limit=1 still reads a full page per round, so one round reads past both hidden rows.
+    monkeypatch.setattr(sapi, "_MAX_READ_ROUNDS", 1)
+    r = _get(client, limit=1, after="a:a1")
+    assert r.status_code == 200, r.text
+    assert [x["server_id"] for x in r.json()["results"]] == ["z1"]

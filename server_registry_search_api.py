@@ -8,7 +8,7 @@ from app.db import get_session
 from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
-from served_tier import TIERS, held_back, is_hidden, published_tier
+from served_tier import TIERS, UNASSESSED, held_back, is_hidden, published_tier
 from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter()
@@ -19,6 +19,24 @@ MAX_LIMIT = 100
 def _like_literal(s: str) -> str:
     """Escape LIKE metacharacters so ``s`` matches only itself (escape char ``\\``)."""
     return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _canonical_tier(value: Optional[str]) -> Optional[str]:
+    """Spell a ?risk_tier= value the way the registry stores it and the response shows it.
+
+    The filter is an exact match against the stored column, and the response prints
+    tiers as "HIGH" and "unassessed". On prod (2026-12-22) ?risk_tier=high, Critical
+    or " HIGH" returned 200 with 0 results while HIGH returned 100 (r11-41): a
+    lowercase lookup looked like "no risky servers". Only the published spellings are
+    rewritten; any other value still matches the stored text as typed."""
+    if value is None:
+        return None
+    folded = value.strip()
+    if folded.upper() in TIERS:
+        return folded.upper()
+    if folded.lower() == UNASSESSED:
+        return UNASSESSED
+    return value
 
 
 class ServerSearchResult(BaseModel):
@@ -95,6 +113,7 @@ def search_servers(
     # Direct (non-HTTP) callers that omit q get the Query default object, not None.
     name = name or (q if isinstance(q, str) else None)
     limit = max(1, min(limit, MAX_LIMIT))
+    risk_tier = _canonical_tier(risk_tier if isinstance(risk_tier, str) else None)
 
     query = db_session.query(McpServerRegistry)
 

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.read_surface_guard import require_small_corpus
 
 router = APIRouter(tags=["scoring"])
 
@@ -101,6 +102,7 @@ def get_consistency_anomalies(
     limit: int = Query(50, ge=1, le=500),
     session=Depends(get_session)
 ):
+    require_small_corpus(session)
     min_severity_tier = convert_to_tier(min_severity)
     # McpServerRegistry has no `llm_axis_scores` relationship; join to the scores
     # table on server_id and group the axis scores per server in-process.

@@ -1,4 +1,4 @@
-﻿"""CSP must allow production Clerk's Frontend API host and must report.
+"""CSP must allow production Clerk's Frontend API host and must report.
 
 Live 2026-12-22: the pk_live key on /app decodes to clerk.ai-assaymark.ai, the
 host clerk-js loads from. The report-only CSP allowed only *.clerk.com and
@@ -61,7 +61,15 @@ def test_policy_has_report_uri_served_by_post(client):
     assert "secret" not in repr(dict(M._CSP_REPORTS))
 
 
-@pytest.mark.parametrize("raw", [b"", b"not json", b"[]", b'{"csp-report": 3}', b'{"csp-report": {}}'])
+@pytest.mark.parametrize("raw", [
+    b"", b"not json", b"[]", b'{"csp-report": 3}', b'{"csp-report": {}}',
+    # Argon QA-20261222T052952Z-5836: malformed IPv6 netloc raised ValueError -> 500
+    b'{"csp-report": {"effective-directive": "script-src", "blocked-uri": "https://[bad"}}',
+    b'{"csp-report": {"effective-directive": "script-src", "blocked-uri": "https://[::1:80"}}',
+    b'{"csp-report": {"effective-directive": ["a", "b"], "blocked-uri": "inline"}}',
+    b'{"csp-report": {"effective-directive": "   ", "blocked-uri": "inline"}}',
+    b"[" * 6000 + b"]" * 6000,  # deep nesting under the size cap: RecursionError
+], ids=lambda b: "len%d" % len(b))
 def test_garbage_reports_are_204_and_not_counted(client, raw):
     n = sum(M._CSP_REPORTS.values())
     r = client.post("/api/csp-report", content=raw, headers={"content-type": "application/csp-report"})
@@ -78,9 +86,25 @@ def test_oversized_report_is_dropped(client):
     assert sum(M._CSP_REPORTS.values()) == n
 
 
-def test_distinct_keys_are_capped(client, monkeypatch):
+def test_distinct_keys_are_capped_and_overflow_is_counted(client, monkeypatch):
     monkeypatch.setattr(M, "_CSP_REPORTS", M._Counter())
-    for i in range(M._CSP_REPORT_KEYS + 25):
+    extra = 25
+    for i in range(M._CSP_REPORT_KEYS + extra):
         raw = ('{"csp-report": {"effective-directive": "img-src", "blocked-uri": "https://h%d.example/"}}' % i).encode()
         client.post("/api/csp-report", content=raw, headers={"content-type": "application/csp-report"})
     assert len(M._CSP_REPORTS) == M._CSP_REPORT_KEYS
+    assert M._CSP_REPORTS[M._CSP_OVERFLOW] == extra + 1  # never silently dropped
+
+
+def test_report_fields_cannot_forge_log_lines(client, monkeypatch, caplog):
+    # Argon QA-20261222T052952Z-5836: CR/LF in directive / non-URL blocked-uri reached the log raw
+    monkeypatch.setattr(M, "_CSP_REPORTS", M._Counter())
+    raw = (b'{"csp-report": {"effective-directive": "script-src\\nCRITICAL:forged=1", '
+           b'"blocked-uri": "inline\\r\\nWARNING:fake_log=1"}}')
+    with caplog.at_level("WARNING", logger="csp"):
+        r = client.post("/api/csp-report", content=raw, headers={"content-type": "application/csp-report"})
+    assert r.status_code == 204
+    (key,) = M._CSP_REPORTS
+    assert key[0] == "script-src"
+    assert "\n" not in key[1] and "\r" not in key[1] and " " not in key[1]
+    assert all("\n" not in rec.getMessage() and "\r" not in rec.getMessage() for rec in caplog.records)

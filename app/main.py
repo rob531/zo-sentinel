@@ -654,6 +654,7 @@ async def _security_headers(request, call_next):
 from collections import Counter as _Counter
 from urllib.parse import urlsplit as _urlsplit
 import json as _json
+import re
 
 _CSP_REPORT_MAX = 16384
 _CSP_REPORT_KEYS = 256
@@ -662,42 +663,63 @@ _CSP_LOCK = threading.Lock()
 _csp_log = logging.getLogger("csp")
 
 
+_CSP_TOKEN_BAD = re.compile(r"[^A-Za-z0-9._:-]")
+_CSP_OVERFLOW = ("_overflow", "")
+
+
+def _csp_token(s: str, cap: int) -> str:
+    """Log/count-safe token: anything outside [A-Za-z0-9._:-] (CR, LF, spaces,
+    quotes, slashes ...) becomes '_', so a report can never forge a log line."""
+    return _CSP_TOKEN_BAD.sub("_", s)[:cap]
+
+
 def _csp_report_key(body: bytes):
-    """(violated directive, blocked host) from a report-uri body, or None."""
+    """(violated directive, blocked host) from a report-uri body, or None.
+    Never raises: anything unexpected is None (the route answers 204 either way)."""
     try:
         doc = _json.loads(body.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: deeply nested JSON
         return None
     rep = doc.get("csp-report") if isinstance(doc, dict) else None
     if not isinstance(rep, dict):
         return None
-    directive = str(rep.get("effective-directive") or rep.get("violated-directive") or "")
-    directive = directive.split(" ")[0][:40]
-    if not directive:
+    directive = rep.get("effective-directive") or rep.get("violated-directive")
+    if not isinstance(directive, str) or not directive.split():
         return None
-    blocked = str(rep.get("blocked-uri") or "")
-    host = (_urlsplit(blocked).hostname or "") if "://" in blocked else blocked
-    return directive, host[:80]
+    blocked = rep.get("blocked-uri")
+    blocked = blocked if isinstance(blocked, str) else ""
+    if "://" in blocked:
+        try:
+            host = _urlsplit(blocked).hostname or ""
+        except ValueError:  # e.g. "https://[bad" -- malformed IPv6 netloc
+            return None
+    else:
+        host = blocked  # keywords: inline, eval, data, blob, self ...
+    return _csp_token(directive.split()[0], 40), _csp_token(host, 80)
 
 
 @app.post("/api/csp-report", status_code=204)
 async def csp_report(request: Request):
     """Browser CSP violation report (report-uri). Counted, never stored raw."""
-    body = b""
+    try:
+        if int(request.headers.get("content-length") or 0) > _CSP_REPORT_MAX:
+            return None
+    except ValueError:
+        return None
+    body = bytearray()
     async for chunk in request.stream():
         body += chunk
         if len(body) > _CSP_REPORT_MAX:
             return None
-    key = _csp_report_key(body)
+    key = _csp_report_key(bytes(body))
     if key is None:
         return None
     with _CSP_LOCK:
-        if key in _CSP_REPORTS or len(_CSP_REPORTS) < _CSP_REPORT_KEYS:
-            _CSP_REPORTS[key] += 1
-            n = _CSP_REPORTS[key]
-        else:
-            n = 0
-    if n and (n & (n - 1)) == 0:  # log the 1st, 2nd, 4th, 8th ... of each key
+        if key not in _CSP_REPORTS and len(_CSP_REPORTS) >= _CSP_REPORT_KEYS - 1:
+            key = _CSP_OVERFLOW  # the key set is full: count it, never drop it silently
+        _CSP_REPORTS[key] += 1
+        n = _CSP_REPORTS[key]
+    if (n & (n - 1)) == 0:  # log the 1st, 2nd, 4th, 8th ... of each key
         _csp_log.warning("csp violation directive=%s blocked=%s count=%d", key[0], key[1], n)
     return None
 

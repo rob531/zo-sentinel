@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 import served_tier
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import shown_scores, stored_unrated
 from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter(prefix="/entity", tags=["entity"])
@@ -61,13 +62,13 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
         server_id=server.server_id,
         name=server.name,
         registry_source=server.registry_source,
-        status="under_recalibration" if hidden else "assessed" if scores else "unassessed",
+        status="under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",
         trust_score=None if hidden else server.trust_score,
         verdict=None if hidden else server.verdict,
         risk_tier=None if hidden else server.risk_tier,
         last_assessed=server.last_assessed,
         scan_count=server.scan_count,
-        axes=[AxisScore.model_validate(s, from_attributes=True) for s in scores],
+        axes=[AxisScore.model_validate(s, from_attributes=True) for s in shown_scores(db, scores)],
         meta={
             "source": "mcp_server_registry",
             "scores_source": "mcp_llm_axis_scores",

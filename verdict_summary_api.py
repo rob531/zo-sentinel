@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.rating_view import shown_scores
 from datetime import datetime
 
 router = APIRouter()
@@ -18,7 +19,7 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
 
     # Prepare axes data
     axes = {}
-    for score in axis_scores:
+    for score in shown_scores(session, axis_scores):
         axes[score.axis_name] = {
             "label": score.label,
             "p_top": score.p_top,

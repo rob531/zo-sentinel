@@ -191,6 +191,8 @@ def scan_config(db: Session, config_text: str) -> dict:
         if vulns.get("count"):
             summary["with_vulns"] += 1
         tier = srv.risk_tier or (axes.get("overall_risk", {}) or {}).get("label")
+        if str(tier).upper() == "UNRATED":     # withheld: do not hand the label back through the axes
+            axes.pop("overall_risk", None)
         if tier and tier_rank.get(str(tier).upper(), 0) > \
                 tier_rank.get(str(summary["worst_tier"]).upper(), 0):
             summary["worst_tier"] = tier

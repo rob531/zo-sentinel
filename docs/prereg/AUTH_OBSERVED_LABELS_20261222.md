@@ -42,3 +42,14 @@ That is intended: the label reports the latest observation, not the best one.
 ## Rollback
 Export `mcp_auth_observations` before loading. To undo: delete rows with `sweep = 'mcpsec_20261222'`
 and re-load the export. Kill switch: unset `AXIS_EVIDENCE_OVERLAY` on the app.
+
+## Amendment 2026-12-22 15:40Z (Argon referee QA-20261222T152518Z-19124, before any count from this sweep)
+Stricter gates added; the 12-17 rule and its 27/30 bar are unchanged. Load only if ALL hold:
+1. Spot check: >= 27/30 agree on outcome AND >= 27/30 agree on (outcome, pkce_s256), since pkce
+   switches STRONG vs MODERATE.
+2. Wipe guard: count endpoints filled on 12-17 (open/oauth/static) that are `unclear` now. If that
+   is more than 10% of the 12-17 filled endpoints, HOLD.
+3. Flip re-probe: 15 random endpoints from that filled->unclear set (seed 20261222, one pass) are
+   re-probed. If 5 or more of them now classify as filled, the sweep hit a transient stall: HOLD.
+4. Every target endpoint has a row (row count == unique normalised target endpoints).
+Rollback is one transaction: delete the table and re-insert the pre-load export.

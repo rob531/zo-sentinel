@@ -1,22 +1,30 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional
+from datetime import datetime
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry
+from served_tier import held_back
 
 router = APIRouter()
 
+MAX_LIMIT = 100
+
+
 class ServerSearchResult(BaseModel):
+    # Mirrors McpServerRegistry: every column but the key is nullable, and
+    # last_assessed is a datetime. Declaring them str made the response fail
+    # validation (HTTP 500) as soon as one assessed or part-filled row matched.
     server_id: str
-    name: str
-    registry_source: str
-    url: str
-    description: Optional[str]
-    risk_tier: str
-    last_assessed: Optional[str]
+    name: Optional[str] = None
+    registry_source: Optional[str] = None
+    url: Optional[str] = None
+    description: Optional[str] = None
+    risk_tier: Optional[str] = None
+    last_assessed: Optional[datetime] = None
 
 class ServerSearchResponse(BaseModel):
     results: List[ServerSearchResult]
@@ -28,8 +36,13 @@ def search_servers(
     registry_source: Optional[str] = Query(None),
     risk_tier: Optional[str] = Query(None),
     limit: int = Query(10),
-    db_session=Depends(get_session)
+    db_session=Depends(get_session),
+    q: Optional[str] = Query(None, description="Alias for name"),
 ):
+    # Direct (non-HTTP) callers that omit q get the Query default object, not None.
+    name = name or (q if isinstance(q, str) else None)
+    limit = max(1, min(limit, MAX_LIMIT))
+
     query = db_session.query(McpServerRegistry)
 
     if name:
@@ -58,6 +71,13 @@ def search_servers(
             ) from e
         raise
 
+    # Agent-payments servers (x402, AP2, UCP) are under recalibration: their tier is
+    # hidden on every public surface, so it must not be readable here either, nor
+    # inferable from which rows a risk_tier filter returns.
+    held = {s.server_id for s in results if held_back(s.name, s.description, s.url)}
+    if risk_tier:
+        results = [s for s in results if s.server_id not in held]
+
     return {
         "results": [
             {
@@ -66,7 +86,7 @@ def search_servers(
                 "registry_source": server.registry_source,
                 "url": server.url,
                 "description": server.description,
-                "risk_tier": server.risk_tier,
+                "risk_tier": None if server.server_id in held else server.risk_tier,
                 "last_assessed": server.last_assessed
             } for server in results
         ],

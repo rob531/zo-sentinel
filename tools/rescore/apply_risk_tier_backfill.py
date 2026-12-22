@@ -369,6 +369,52 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+RUN_LOG = "runs.jsonl"
+_REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "held_back_untouched",
+                "rollback_sql", "reason")
+_SECRET_RES = (
+    (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
+    (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"(bearer\s+)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"\bfo1_\S+"), "<redacted>"),
+)
+
+
+def _redact(text: str) -> str:
+    for rx, sub in _SECRET_RES:
+        text = rx.sub(sub, text)
+    return text
+
+
+def _record_run(a, rc: int, report: Optional[dict] = None, error: Optional[str] = None) -> None:
+    """Append one JSON line per --apply run to <out>/runs.jsonl: when it ran, its exit code, and the
+    report or the error that ended it.
+
+    r11-42 (2026-12-22): the hourly task runs this under hidden_run.py with no redirect, so stdout and
+    stderr go to a hidden console and are lost. Its LastTaskResult read 1 and nothing on disk said
+    why. The task action cannot be changed from a normal session (it is elevated), so the script
+    keeps its own record. Dry runs write nothing. This never changes the exit code or the exception:
+    a failed write is reported on stderr and the run goes on."""
+    if not getattr(a, "apply", False):
+        return
+    try:
+        row = {"at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "since_hours": getattr(a, "since_hours", None), "rc": rc}
+        if report is not None:
+            row["report"] = {k: report[k] for k in _REPORT_KEYS if k in report}
+        if error is not None:
+            row["error"] = _redact(error)
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        with open(out / RUN_LOG, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, default=str) + "\n")
+    except Exception as e:  # noqa: BLE001 -- the record must never mask the run's own outcome
+        try:
+            print(f"[backfill] could not append {RUN_LOG}: {e!r}", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 -- no console under hidden_run
+            pass
+
+
 def main(argv=None) -> int:
     a = parse_args(argv)
     if a.model_version:
@@ -379,9 +425,24 @@ def main(argv=None) -> int:
         # The incremental sync may skip: its window (3h) overlaps the next hourly runs. A full backfill
         # may not, or the weekly rescore would record "backfill OK" for a pass that never happened.
         incremental = a.since_hours is not None
-        print(json.dumps({"mode": "skipped" if incremental else "not-run", "since_hours": a.since_hours,
-                          "reason": str(e)}))
-        return 0 if incremental else EXIT_LOCKED
+        rep = {"mode": "skipped" if incremental else "not-run", "since_hours": a.since_hours,
+               "reason": str(e)}
+        rc = 0 if incremental else EXIT_LOCKED
+        _record_run(a, rc, report=rep)       # before print: a dead stdout must not lose the record
+        print(json.dumps(rep))
+        return rc
+    except BaseException as e:
+        import traceback
+        if isinstance(e, SystemExit):
+            c = e.code
+            rc = int(c) if isinstance(c, int) else (0 if c is None else 1)   # bool -> 0/1
+        else:
+            rc = 1
+        head = "".join(traceback.format_exception_only(type(e), e)).strip()
+        tb = " ".join(traceback.format_tb(e.__traceback__)[-3:]).replace("\n", " ")
+        _record_run(a, rc, error=head[:1200] + " | " + tb[-750:])    # keep the cause, trim the frames
+        raise
+    _record_run(a, 0, report=r)              # before print: a dead stdout must not lose the record
     print(json.dumps(r, indent=None if a.json else 1, default=str))
     return 0
 

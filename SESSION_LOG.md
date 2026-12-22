@@ -140,3 +140,7 @@ GR-23: promoted 2 staged services (score_provenance_lineage, threat_ref_indicato
 tools/staging_drain/pg_probe.py, which runs staged routers on Postgres at production scale. Grade stays C1:
 nothing is recorded as promoted until /spine/health shows both after a deploy.
 Routes: /api/scores/provenance, /api/threat/indicator-mix
+
+## 2026-12-22T15:10Z
+Landing page join form now follows the live Clerk sign_up_mode (public = sign-up, waitlist = waitlist, restricted = login only), so opening sign-up in Clerk does not leave a dead waitlist form. Google/GitHub returns reopen the form that started them. Waitlist auto-invite loop kept; it idles in public mode.
+Routes: /

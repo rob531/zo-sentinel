@@ -101,7 +101,8 @@
   </div>
 
   <div id="clerk" class="hide">
-    <div id="waitlist"></div>
+    <div id="signup" class="hide"></div>
+    <div id="waitlist" class="hide"></div>
     <div id="signin" class="hide"></div>
     <p class="toggle" id="toggle"></p>
     <p class="muted" id="fallback"></p>
@@ -126,7 +127,7 @@ function proceed(){
   document.cookie="consent_ack=1;path=/;max-age=2592000;samesite=lax";
   E('gate').classList.add('hide'); E('clerk').classList.remove('hide');
   if(CLERK_PK.indexOf("pk_")===0){ loadClerk(); }
-  else { E('fallback').innerHTML='waitlist activates once the Clerk key is configured &nbsp;·&nbsp; <a href="/app">enter the lookup &rarr;</a>'; }
+  else { E('fallback').innerHTML='sign-up activates once the Clerk key is configured &nbsp;·&nbsp; <a href="/app">enter the lookup &rarr;</a>'; }
 }
 function clerkHost(pk){ try{ return atob(pk.split('_')[2]).replace(/\$+$/,''); }catch(e){ return ''; } }
 function loadClerk(){
@@ -140,24 +141,42 @@ function loadClerk(){
     if(!window.Clerk){ await new Promise(r=>setTimeout(r,300)); }
     await window.Clerk.load();
     if(window.Clerk.user){ location.href='/app'; return; }
-    const hasWait = !!window.Clerk.mountWaitlist;
-    // LAZY MOUNT — only ONE Clerk component is ever mounted/visible at a time, so the
-    // waitlist and sign-in can never render stacked on top of each other. The other is
-    // mounted on first toggle.
-    let sMounted=false, wMounted=false;
+    // The join form follows the live Clerk sign_up_mode, so changing it in Clerk needs no
+    // deploy: waitlist -> waitlist form, public -> sign-up form, restricted -> login only.
+    // (In public mode Clerk rejects waitlist joins, so the wrong form is a dead end.)
+    let mode='public';
+    try{ mode=window.Clerk.__unstable__environment.userSettings.signUp.mode||mode; }catch(e){}
+    const join = mode==='waitlist' ? 'waitlist' : mode==='public' ? 'signup' : '';
+    // LAZY MOUNT: only one Clerk component is ever visible, so forms can never render
+    // stacked on top of each other. Each is mounted the first time it is shown.
+    const mounted={};
+    const mount={
+      signup:n=>window.Clerk.mountSignUp(n,{fallbackRedirectUrl:'/app'}),
+      waitlist:n=>window.Clerk.mountWaitlist(n),
+      signin:n=>window.Clerk.mountSignIn(n,{afterSignInUrl:'/app'})
+    };
+    function show(view){
+      for(const v in mount){ E(v).classList.toggle('hide',v!==view); }
+      if(!mounted[view]){ mount[view](E(view)); mounted[view]=true; }
+      try{ sessionStorage.setItem('am_auth_view',view); }catch(e){}
+      return false;
+    }
     window._showLogin=function(){
-      E('waitlist').classList.add('hide'); E('signin').classList.remove('hide');
-      if(!sMounted){ window.Clerk.mountSignIn(E('signin'),{afterSignInUrl:'/app'}); sMounted=true; }
-      E('toggle').innerHTML = hasWait ? 'Need access? <a href="#" onclick="return _showWaitlist()">Join the waitlist &rarr;</a>' : '';
-      return false;
+      E('toggle').innerHTML = !join ? '' : join==='waitlist'
+        ? 'Need access? <a href="#" onclick="return _showJoin()">Join the waitlist &rarr;</a>'
+        : 'New here? <a href="#" onclick="return _showJoin()">Create an account &rarr;</a>';
+      return show('signin');
     };
-    window._showWaitlist=function(){
-      E('signin').classList.add('hide'); E('waitlist').classList.remove('hide');
-      if(!wMounted){ window.Clerk.mountWaitlist(E('waitlist')); wMounted=true; }
-      E('toggle').innerHTML='Already have access? <a href="#" onclick="return _showLogin()">Log in here &rarr;</a>';
-      return false;
+    window._showJoin=function(){
+      E('toggle').innerHTML='Already have '+(join==='waitlist'?'access':'an account')+
+        '? <a href="#" onclick="return _showLogin()">Log in here &rarr;</a>';
+      return show(join);
     };
-    if(hasWait){ _showWaitlist(); } else { _showLogin(); }
+    // Google/GitHub return to this page at #/sso-callback, which only the form that
+    // started the flow can finish: reopen that one instead of the default.
+    let last=''; try{ last=sessionStorage.getItem('am_auth_view')||''; }catch(e){}
+    const resumeLogin = location.hash.indexOf('#/')===0 && last==='signin';
+    if(!join || resumeLogin){ _showLogin(); } else { _showJoin(); }
   }catch(e){ E('fallback').textContent='auth failed to load: '+e.message; } });
   s.addEventListener('error',()=>{ E('fallback').textContent='could not reach Clerk ('+host+')'; });
   document.head.appendChild(s);

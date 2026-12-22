@@ -87,3 +87,15 @@ python3 recon/recon_ids.py   # phases 0,1,2 -- seeded 20260910, reproducible
 python3 recon/recon_1b.py    # name-reuse + transfer screen, zero API cost
 python3 recon/recon_1c.py    # live confirmation of the 368
 ```
+
+## Official MCP Registry
+
+`official_registry_import.py` reads the public list at registry.modelcontextprotocol.io and adds
+the entries that are a new server under `tools/canonical/identity_rules.py`. It is a second,
+independent path into `mcp_server_registry`: it does not use the jsonl files above. It reports
+only, unless `--apply` is given. Each run's rows carry a `harvest_run` id, so one run can be undone.
+
+```bash
+python harvest/official_registry_import.py --dsn-file <dsn>            # report
+python harvest/official_registry_import.py --dsn-file <dsn> --apply    # last 7 days, at most 5,000
+```

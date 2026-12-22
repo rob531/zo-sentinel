@@ -633,6 +633,9 @@ Important: {DISCLAIMER}
 
 _SITEMAP: dict = {"at": 0.0, "shards": None, "busy": False}
 _SITEMAP_TTL = 6 * 3600.0
+# Wait after a failed build. Without it, each crawler visit to a cold sitemap started the
+# scan again at once, and a database that was already slow never caught up (2026-12-22).
+_SITEMAP_RETRY = 15 * 60.0
 _SITEMAP_MAX = 45_000
 _SITEMAP_LOCK = threading.Lock()
 # Postgres spelling of HELD_BACK_RE (\m \M are word boundaries).
@@ -656,7 +659,9 @@ def sitemap_shards(db) -> dict:
         with db.begin_nested():
             rows = db.execute(text(base + " AND " + not_alias_sql("r.server_id")),
                               {"p": _HELD_BACK_SQL}).all()
-    except Exception:  # noqa: BLE001 -- identity overlay unreadable: per-listing sitemap, never none
+    except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing sitemap, never none
+        if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
+            raise  # timed out: the second scan is as heavy as the first, so try again later
         log.warning("sitemap identity filter failed open", exc_info=True)
         rows = db.execute(text(base), {"p": _HELD_BACK_SQL}).all()
     shards: dict = {s: [] for s in SHARDS}
@@ -674,8 +679,9 @@ def _refresh_sitemap() -> None:
     try:
         with _session() as db:
             shards = sitemap_shards(db)
-        _SITEMAP.update(at=time.monotonic(), shards=shards)
+        _SITEMAP.update(at=time.monotonic(), shards=shards, retry_at=0.0)
     except Exception:  # noqa: BLE001
+        _SITEMAP["retry_at"] = time.monotonic() + _SITEMAP_RETRY
         log.warning("sitemap refresh failed", exc_info=True)
     finally:
         _SITEMAP["busy"] = False
@@ -686,7 +692,7 @@ def _sitemap_ids(shard: str) -> Optional[list]:
     fresh = _SITEMAP["shards"] is not None and time.monotonic() - _SITEMAP["at"] < _SITEMAP_TTL
     if not fresh:
         with _SITEMAP_LOCK:
-            if not _SITEMAP["busy"]:
+            if not _SITEMAP["busy"] and time.monotonic() >= _SITEMAP.get("retry_at", 0.0):
                 _SITEMAP["busy"] = True
                 threading.Thread(target=_refresh_sitemap, daemon=True).start()
     return (_SITEMAP["shards"] or {}).get(shard) if _SITEMAP["shards"] is not None else None

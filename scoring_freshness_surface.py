@@ -35,15 +35,14 @@ from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.read_surface_guard import SharedSnapshot
+from app.read_surface_guard import SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS, SharedSnapshot
 
 router = APIRouter(tags=["freshness"])
 
 # Aggregates move only when a rescore lands (weekly); a cold compute is ~8min on
-# prod, so the shared snapshot refreshes every 30 min and a 60-min TTL only
-# flags stale if two refreshes in a row failed -- still vastly fresher than the
-# 7-day SLA these numbers are measured against.
-CACHE_TTL_SECONDS = 3600
+# prod, so the shared snapshot refreshes every SNAPSHOT_REFRESH_SECONDS (6 h) and
+# the TTL only flags stale if two refreshes in a row failed -- still vastly fresher
+# than the 7-day SLA these numbers are measured against.
 
 
 def _compute(db: Session) -> dict:
@@ -107,7 +106,7 @@ def _compute(db: Session) -> dict:
 # fleet-wide (FU-667 keys live in the 667_0xx band).
 _snapshot = SharedSnapshot(
     "scoring_freshness", _compute, SessionLocal, advisory_lock_key=667001,
-    ttl_seconds=CACHE_TTL_SECONDS, refresh_interval_seconds=1800)
+    ttl_seconds=SNAPSHOT_TTL_SECONDS, refresh_interval_seconds=SNAPSHOT_REFRESH_SECONDS)
 
 
 @router.get("/freshness")

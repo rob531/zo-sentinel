@@ -21,6 +21,7 @@ empty" -- the exact silent lie these surfaces exist to prevent.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Callable, Optional
@@ -168,6 +169,16 @@ BACKGROUND_STATEMENT_TIMEOUT_MS = 900_000
 SNAPSHOT_READ_TIMEOUT_MS = 5000
 
 
+# How often the elected worker recomputes a snapshot. It was 30 minutes, although the
+# data moves daily to weekly. Measured 2026-12-22: the four snapshots together used about
+# 150-200 CPU-seconds of the database every half hour, most of it the saved perspectives,
+# and the database's burst credit stopped refilling. The default is a quarter of a day;
+# SNAPSHOT_REFRESH_SECONDS changes it without a code change.
+SNAPSHOT_REFRESH_SECONDS = max(1800, int(os.environ.get("SNAPSHOT_REFRESH_SECONDS", "21600")))
+# "stale" means two refreshes in a row did not land.
+SNAPSHOT_TTL_SECONDS = 2 * SNAPSHOT_REFRESH_SECONDS + 3600
+
+
 class SharedSnapshot:
     """A DB-backed freshness snapshot: computed by ONE elected worker, persisted
     to the freshness_stats table, served O(1) by every worker and route (FU-667).
@@ -190,7 +201,8 @@ class SharedSnapshot:
     def __init__(self, surface: str, compute: Callable[[Session], dict],
                  session_factory: Callable[[], Session],
                  advisory_lock_key: int,
-                 ttl_seconds: int = 3600, refresh_interval_seconds: int = 1800):
+                 ttl_seconds: int = SNAPSHOT_TTL_SECONDS,
+                 refresh_interval_seconds: int = SNAPSHOT_REFRESH_SECONDS):
         self.surface = surface
         self._compute = compute
         self._session_factory = session_factory
@@ -282,12 +294,23 @@ class SharedSnapshot:
             db.close()
 
     # After a FAILED/elected-skip cycle, retry soon rather than waiting the full
-    # cadence -- otherwise a transient error (a missing GRANT, a lock lost to a
+    # cadence (the wait doubles on each failure in a row, so a database that is too
+    # slow to answer is not asked the same heavy question every minute) -- otherwise a transient error (a missing GRANT, a lock lost to a
     # peer, a one-off timeout) blanks the surface for the whole interval. A
     # successful write sleeps the full cadence (the data only moves weekly).
     _ERROR_RETRY_SECONDS = 60
+    _ERROR_RETRY_MAX_SECONDS = 1800
+
+    def _next_wait(self, did: bool, errored: bool, failures: int) -> tuple:
+        """(seconds to sleep, failures in a row so far)."""
+        if did or not errored:
+            return self.refresh_interval_seconds, 0
+        wait = min(self._ERROR_RETRY_SECONDS * 2 ** min(failures, 10),
+                   self._ERROR_RETRY_MAX_SECONDS)
+        return wait, failures + 1
 
     def _run_loop(self) -> None:
+        failures = 0
         while True:
             did = self.refresh_if_stale()
             with self._lock:
@@ -295,10 +318,8 @@ class SharedSnapshot:
             # did == True: wrote a row -> sleep the cadence.
             # did == False + no error: another worker owns a fresh row -> cadence.
             # did == False + error: this surface may be blank -> retry soon.
-            if (not did) and errored:
-                time.sleep(self._ERROR_RETRY_SECONDS)
-            else:
-                time.sleep(self.refresh_interval_seconds)
+            wait, failures = self._next_wait(did, errored, failures)
+            time.sleep(wait)
 
     def start(self) -> None:
         """Start the refresher daemon. Idempotent, never fatal. Every worker

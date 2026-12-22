@@ -57,6 +57,8 @@ SHARDS = "0123456789abcdef"
 from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
 import served_tier as _served  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
+from . import rating_view as _rating  # noqa: E402
+import rating_evidence as _RE  # noqa: E402
 
 # The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
 # called it "evidence", which it is not: it says nothing about how much there was to read.
@@ -271,6 +273,15 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
     })
+    # Too little behind the rating: show no tier (rating_evidence.py). Off unless UNRATED_DISPLAY=1.
+    if not view["held_back"]:
+        shown, ev = _rating.published(db, reg, labels, published)
+        view["rating_evidence"] = ev
+        if shown == _RE.UNRATED:
+            # index_tier keeps the page's search-engine status as it was; it is never shown.
+            view.update(status="unrated", tier=None, evidence=None, trusted_cap=False,
+                        index_tier=published)
+            view["axes"].pop("overall_risk", None)
     # Display-only evidence fill-in, AFTER the tier is fixed above (app/axis_evidence.py).
     if _axis_evidence.enabled():
         obs = _axis_evidence.find_observation(db, server_id, reg.url, reg.meta)
@@ -280,8 +291,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
 
 
 def indexable(view: dict) -> bool:
-    return (view["status"] == "scored" and not view["held_back"]
-            and view["tier"] in INDEXABLE_TIERS)
+    return (view["status"] in ("scored", "unrated") and not view["held_back"]
+            and (view["tier"] or view.get("index_tier")) in INDEXABLE_TIERS)
 
 
 def _is_stale(ts) -> bool:
@@ -315,6 +326,30 @@ th{color:var(--text-3);font-weight:500} td.v{font-family:var(--font-mono)} .help
 """
 
 
+def unassayed_sentence() -> str:
+    """The line for a server never scored. Once "Unrated" is on, "not enough evidence" belongs to it."""
+    if _RE.enabled():
+        return "Unassayed: we haven't scored this server yet."
+    return brand().get("unknown_sentence", "Unassayed: not enough evidence yet.")
+
+
+def _evidence_html(view: dict) -> str:
+    """What was checked, what was not and why, and the key. Plain text first: phones have no hover."""
+    ev = view.get("rating_evidence")
+    if not ev:
+        return ""
+    items = "".join(f"<li>{_esc(AXIS_TITLES[a])}: {_esc(_RE.REASONS[w])}. "
+                    f"<span class=\"help\">We look for {_esc(_RE.SIGNALS[a])}.</span></li>"
+                    for a, w in ev["missing"].items())
+    skipped = "".join(f"<li>{_esc(AXIS_TITLES[a])}: doesn't apply to this kind of server.</li>"
+                      for a in ev["not_applicable"])
+    return (f'<p class="note"><b>{_esc(_RE.KIND_PHRASES[ev["kind"]])}.</b> {_esc(_RE.KIND_HELP[ev["kind"]])} '
+            f'Compare its rating only with servers of the same kind.</p>'
+            + (f'<p class="note">Not checked:</p><ul class="note">{items}{skipped}</ul>'
+               if items or skipped else "")
+            + f'<details class="note"><summary>What "Unrated" means</summary><p>{_esc(_rating.KEY)}</p></details>')
+
+
 def render_page(view: dict) -> str:
     b = brand()
     sid = view["server_id"]
@@ -327,9 +362,9 @@ def render_page(view: dict) -> str:
                      '(x402, AP2, UCP) are being re-scored after we found our model over-rated '
                      'charge-only servers. Their labels are hidden until the new scores are checked.</p>')
         rows_html = ""
-    elif view["status"] != "scored":
+    elif view["status"] not in ("scored", "unrated"):
         tier_html = (f'<div class="tier"><span class="dot" style="background:var(--risk-unknown)"></span>'
-                     f'{_esc(b.get("unknown_sentence", "Unassayed: not enough evidence yet."))}</div>')
+                     f'{_esc(unassayed_sentence())}</div>')
         rows_html = ""
     else:
         t = view["tier"]
@@ -340,6 +375,13 @@ def render_page(view: dict) -> str:
                      f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
         if ev:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
+        if view["status"] == "unrated":
+            tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
+                         f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '
+                         f'{_esc(_RE.summary(view["rating_evidence"]))}</div>')
+        elif view.get("rating_evidence"):
+            tier_html += f'<p class="note">{_esc(_RE.summary(view["rating_evidence"]))}.</p>'
+        tier_html += _evidence_html(view)
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if view["trusted_cap"]:
@@ -357,7 +399,7 @@ def render_page(view: dict) -> str:
                      if rows else "")
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
-             if view["status"] == "scored" and _is_stale(view["scored_at"]) else "")
+             if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
     desc = (f'<p class="note">The estimates are based on the server\'s public listing, including '
             f'this description:</p><div class="desc">{_esc((view["description"] or "")[:1200])}</div>'
             if view["description"] else "")
@@ -481,7 +523,11 @@ def _text_w(s: str) -> int:
 
 def render_badge(view: Optional[dict]) -> str:
     left = brand()["name"]
-    if view and indexable(view):
+    if view and view["status"] == "unrated":
+        # Same badge whatever the withheld tier was, so it cannot be read back from the badge.
+        right, color = f'{_rating.LABEL} · {view["rating_evidence"]["count"]} of ' \
+                       f'{view["rating_evidence"]["of"]} axes checked', "#9CA3AF"
+    elif view and indexable(view):
         t = view["tier"]
         right = f"{t} · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else t
         color = TIER_HEX[t]

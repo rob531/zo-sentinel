@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app import rating_view as _rating
+from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from verdict_breakdown_api import (
     get_principal, charge_lookup, Principal, _latest_model_version, AXES,
@@ -75,10 +77,15 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
         axes = {r.axis_name: AxisCell(label=r.label, label_index=r.label_index, p_top=r.p_top)
                 for r in rows}
         gate = trust_gate(url, name, labels)   # returns a dict; unpack it
+        shown, _ev = _rating.published(db, reg, labels,
+                                       gate.get("published_overall_risk") or labels.get("overall_risk"))
+        if shown == UNRATED:
+            axes.pop("overall_risk", None)
         out.append(CompareServer(
             server_id=sid, found=True, name=name, url=url, model_version=mv,
-            model_overall_risk=gate.get("original_overall_risk") or labels.get("overall_risk"),
-            published_overall_risk=gate.get("published_overall_risk") or labels.get("overall_risk"),
+            model_overall_risk=(None if shown == UNRATED else
+                                gate.get("original_overall_risk") or labels.get("overall_risk")),
+            published_overall_risk=shown,
             trusted=bool(gate.get("trusted")),
             axes=axes))
     return CompareResponse(servers=out)

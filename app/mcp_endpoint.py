@@ -82,6 +82,12 @@ def _tool_text(text: str, data: Optional[dict] = None, is_error: bool = False) -
     return out
 
 
+def _axes(view: dict) -> dict:
+    return {P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
+                               or P.label_phrase(a, view["axes"][a]))
+            for a in P.AXES if a in view["axes"]}
+
+
 def assessment_payload(view: dict) -> dict:
     o = P._origin()
     sid = view["server_id"]
@@ -91,9 +97,14 @@ def assessment_payload(view: dict) -> dict:
     if view["held_back"]:
         base.update(status="under_recalibration", tier=None, axes={},
                     note="Agent-payments servers (x402, AP2, UCP) are being re-scored; labels hidden.")
+    elif view["status"] == "unrated":
+        ev = P._rating.public_evidence(view["rating_evidence"], P.AXIS_TITLES)
+        base.update(status="unrated", tier=None, axes=_axes(view), rating_evidence=ev,
+                    note=f"{P._rating.LABEL}: {ev['summary']}. {P._rating.KEY}",
+                    assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None))
     elif view["status"] != "scored":
         base.update(status="unassessed", tier=None, axes={},
-                    note=brand().get("unknown_sentence", "Unassayed: not enough evidence yet."))
+                    note=P.unassayed_sentence())
     else:
         base.update(
             status="assessed", tier=view["tier"],
@@ -102,13 +113,13 @@ def assessment_payload(view: dict) -> dict:
             # Same number under its right name. `evidence` stays for clients that already read it.
             model_certainty=(round(view["evidence"], 2) if view["evidence"] is not None else None),
             model_certainty_note=P.CERTAINTY_NOTE,
-            axes={P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
-                                     or P.label_phrase(a, view["axes"][a]))
-                  for a in P.AXES if a in view["axes"]},
+            axes=_axes(view),
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
             stale=P._is_stale(view["scored_at"]),
             official_publisher_cap=view["trusted_cap"],
         )
+        if view.get("rating_evidence"):
+            base["rating_evidence"] = P._rating.public_evidence(view["rating_evidence"], P.AXIS_TITLES)
         if view.get("axis_evidence"):
             base["axis_sources"] = {P.AXIS_TITLES[a]: e for a, e in view["axis_evidence"].items()
                                     if a in P.AXIS_TITLES}
@@ -127,6 +138,8 @@ def _assessment_text(p: dict) -> str:
                      + (" (may be out of date)" if p.get("stale") else ""))
     else:
         lines.append(p.get("note", ""))
+        for k, why in (p.get("rating_evidence") or {}).get("not_checked", {}).items():
+            lines.append(f"- {k} not checked: {why}")
     lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
     return "\n".join(lines)
 

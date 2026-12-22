@@ -63,6 +63,8 @@ def test_kinds():
     repo, live = ["https://github.com/a/b"], ["https://github.com/a/b", "https://mcp.example.com/mcp"]
     assert R.kind_of(repo) == R.PACKAGE and R.kind_of([]) == R.PACKAGE
     assert R.kind_of(live) == R.UNCONFIRMED
+    assert R.kind_of(["https://smithery.ai/server/x"]) == R.PACKAGE
+    assert R.kind_of(["https://server.smithery.ai/x/mcp"]) == R.UNCONFIRMED
     assert R.kind_of(live, "oauth") == R.kind_of(live, "static") == R.kind_of(live, None, "GATED") == R.GATED
     assert R.kind_of(live, "open") == R.kind_of(live, None, "OPEN_BENIGN") == R.OPEN
     assert R.kind_of(live, "unclear", "UNREACHABLE") == R.UNCONFIRMED
@@ -91,7 +93,7 @@ def test_unrated_page_badge_and_mcp_never_show_the_tier(db, on):
 def test_rated_server_keeps_its_tier_and_says_what_was_checked(db, on):
     v = P.load_public_view(db, "full")
     assert v["tier"] == "HIGH" and v["status"] == "scored"
-    assert "4 of 5 axes could be checked" in P.render_page(v)
+    assert "Rated from its public listing: 4 of 5 axes could be checked" in P.render_page(v)
 
 
 def test_confirmed_fault_still_shows(db, on):

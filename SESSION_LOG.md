@@ -148,3 +148,7 @@ Routes: /
 ## 2026-12-22T22:55Z
 The number beside a tier is now called "model certainty" on pages, badges and MCP text. It was labelled "evidence", but it is the scorer's probability for its own label. MCP keeps the `evidence` field for existing readers and adds `model_certainty`. No tier or score changes.
 Routes: /s/{id}, /badge/{id}.svg, /mcp
+
+## 2026-12-22T23:10Z
+Ratings with too few checkable axes can show as "Unrated", with the reasons, judged only on the axes that apply to that kind of server (open, gated, package, not reached). Off unless UNRATED_DISPLAY=1. The registry tier column must be synced with the same rule before it is switched on.
+Routes: /s/{id}, /badge/{id}.svg, /mcp, /api/verdict/{id}, /api/verdict/{id}/detail, /api/servers, /api/compare, /api/scores/provenance

@@ -82,7 +82,10 @@ NOT_APPLICABLE = {PACKAGE: ("auth_strength",)}
 # Hosts that hold code, packages or directory pages, never a running agent-protocol endpoint.
 _CODE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "npmjs.com", "npmjs.org",
                "pypi.org", "crates.io", "hub.docker.com", "ghcr.io", "pkg.go.dev", "nuget.org",
-               "rubygems.org", "packagist.org", "glama.ai", "pulsemcp.com", "mcp.so")
+               "rubygems.org", "packagist.org", "glama.ai", "pulsemcp.com", "mcp.so",
+               "registry.modelcontextprotocol.io")
+# Directory pages on these exact hosts; their subdomains (server.smithery.ai) run real endpoints.
+_DIRECTORY_HOSTS = ("smithery.ai", "www.smithery.ai")
 _OUTCOME_KIND = {"open": OPEN, "oauth": GATED, "static": GATED}
 
 
@@ -92,7 +95,7 @@ def _is_code_url(url: Any) -> bool:
         host = (urlsplit(str(url or "").strip()).hostname or "").lower()
     except ValueError:
         return True
-    return not host or any(host == h or host.endswith("." + h) for h in _CODE_HOSTS)
+    return not host or host in _DIRECTORY_HOSTS or any(host == h or host.endswith("." + h) for h in _CODE_HOSTS)
 
 
 def kind_of(endpoints: Iterable[str], outcome: Optional[str] = None,
@@ -155,7 +158,14 @@ def assess(labels: Mapping[str, Any], description: Optional[str], name: Optional
     conf = len(checked) / of
     return {"kind": kind, "checked": checked, "missing": missing, "not_applicable": list(skip),
             "count": len(checked), "of": of, "confidence": round(conf, 2),
+            "own_checks": [a for a in checked if a in own],
             "too_thin": conf < MIN_CONFIDENCE}
+
+
+def basis(ev: Mapping) -> str:
+    """What a rating rests on, in words that never suggest we tested more than we did."""
+    return ("Rated from its public listing and our own checks" if ev["own_checks"]
+            else "Rated from its public listing")
 
 
 def summary(ev: Mapping) -> str:

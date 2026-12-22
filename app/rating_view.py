@@ -77,7 +77,7 @@ def public_evidence(ev: Optional[dict], titles: dict) -> Optional[dict]:
     if ev is None:
         return None
     return {"kind": ev["kind"], "kind_label": R.KIND_PHRASES[ev["kind"]],
-            "summary": R.summary(ev), "axes_checked": ev["count"], "axes_that_apply": ev["of"],
+            "summary": R.summary(ev), "basis": R.basis(ev), "axes_checked": ev["count"], "axes_that_apply": ev["of"],
             "checked": [titles[a] for a in ev["checked"]],
             "not_checked": {titles[a]: R.REASONS[w] for a, w in ev["missing"].items()},
             "does_not_apply": [titles[a] for a in ev["not_applicable"]]}

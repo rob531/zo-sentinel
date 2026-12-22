@@ -90,7 +90,7 @@ def fetch_all(get=_get, sleep=time.sleep, retries=6, pause=0.15, max_pages=20_00
 # --------------------------------------------------------------------------- normalise
 def server_id(name: str) -> str:
     """Same id the first reader minted, so rows it wrote are recognised."""
-    return hashlib.md5(f"{SOURCE}|{name}".encode()).hexdigest()
+    return hashlib.md5(f"{SOURCE}|{name}".encode(), usedforsecurity=False).hexdigest()
 
 
 def _ts(s):

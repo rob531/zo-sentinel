@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Auto-invite real people from the Clerk waitlist.
 
-The production Clerk instance runs in ``sign_up_mode=waitlist``: a visitor who
+When the production Clerk instance runs in ``sign_up_mode=waitlist``, a visitor who
 wants an account joins a waitlist and waits until someone presses "Invite" in
 the Clerk dashboard. Nobody was pressing it. This module does it on a timer,
-using only the Backend API endpoints every Clerk plan has (no paid feature):
+using only the Backend API endpoints every Clerk plan has (no paid feature). In
+``sign_up_mode=public`` Clerk accepts no new waitlist entries, so the loop finds
+nothing and idles; it stays on so that going back to waitlist mode strands nobody:
 
     GET  /v1/waitlist_entries?status=pending
     POST /v1/waitlist_entries/{id}/invite      -> Clerk sends the invite email

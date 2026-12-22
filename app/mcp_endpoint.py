@@ -204,7 +204,7 @@ def _scored_candidates(like: str, limit: int) -> list:
 
 
 def _has_tier(risk_tier) -> bool:
-    return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unknown", "")
+    return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unrated", "unknown", "")
 
 
 def rank_search_rows(cands, q: str) -> list:

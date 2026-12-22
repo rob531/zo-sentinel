@@ -134,6 +134,9 @@ def test_signed_in_and_public_apis_agree(db, on):
     one = c.get("/api/verdict/thin").json()
     assert one["published_overall_risk"] == "UNRATED" and one["status"] == "unrated"
     assert one["rating_evidence"]["axes_checked"] == 2
+    for sid in ("thin", "live"):              # lists read what the registry sync stored
+        db.get(McpServerRegistry, sid).risk_tier = "UNRATED"
+    db.commit()
     lst = {s["server_id"]: s["published_overall_risk"] for s in c.get("/api/servers").json()["servers"]}
     assert lst == {"thin": "UNRATED", "live": "UNRATED", "full": "HIGH"}
     cmp_ = c.get(compare, params={"ids": "thin,full"}).json()["servers"]

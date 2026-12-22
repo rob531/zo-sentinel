@@ -152,3 +152,7 @@ Routes: /s/{id}, /badge/{id}.svg, /mcp
 ## 2026-12-22T23:10Z
 Ratings with too few checkable axes can show as "Unrated", with the reasons, judged only on the axes that apply to that kind of server (open, gated, package, not reached). Off unless UNRATED_DISPLAY=1. The registry tier column must be synced with the same rule before it is switched on.
 Routes: /s/{id}, /badge/{id}.svg, /mcp, /api/verdict/{id}, /api/verdict/{id}/detail, /api/servers, /api/compare, /api/scores/provenance
+
+## 2026-12-22T23:55Z
+Lists, search, exports and the drift guard follow the same Unrated rule: the registry tier sync stores UNRATED where the page withholds the rating. Off unless UNRATED_DISPLAY=1 (or tools/rescore/unrated_display.txt on the tower); switched off, the sync makes the same reads and the same changes as before.
+Routes: /api/servers, /servers/search, /api/scan, /servers/{id}/scoring-consistency, /mcp search, /api/dashboard/summary

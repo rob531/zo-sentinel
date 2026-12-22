@@ -49,19 +49,32 @@ def confirmed_fault(db, server_id: str) -> bool:
         return False
 
 
-def evidence_for(db, reg, labels) -> dict:
-    """rating_evidence.assess for one registry row, from what the database already holds."""
-    obs = AE.find_observation(db, reg.server_id, reg.url, reg.meta)
+def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
+    """rating_evidence.assess from values already read. The page and the registry sync
+    (tools/rescore/apply_risk_tier_backfill.py) both call this, so they cannot disagree.
+    obs = (outcome, pkce_s256, observed_at) or None; exposure = mcp_unauth_access.unauth_access."""
     signin = AE.auth_from_observation(*obs) if obs else None
     current = bool(signin) or bool(obs and obs[0] == "unclear")
     outcome = obs[0] if current else None
     own = ["auth_strength"] if signin else []
-    basis = trust_gate(reg.url, reg.name, {})     # no labels: only the curated publisher list can match
-    if AE.maintainer_from_registry(reg.registry_source, reg.name) or basis.get("trusted"):
+    basis = trust_gate(url, name, {})     # no labels: only the curated publisher list can match
+    if AE.maintainer_from_registry(source, name) or basis.get("trusted"):
         own.append("maintainer_trust")
-    kind = R.kind_of(AE.listing_endpoints(reg.url, reg.meta), outcome, _exposure(db, reg.server_id))
-    return R.assess(labels, reg.description, reg.name, kind, own,
+    kind = R.kind_of(AE.listing_endpoints(url, meta), outcome, exposure)
+    return R.assess(labels, description, name, kind, own,
                     ["auth_strength"] if outcome == "unclear" else [])
+
+
+def evidence_for(db, reg, labels) -> dict:
+    """evidence_from for one registry row, from what the database already holds."""
+    return evidence_from(reg.registry_source, reg.name, reg.url, reg.description, reg.meta, labels,
+                         AE.find_observation(db, reg.server_id, reg.url, reg.meta),
+                         _exposure(db, reg.server_id))
+
+
+def stored_unrated(reg) -> bool:
+    """The registry sync marked this row unrated. For lists: no query per row."""
+    return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
 
 
 def published(db, reg, labels, tier: Optional[str]) -> tuple:

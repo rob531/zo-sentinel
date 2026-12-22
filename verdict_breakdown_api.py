@@ -361,23 +361,6 @@ def _axis_titles() -> dict:
     return AXIS_TITLES
 
 
-def _unrated_ids(db: Session, regs) -> set:
-    """server_ids in this page of results whose rating is withheld. No query while the switch is off."""
-    from rating_evidence import enabled
-    if not enabled():
-        return set()
-    out = set()
-    for reg in regs:
-        mv = _latest_model_version(db, reg.server_id)
-        if mv is None:
-            continue
-        labels = {a: l for a, l in db.execute(select(McpLlmAxisScore.axis_name, McpLlmAxisScore.label).where(
-            McpLlmAxisScore.server_id == reg.server_id, McpLlmAxisScore.model_version == mv)).all() if l}
-        if _rating.published(db, reg, labels, labels.get("overall_risk"))[0] == UNRATED:
-            out.add(reg.server_id)
-    return out
-
-
 class SubmitMCP(BaseModel):
     url: str
     name: Optional[str] = None
@@ -409,14 +392,13 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     for sid, axis_name, label in score_rows:
         by_sid.setdefault(sid, {})[axis_name] = label
     out = []
-    unrated = _unrated_ids(db, rows)
     for r in rows:
         lab = by_sid.get(r.server_id, {})
         gate = trust_gate(r.url, r.name, {k: lab.get(k) for k in lab})
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
-            "published_overall_risk": (UNRATED if r.server_id in unrated else
+            "published_overall_risk": (UNRATED if _rating.stored_unrated(r) else
                                        gate.get("published_overall_risk") or lab.get("overall_risk")),
             "trusted": bool(gate.get("trusted")), "hidden": False,
         })
@@ -451,7 +433,8 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
         conds.append(McpServerRegistry.registry_source == source.strip())
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)
         want = risk.strip().upper()
-        conds.append(
+        # UNRATED is a registry value, never an axis label.
+        conds.append(McpServerRegistry.risk_tier == UNRATED if want == UNRATED else
             exists(
                 select(McpLlmAxisScore.id).where(
                     and_(

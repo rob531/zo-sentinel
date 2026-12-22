@@ -23,5 +23,22 @@ on the curated publisher list. The scoring does not read code, packages or tool 
 - An advisory match is on the package or repository, not on the deployed version.
 
 ## Switch
-`UNRATED_DISPLAY=1`. Off by default: tiers, pages and queries are then unchanged. Before it is switched
-on, `registry.risk_tier` must be synced with the same rule, because lists and search read that column.
+`UNRATED_DISPLAY=1`. Off by default: tiers, pages and queries are then unchanged.
+
+Lists, search and exports read the stored tier (`registry.risk_tier`), so the registry sync applies the
+same rule and stores `UNRATED`. It runs on the tower and reads `tools/rescore/unrated_display.txt` when
+the env var is not set there.
+
+On, in this order:
+1. Set the env var on Fly. Pages, badges and the MCP endpoint change at once.
+2. Set the file to 1 on main, then run one full pass: `apply_risk_tier_backfill.py --apply`. The hourly
+   sync alone is not enough, because it reads only servers whose score or evidence changed.
+3. Run the drift guard. Between steps 1 and 2 it reports the difference as drift; after step 2, none.
+
+Off: the same steps with 0. The full pass puts back every tier, because the scores are never changed.
+
+## What a stored UNRATED does elsewhere
+- Where one server has several listings, a rated listing is preferred over an unrated one.
+- An unrated page leaves the sitemap. Whether search engines may index it does not change.
+- It still counts as a scored server, and the dashboard shows the unrated ones as their own number.
+- Still open: routes that return raw axis scores also return the overall label.

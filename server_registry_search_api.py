@@ -14,6 +14,8 @@ from app.settings import settings
 from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import stored_unrated
+from rating_evidence import UNRATED
 from served_tier import TIERS, UNASSESSED, held_back, is_hidden, published_tier
 from verdict_breakdown_api import _latest_model_version
 
@@ -45,6 +47,8 @@ def _canonical_tier(value: Optional[str]) -> Optional[str]:
     folded = value.strip()
     if folded.upper() in TIERS:
         return folded.upper()
+    if folded.upper() == UNRATED:
+        return UNRATED
     if folded.lower() == UNASSESSED:
         return UNASSESSED
     return value
@@ -145,7 +149,8 @@ def _payments_pool_tiers(db_session, servers) -> dict:
             if row.label and served[row.server_id] == row.model_version:
                 labels[row.server_id][row.axis_name] = row.label
         for sid, found in labels.items():
-            tiers[sid] = published_tier(pool[sid].url, pool[sid].name, found)
+            tiers[sid] = (UNRATED if stored_unrated(pool[sid]) else
+                          published_tier(pool[sid].url, pool[sid].name, found))
     return tiers
 
 

@@ -58,6 +58,11 @@ from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: 
 import served_tier as _served  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
 
+# The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
+# called it "evidence", which it is not: it says nothing about how much there was to read.
+CERTAINTY_NOTE = ("Model certainty is how sure the model is of its own label, from 0 to 1. "
+                  "It does not measure how much evidence was available.")
+
 HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model, with a reviewer floor that keeps "
                "payment servers flagged as spending, signing or holding funds at HIGH or above.")
 
@@ -328,11 +333,13 @@ def render_page(view: dict) -> str:
         rows_html = ""
     else:
         t = view["tier"]
-        ev = f" · evidence {view['evidence']:.2f}" if view["evidence"] is not None else ""
+        ev = f" · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else ""
         color = TIER_CSS.get(t, "var(--risk-unknown)")
         phrase = TIER_PHRASES.get(t, b.get("unknown_word", "Unassayed"))
         tier_html = (f'<div class="tier"><span class="dot" style="background:{color}"></span>'
                      f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
+        if ev:
+            tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if view["trusted_cap"]:
@@ -476,7 +483,7 @@ def render_badge(view: Optional[dict]) -> str:
     left = brand()["name"]
     if view and indexable(view):
         t = view["tier"]
-        right = f"{t} · evidence {view['evidence']:.2f}" if view["evidence"] is not None else t
+        right = f"{t} · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else t
         color = TIER_HEX[t]
     else:
         right, color = "view assessment", "#9CA3AF"

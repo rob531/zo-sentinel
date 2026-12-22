@@ -144,3 +144,7 @@ Routes: /api/scores/provenance, /api/threat/indicator-mix
 ## 2026-12-22T15:10Z
 Landing page join form now follows the live Clerk sign_up_mode (public = sign-up, waitlist = waitlist, restricted = login only), so opening sign-up in Clerk does not leave a dead waitlist form. Google/GitHub returns reopen the form that started them. Waitlist auto-invite loop kept; it idles in public mode.
 Routes: /
+
+## 2026-12-22T22:55Z
+The number beside a tier is now called "model certainty" on pages, badges and MCP text. It was labelled "evidence", but it is the scorer's probability for its own label. MCP keeps the `evidence` field for existing readers and adds `model_certainty`. No tier or score changes.
+Routes: /s/{id}, /badge/{id}.svg, /mcp

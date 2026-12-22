@@ -15,6 +15,7 @@ from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry, McpLlmAxisScore, User, Org
 from app.security import Principal, get_principal
 from app.rbac import require_role
+from server_registry_search_api import _like_literal
 
 router = APIRouter(prefix="/search", tags=["org-entity-search"])
 
@@ -96,14 +97,14 @@ def search_servers(
     if not _valid_uuid(principal.org_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid org context")
 
-    q_pattern = f"%{q}%" if q else None
+    q_pattern = f"%{_like_literal(q)}%" if q else None
 
     base_q = db.query(McpServerRegistry)
     if q_pattern:
         base_q = base_q.filter(
-            (McpServerRegistry.name.ilike(q_pattern))
-            | (McpServerRegistry.url.ilike(q_pattern))
-            | (McpServerRegistry.description.ilike(q_pattern))
+            (McpServerRegistry.name.ilike(q_pattern, escape="\\"))
+            | (McpServerRegistry.url.ilike(q_pattern, escape="\\"))
+            | (McpServerRegistry.description.ilike(q_pattern, escape="\\"))
         )
     if risk_tier:
         base_q = base_q.filter(McpServerRegistry.risk_tier == risk_tier)
@@ -175,11 +176,11 @@ def search_users(
     if not _valid_uuid(principal.org_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid org context")
 
-    q_pattern = f"%{q}%" if q else None
+    q_pattern = f"%{_like_literal(q)}%" if q else None
 
     base_q = db.query(User).filter(User.org_id == principal.org_id)
     if q_pattern:
-        base_q = base_q.filter(User.email.ilike(q_pattern))
+        base_q = base_q.filter(User.email.ilike(q_pattern, escape="\\"))
     if role:
         base_q = base_q.filter(User.role == role)
 

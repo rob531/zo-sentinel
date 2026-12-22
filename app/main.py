@@ -225,6 +225,43 @@ class ForwardedProtoUpgradeMiddleware:
 app.add_middleware(ForwardedProtoUpgradeMiddleware)
 
 
+from urllib.parse import unquote_to_bytes as _unquote_to_bytes  # noqa: E402
+
+
+class RejectNulMiddleware:
+    """Answer 400 to a URL that carries a NUL byte, before any route runs (r11-28).
+
+    PostgreSQL text cannot hold U+0000, and psycopg raises ValueError ("A string
+    literal cannot contain NUL") when one is bound. That is not a DBAPI error, so
+    nothing maps it and it surfaced as HTTP 500. Measured on prod 2026-12-22:
+    /servers/search?q=%00 (also ?registry_source=%00, ?risk_tier=%00) and
+    /entity/%00 -> 500. A NUL is never a valid server id, name or filter, so the
+    request is refused as the client error it is. Only the path and the query
+    string are checked (both percent-decoded); bodies are never read, so webhook
+    deliveries are unaffected. The response body echoes nothing from the request.
+    """
+
+    _BODY = b'{"detail":"the URL must not contain a NUL (%00) byte"}'
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and (
+                "\x00" in (scope.get("path") or "")
+                or b"\x00" in (scope.get("raw_path") or b"")
+                or b"\x00" in _unquote_to_bytes(scope.get("query_string") or b"")):
+            await send({"type": "http.response.start", "status": 400,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"content-length", str(len(self._BODY)).encode())]})
+            await send({"type": "http.response.body", "body": self._BODY})
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RejectNulMiddleware)
+
+
 # --- Browser 404 page (r10-89) ----------------------------------------------
 # A person who follows a stale link or mistypes a URL got FastAPI's raw
 # `{"detail":"Not Found"}` JSON, with no way back to the site. This serves a

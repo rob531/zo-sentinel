@@ -73,7 +73,51 @@ def test_full_app_refuses_a_nul_anywhere_in_path_or_query(full, url):
 
 
 def test_head_with_nul_is_refused_too(full):
-    assert full.head("/servers/search?q=%00").status_code == 400
+    r = full.head("/servers/search?q=%00")
+    assert r.status_code == 400 and r.content == b""
+
+
+def test_the_400_carries_cors_headers(full):
+    # Innermost placement: CORS wraps the guard, so a cross-origin caller can read the 400.
+    r = full.get("/servers/search?q=%00", headers={"origin": "https://ai-assaymark.ai"})
+    assert r.status_code == 400
+    assert r.headers.get("access-control-allow-origin")
+
+
+def test_head_branch_sends_no_body_when_reached_directly():
+    import asyncio
+    from app.main import RejectNulMiddleware
+
+    sent = []
+
+    async def send(m):
+        sent.append(m)
+
+    async def inner(scope, receive, send):  # must not be reached
+        raise AssertionError("route ran")
+
+    scope = {"type": "http", "method": "HEAD", "path": "/x", "raw_path": b"/x",
+             "query_string": b"q=%00", "headers": []}
+    asyncio.run(RejectNulMiddleware(inner)(scope, None, send))
+    assert sent[0]["status"] == 400 and sent[1]["body"] == b""
+
+
+def test_percent_encoded_nul_in_raw_path_only_is_refused():
+    import asyncio
+    from app.main import RejectNulMiddleware
+
+    sent = []
+
+    async def send(m):
+        sent.append(m)
+
+    async def inner(scope, receive, send):
+        raise AssertionError("route ran")
+
+    scope = {"type": "http", "method": "GET", "path": "/entity/", "raw_path": b"/entity/%00",
+             "query_string": b"", "headers": []}
+    asyncio.run(RejectNulMiddleware(inner)(scope, None, send))
+    assert sent[0]["status"] == 400
 
 
 def test_text_that_merely_looks_like_nul_is_served(full):

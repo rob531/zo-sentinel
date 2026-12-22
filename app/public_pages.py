@@ -530,23 +530,48 @@ def server_page(server_id: str, request: Request):
         view = load_public_view(db, server_id)
         if view is not None:
             view["also_listed"] = also_listed(db, server_id)
+        else:
+            hop = _slashless_target(db, server_id, canonical_info)
+            if hop is not None:
+                from urllib.parse import quote
+                target, settled = hop
+                loc = "/s/" + quote(target, safe="")
+                if request.url.query:
+                    loc += "?" + request.url.query
+                # A reflected query is never pinned in a shared cache.
+                cacheable = settled and not request.url.query
+                return RedirectResponse(
+                    loc, status_code=301 if settled else 302,
+                    headers={"Cache-Control": "public, max-age=600" if cacheable else "no-store"})
     if view is None:
-        # "/s/<id>/" (a trailing slash some sharers and editors append) used to 404
-        # while every static page 307s to its slashless form. Ids may contain "/",
-        # so only fall back here, after the exact id found nothing: a real id that
-        # ends in "/" still gets its own page. Same-origin by construction (fixed
-        # "/s/" prefix, id fully percent-encoded); the target 404s on its own if
-        # the slashless id is not a server either.
-        bare = server_id.rstrip("/")
-        if bare != server_id and bare and _SAFE_ID.match(bare):
-            from urllib.parse import quote
-            loc = "/s/" + quote(bare, safe="")
-            if request.url.query:
-                loc += "?" + request.url.query
-            return RedirectResponse(loc, status_code=301,
-                                    headers={"Cache-Control": "public, max-age=600"})
         return HTMLResponse(render_not_found(server_id), status_code=404)
     return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
+
+
+def _dot_segment(sid: str) -> bool:
+    return any(seg in (".", "..") for seg in sid.split("/"))
+
+
+def _slashless_target(db, server_id: str, canonical_info):
+    """Where "/s/<id>/" (a trailing slash some sharers and editors append) should
+    go, or None for a plain 404. Static pages already 307 to their slashless form;
+    this was a 404. Ids may contain "/", so it runs only after the exact id found
+    nothing (a real id ending in "/" keeps its own page), and it redirects only to
+    a page that resolves in this same session: the slashless id's canonical when
+    that is an alias, else the slashless id itself when it has a page. Never back
+    to the requested id (no loop), never to a "." or ".." segment (no escape from
+    /s/). Returns (target_id, settled)."""
+    bare = server_id.rstrip("/")
+    if bare == server_id or not _SAFE_ID.match(bare) or _dot_segment(bare):
+        return None
+    canon, settled = canonical_info(db, bare)
+    if canon == server_id or not _SAFE_ID.match(canon) or _dot_segment(canon):
+        return None
+    if canon != bare:
+        return canon, settled
+    if load_public_view(db, bare) is None:
+        return None
+    return bare, True
 
 
 @router.get("/badge/{server_id:path}", include_in_schema=False)

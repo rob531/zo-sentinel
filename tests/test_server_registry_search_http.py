@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 
 import server_registry_search_api as sapi
 from app.db import get_session
-from app.models import Base, McpLlmAxisScore, McpServerRegistry
+from app.models import Base, McpLlmAxisScore, McpServerRegistry, ServerIdentity
 
 
 @pytest.fixture()
@@ -61,7 +61,15 @@ def client():
     app = FastAPI()
     app.include_router(sapi.router)
     app.dependency_overrides[get_session] = session
-    return TestClient(app, raise_server_exceptions=False)
+    c = TestClient(app, raise_server_exceptions=False)
+
+    def add(*rows):
+        with TS() as s:
+            s.add_all(rows)
+            s.commit()
+
+    c.add = add
+    return c
 
 
 def _ids(resp):
@@ -106,3 +114,18 @@ def test_hybrid_on_the_allowlist_shows_its_published_tier_only(client, monkeypat
     # The hybrid's own tier, not the stale HIGH in the registry; "pay" stays hidden.
     assert _tiers(client, q="x402") == {"pay": None, "hybrid": "LOW"}
     assert _tiers(client, risk_tier="HIGH") == {}
+
+
+def test_alias_listing_shows_its_canonical_servers_tier(client, monkeypatch):
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v5,v6c_x402_hybrid")
+    # Old scores of their own, but each page shows the canonical listing's assessment.
+    client.add(
+        McpServerRegistry(server_id="alias", name="solx402 alias", risk_tier="CRITICAL"),
+        McpServerRegistry(server_id="alias-hidden", name="solpay alias", risk_tier="HIGH"),
+        ServerIdentity(server_id="alias", canonical_server_id="hybrid", identity_key="k1",
+                       base_key="k1", identity_class="repo", rule="test"),
+        ServerIdentity(server_id="alias-hidden", canonical_server_id="pay", identity_key="k2",
+                       base_key="k2", identity_class="repo", rule="test"),
+    )
+    assert _tiers(client, q="alias") == {"alias": "LOW", "alias-hidden": None}
+    assert _tiers(client, q="alias", risk_tier="HIGH") == {}

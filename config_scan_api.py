@@ -72,7 +72,13 @@ def extract_servers(config_text: str) -> List[dict]:
                     if isinstance(a, str) and ("/" in a or "@" in a):
                         hint = a
                         break
-        servers.append({"name": str(name), "hint": hint})
+        name = str(name)
+        # A JSON "\u0000" decodes to NUL, which psycopg refuses with an unmapped
+        # ValueError (HTTP 500); the URL NUL guard does not read bodies.
+        if "\x00" in name or (isinstance(hint, str) and "\x00" in hint):
+            raise HTTPException(status_code=400,
+                                detail="config must not contain a NUL (\\u0000) character")
+        servers.append({"name": name, "hint": hint})
     return servers
 
 

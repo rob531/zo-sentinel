@@ -41,8 +41,8 @@ def db():
     s.close()
 
 
-def _srv(db, sid, name, url=None):
-    db.add(McpServerRegistry(server_id=sid, name=name, url=url,
+def _srv(db, sid, name, url=None, description=None):
+    db.add(McpServerRegistry(server_id=sid, name=name, url=url, description=description,
                              risk_tier="LOW", verdict="LOW"))
 
 
@@ -98,6 +98,27 @@ def test_underscore_repo_is_not_crowded_out_of_the_candidate_limit(db):
     assert row is not None and row.server_id == "s-true"
 
 
+def test_underscore_token_in_names_alone_does_not_crowd_out(db):
+    # Same crowd-out through the name column only: noise urls never match the token.
+    hint = "https://github.com/acme/my_tool"
+    for i in range(scan._SCAN_CANDIDATE_LIMIT + 10):
+        _srv(db, f"noise-{i:04d}", f"acme/myxtool-{i}", f"https://gitlab.com/x/n{i}")
+    _srv(db, "s-true", "acme tool", hint)
+    db.commit()
+    row = scan._resolve_registry_server(db, "acme-tool-entry", hint)
+    assert row is not None and row.server_id == "s-true"
+
+
+@pytest.mark.parametrize("cfg", ['{"mcpServers": {"a\\u0000b": {"command": "x"}}}',
+                                 '{"mcpServers": {"a": {"url": "https://h/\\u0000"}}}',
+                                 '{"mcpServers": {"a": {"command": "npx", "args": ["@s/p\\u0000"]}}}'])
+def test_nul_in_config_body_is_a_400_before_the_db(cfg):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        scan.extract_servers(cfg)
+    assert e.value.status_code == 400
+
+
 def test_scan_config_end_to_end_reports_wildcard_entry_unknown(db):
     _srv(db, "s-dash", "my-srv")
     db.commit()
@@ -127,6 +148,32 @@ def test_org_server_search_is_literal(db, q, want):
     _srv(db, "s-bs", "a\\c")
     db.commit()
     got = {s.server_id for s in _servers(db, q).servers}
+    assert got == want
+
+
+@pytest.mark.parametrize("col", ["url", "description"])
+@pytest.mark.parametrize("q,want", [("q_z", {"s-hit"}), ("q%z", set())])
+def test_org_server_search_url_and_description_are_literal(db, col, q, want):
+    _srv(db, "s-miss", "n1", **{col: "qxz"})
+    _srv(db, "s-hit", "n2", **{col: "q_z"})
+    db.commit()
+    assert {s.server_id for s in _servers(db, q).servers} == want
+
+
+# --- verdict_breakdown_api GET /api/servers -------------------------------------
+
+@pytest.mark.parametrize("col", ["name", "url", "server_id"])
+@pytest.mark.parametrize("q,want", [("q_z", {"hit"}), ("%", set()), ("q\\z", set())])
+def test_public_servers_search_is_literal(db, col, q, want):
+    import verdict_breakdown_api as vapi
+    for sid, val in {"miss": "qxz", "hit": "q_z"}.items():
+        kw = {"server_id": sid, "name": f"nm-{sid}", "url": f"https://h/{sid}"}
+        kw[col] = f"{val}-{sid}" if col == "server_id" else val
+        db.add(McpServerRegistry(risk_tier="LOW", verdict="LOW", **kw))
+    db.commit()
+    out = vapi.search_servers(q=q, risk="", source="", limit=30, offset=0, db=db,
+                              principal=vapi.Principal(user_id="admin-1", role="admin"))
+    got = {h["server_id"].rsplit("-", 1)[-1] for h in out["servers"]}
     assert got == want
 
 

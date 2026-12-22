@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_session
 from app.models import McpServerRegistry
-from app.read_surface_guard import SharedSnapshot, arm_statement_timeout, timeout_as_503
+from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS, SharedSnapshot,
+                                    arm_statement_timeout, timeout_as_503)
 
 router = APIRouter()
 
@@ -134,7 +135,7 @@ def _compute_default(session: Session) -> dict:
 _snapshot = SharedSnapshot(
     "registry_source_freshness_report", _compute_default, SessionLocal,
     advisory_lock_key=667003,
-    ttl_seconds=CACHE_TTL_SECONDS, refresh_interval_seconds=1800)
+    ttl_seconds=SNAPSHOT_TTL_SECONDS, refresh_interval_seconds=SNAPSHOT_REFRESH_SECONDS)
 
 
 @router.get("/registry/freshness-report", response_model=FreshnessReport)

@@ -12,7 +12,7 @@
 # mirror the DuckDB-contention hardening applied during the 2026-06-05 incident
 # firefight (the 651-lock storm) that never made it back into source control:
 #   - Section 1 (v2.9.1): aggressive DuckDB lock cleanup -- fuser the writer DB,
-#     kill -9 any straggler holding the lock, rm stale .wal/.lock so the new
+#     kill -9 any straggler holding the lock, rm the stale .lock so the new
 #     write_service starts clean (fixes wrapper-restart stale-lock races).
 #   - Section 3b (PR #75): WriteService readiness gate -- wait up to 90s for a
 #     healthy :8772 BEFORE starting the ~40-daemon herd, so they don't pile onto
@@ -291,8 +291,9 @@ for _ in $(seq 1 3); do
     sleep 2
   fi
 done
-# Remove stale WAL and lock files so DuckDB starts fresh
-rm -f "${DB_PATH}.wal" "${DB_PATH}.lock" 2>/dev/null || true
+# Remove the stale lock file only. NEVER delete the .wal: after a crash or kill -9
+# it holds committed writes not yet checkpointed, and DuckDB replays it on open.
+rm -f "${DB_PATH}.lock" 2>/dev/null || true
 # Verify unlock
 if fuser "$DB_PATH" 2>/dev/null | grep -q .; then
   warn "DuckDB LOCK STILL HELD after cleanup -- boot may fail"

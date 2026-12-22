@@ -367,7 +367,8 @@ async function viewDetail(id){
           <option value="other">Other</option>
         </select>
         <label for="dexp">Explanation (min 10 chars)</label>
-        <input id="dexp" placeholder="What's wrong, and what evidence supports the change?" style="width:100%">
+        <input id="dexp" aria-describedby="dexpHint" placeholder="What's wrong, and what evidence supports the change?" style="width:100%">
+        <p class="note" id="dexpHint">Your explanation will be public. Your account details won't be shown. Please leave out anything private.</p>
         <div style="margin-top:.8rem"><button onclick="doDispute('${esc(v.server_id||id)}')">Submit dispute</button></div>
         <p class="note" id="dmsg">Disputes are recorded and reviewed by an admin; they don't change the published score until accepted.</p>
       </div></div>

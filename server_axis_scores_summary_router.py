@@ -4,6 +4,7 @@ from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
 
 router = APIRouter()
@@ -45,7 +46,7 @@ def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_ses
             model_version=r.model_version,
             decision_rule_version=r.decision_rule_version,
         )
-        for r in rows
+        for r in shown_scores(db, rows)
     ]
     return ServerAxisScoresSummary(
         server_id=server_id,

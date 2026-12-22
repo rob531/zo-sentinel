@@ -155,4 +155,4 @@ Routes: /s/{id}, /badge/{id}.svg, /mcp, /api/verdict/{id}, /api/verdict/{id}/det
 
 ## 2026-12-22T23:55Z
 Lists, search, exports and the drift guard follow the same Unrated rule: the registry tier sync stores UNRATED where the page withholds the rating. Off unless UNRATED_DISPLAY=1 (or tools/rescore/unrated_display.txt on the tower); switched off, the sync makes the same reads and the same changes as before.
-Routes: /api/servers, /servers/search, /api/scan, /servers/{id}/scoring-consistency, /mcp search, /api/dashboard/summary
+Routes: /api/servers, /servers/search, /api/scan, /servers/{id}/scoring-consistency, /mcp search, /api/dashboard/summary, and the raw axis-score, timeline, export and entity routes

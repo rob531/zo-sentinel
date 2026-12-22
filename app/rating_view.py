@@ -77,6 +77,23 @@ def stored_unrated(reg) -> bool:
     return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
 
 
+def shown_scores(db, rows) -> list:
+    """Axis-score rows without the overall label of any server whose rating is withheld. For routes that
+    return raw scores: the six checked axes stay. No query while the switch is off."""
+    rows = list(rows)
+    ids = sorted({r.server_id for r in rows if r.axis_name == "overall_risk"}) if R.enabled() else []
+    if not ids:
+        return rows
+    from sqlalchemy import select
+
+    from .models import McpServerRegistry as Reg
+    held = set()
+    for i in range(0, len(ids), 1000):
+        held |= set(db.execute(select(Reg.server_id).where(
+            Reg.server_id.in_(ids[i:i + 1000]), Reg.risk_tier == R.UNRATED)).scalars())
+    return [r for r in rows if r.axis_name != "overall_risk" or r.server_id not in held]
+
+
 def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None

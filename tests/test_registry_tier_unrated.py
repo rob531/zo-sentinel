@@ -219,3 +219,44 @@ def test_search_and_lists_show_and_filter_unrated(db, monkeypatch):
     monkeypatch.setattr(S, "_resolve_registry_server", lambda *a: thin)
     got = S.scan_config(db, json.dumps({"mcpServers": {"x": {"command": "npx", "args": ["x"]}}}))["results"][0]
     assert got["risk_tier"] == "UNRATED" and "overall_risk" not in got["axes"]
+
+
+def test_raw_score_routes_drop_the_withheld_label_only(db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import axis_change_attribution_probe as A
+    import axis_scores_query_api as X
+    import entity_detail_view as E
+    import scoring_timeline_api as T
+    import server_axis_scores_summary_router as Y
+    import server_risk_axes_api as K
+    import verdict_export_router as W
+    import verdict_summary_api as Z
+    from app.db import get_session
+    db.query(McpServerRegistry).filter(McpServerRegistry.server_id != "s0002").delete()
+    db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id != "s0002").delete()
+    db.query(McpLlmAxisScore).filter_by(axis_name="overall_risk", model_version="v5").update({"label": "CRITICAL"})
+    db.query(McpLlmAxisScore).filter_by(axis_name="overall_risk", model_version="v4").update({"label": "HIGH"})
+    db.get(McpServerRegistry, "s0002").risk_tier = "UNRATED"
+    db.commit()
+    app = FastAPI()
+    for m in (A, X, E, T, Y, K, W, Z):
+        app.include_router(m.router)
+    app.dependency_overrides[get_session] = lambda: db
+    c = TestClient(app)
+    paths = [p.replace("{server_id}", "s0002") for p in (
+        "/axis-scores", "/axis-scores/servers/{server_id}", "/axis-scores/summary/{server_id}",
+        "/servers/{server_id}/scoring-timeline?limit=100", "/servers/{server_id}/axis-scores-summary",
+        "/servers/{server_id}/risk_axes", "/export/{server_id}", "/verdict_summary/{server_id}")]
+    paths += [next(r.path for r in E.router.routes).replace("{server_id}", "s0002"),
+              next(r.path for r in A.router.routes)]
+    for path in paths:
+        monkeypatch.setenv(R.ENV_SWITCH, "0")
+        off = c.get(path)
+        assert off.status_code == 200 and "CRITICAL" in off.text, (path, off.text[:300])
+        monkeypatch.setenv(R.ENV_SWITCH, "1")
+        on = c.get(path)
+        assert on.status_code == 200 and "CRITICAL" not in on.text and "HIGH" not in on.text, path
+        if path != paths[-1]:
+            assert "exploit_surface" in on.text, path

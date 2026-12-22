@@ -41,4 +41,4 @@ Off: the same steps with 0. The full pass puts back every tier, because the scor
 - Where one server has several listings, a rated listing is preferred over an unrated one.
 - An unrated page leaves the sitemap. Whether search engines may index it does not change.
 - It still counts as a scored server, and the dashboard shows the unrated ones as their own number.
-- Still open: routes that return raw axis scores also return the overall label.
+- Routes that return raw axis scores leave out its overall label, and keep the six checked axes.

@@ -4,6 +4,7 @@ from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
 
 router = APIRouter()
@@ -48,7 +49,7 @@ def get_scoring_timeline(
              .limit(limit).offset(offset).all())
 
     snapshots: dict = {}
-    for r in rows:
+    for r in shown_scores(db, rows):
         key = r.scored_at.isoformat() if r.scored_at else None
         if r.axis_name in AXES:
             snapshots.setdefault(key, {})[r.axis_name] = {"p_top": r.p_top, "label": r.label}

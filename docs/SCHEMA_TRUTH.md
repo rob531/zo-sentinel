@@ -102,6 +102,6 @@ importable from `app.models`, but prefer importing SQLAlchemy names from SQLAlch
 
 ## `app.db` -- all public top-level names, exhaustive
 
-`Base`, `DATABASE_URL`, `Session`, `SessionLocal`, `create_engine`, `declarative_base`, `engine`, `get_session`, `init_db`, `sessionmaker`, `settings`
+`Base`, `DATABASE_URL`, `REQUEST_STATEMENT_TIMEOUT_MS`, `RequestSession`, `RequestSessionLocal`, `Session`, `SessionLocal`, `create_engine`, `declarative_base`, `engine`, `event`, `get_session`, `init_db`, `os`, `sessionmaker`, `settings`, `text`
 
 Anything not in that list is not importable from `app.db`.

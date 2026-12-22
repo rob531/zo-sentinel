@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, List, Optional
-from sqlalchemy import text, func
+from sqlalchemy import and_, case, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.read_surface_guard import timeout_as_503
 
 router = APIRouter()
 
@@ -19,7 +21,7 @@ class AxisDistribution(BaseModel):
 @router.get("/servers/axis-distribution", response_model=AxisDistributionResponse)
 def get_axis_distribution(
     axis: Optional[str] = None,
-    band_count: int = 5,
+    band_count: int = Query(5, ge=1, le=50),
     session: Session = Depends(get_session)
 ):
     axes = [
@@ -35,49 +37,43 @@ def get_axis_distribution(
     if axis and axis not in axes:
         raise HTTPException(status_code=400, detail="Invalid axis name")
 
-    result = {}
-    for a in axes if not axis else [axis]:
-        # Get all p_top values for the axis
-        query = text(f"""
-            SELECT p_top FROM mcp_llm_axis_scores
-            WHERE axis_name = :axis_name
-        """)
-        rows = session.execute(query, {"axis_name": a}).fetchall()
-        p_top_values = [row[0] for row in rows]
+    try:
+        return {"axes": _distribution([axis] if axis else axes, band_count, session)}
+    except OperationalError as exc:
+        raise timeout_as_503(exc)
 
-        if not p_top_values:
-            result[a] = {
-                "total_rows": 0,
-                "band_edges": [0.0] * (band_count + 1),
-                "band_counts": [0] * band_count
-            }
-            continue
 
-        # Calculate band edges and counts
-        min_val = min(p_top_values)
-        max_val = max(p_top_values)
-        band_width = (max_val - min_val) / band_count
+def _distribution(axes: List[str], band_count: int, session: Session) -> dict:
+    """Band the scores inside the database. Fetching them meant over a million rows per
+    axis in the web worker's memory on every request."""
+    name, p = McpLlmAxisScore.axis_name, McpLlmAxisScore.p_top
+    in_scope = and_(name.in_(axes), p.is_not(None))
+    edges = {}
+    for a, lo, hi in session.execute(
+            select(name, func.min(p), func.max(p)).where(in_scope).group_by(name)):
+        lo, width = float(lo), (float(hi) - float(lo)) / band_count
+        edges[a] = [lo + i * width for i in range(band_count + 1)]
 
-        band_edges = [min_val + i * band_width for i in range(band_count + 1)]
-        band_counts = [0] * band_count
+    result = {a: {"total_rows": 0,
+                  "band_edges": [0.0] * (band_count + 1),
+                  "band_counts": [0] * band_count} for a in axes}
+    if not edges:
+        return result
 
-        for val in p_top_values:
-            for i in range(band_count):
-                if band_edges[i] <= val < band_edges[i + 1]:
-                    band_counts[i] += 1
-                    break
-            else:
-                band_counts[-1] += 1  # Handle max_val case
+    def in_band(i):
+        return case(*[(name == a, and_(p >= e[i], p < e[i + 1])) for a, e in edges.items()])
 
-        result[a] = {
-            "total_rows": len(p_top_values),
-            "band_edges": band_edges,
-            "band_counts": band_counts
-        }
-
-    return {"axes": result}
+    # the last band takes everything the others do not, so the maximum is counted
+    bands = [func.sum(case((in_band(i), 1), else_=0)) for i in range(band_count - 1)]
+    for a, total, *counts in session.execute(
+            select(name, func.count(), *bands).where(in_scope).group_by(name)):
+        counts = [int(c) for c in counts]
+        result[a] = {"total_rows": int(total), "band_edges": edges[a],
+                     "band_counts": counts + [int(total) - sum(counts)]}
+    return result
 
 if __name__ == "__main__":
+    from sqlalchemy.pool import StaticPool
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
@@ -85,7 +81,8 @@ if __name__ == "__main__":
     from app.models import Base
 
     # Setup in-memory SQLite for testing
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite://", poolclass=StaticPool,
+                           connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -109,8 +106,8 @@ if __name__ == "__main__":
             {"axis_name": "maintainer_trust", "p_top": 0.9},
             {"axis_name": "exploit_surface", "p_top": 1.0},
         ]
-        for data in test_data:
-            session.add(McpLlmAxisScore(**data))
+        for i, data in enumerate(test_data, 1):
+            session.add(McpLlmAxisScore(id=i, server_id=f"s{i}", model_version="v", **data))
         session.commit()
 
     client = TestClient(app)

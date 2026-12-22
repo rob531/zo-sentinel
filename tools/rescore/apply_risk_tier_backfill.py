@@ -372,7 +372,18 @@ def parse_args(argv=None):
 RUN_LOG = "runs.jsonl"
 _REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "held_back_untouched",
                 "rollback_sql", "reason")
-_DSN_RE = re.compile(r"postgres(?:ql)?://\S+")
+_SECRET_RES = (
+    (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
+    (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"(bearer\s+)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"\bfo1_\S+"), "<redacted>"),
+)
+
+
+def _redact(text: str) -> str:
+    for rx, sub in _SECRET_RES:
+        text = rx.sub(sub, text)
+    return text
 
 
 def _record_run(a, rc: int, report: Optional[dict] = None, error: Optional[str] = None) -> None:
@@ -386,19 +397,22 @@ def _record_run(a, rc: int, report: Optional[dict] = None, error: Optional[str] 
     a failed write is reported on stderr and the run goes on."""
     if not getattr(a, "apply", False):
         return
-    row = {"at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "since_hours": a.since_hours, "rc": rc}
-    if report is not None:
-        row["report"] = {k: report[k] for k in _REPORT_KEYS if k in report}
-    if error is not None:
-        row["error"] = _DSN_RE.sub("postgres://<redacted>", error)[-2000:]
     try:
+        row = {"at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "since_hours": getattr(a, "since_hours", None), "rc": rc}
+        if report is not None:
+            row["report"] = {k: report[k] for k in _REPORT_KEYS if k in report}
+        if error is not None:
+            row["error"] = _redact(error)
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
         with open(out / RUN_LOG, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, default=str) + "\n")
     except Exception as e:  # noqa: BLE001 -- the record must never mask the run's own outcome
-        print(f"[backfill] could not append {RUN_LOG}: {e!r}", file=sys.stderr, flush=True)
+        try:
+            print(f"[backfill] could not append {RUN_LOG}: {e!r}", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 -- no console under hidden_run
+            pass
 
 
 def main(argv=None) -> int:
@@ -413,21 +427,23 @@ def main(argv=None) -> int:
         incremental = a.since_hours is not None
         rep = {"mode": "skipped" if incremental else "not-run", "since_hours": a.since_hours,
                "reason": str(e)}
-        print(json.dumps(rep))
         rc = 0 if incremental else EXIT_LOCKED
-        _record_run(a, rc, report=rep)
+        _record_run(a, rc, report=rep)       # before print: a dead stdout must not lose the record
+        print(json.dumps(rep))
         return rc
     except BaseException as e:
         import traceback
         if isinstance(e, SystemExit):
-            rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            c = e.code
+            rc = int(c) if isinstance(c, int) else (0 if c is None else 1)   # bool -> 0/1
         else:
             rc = 1
+        head = "".join(traceback.format_exception_only(type(e), e)).strip()
         tb = " ".join(traceback.format_tb(e.__traceback__)[-3:]).replace("\n", " ")
-        _record_run(a, rc, error="".join(traceback.format_exception_only(type(e), e)).strip() + " | " + tb)
+        _record_run(a, rc, error=head[:1200] + " | " + tb[-750:])    # keep the cause, trim the frames
         raise
+    _record_run(a, 0, report=r)              # before print: a dead stdout must not lose the record
     print(json.dumps(r, indent=None if a.json else 1, default=str))
-    _record_run(a, 0, report=r)
     return 0
 
 

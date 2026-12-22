@@ -76,3 +76,46 @@ def test_unwritable_log_does_not_change_outcome(tmp_path, monkeypatch):
     out.write_text("not a dir")            # mkdir/open under a file fails
     monkeypatch.setattr(B, "run", lambda a: {"mode": "apply", "written": 0})
     assert B.main(_argv(out)) == 0
+
+
+@pytest.mark.parametrize("secret", ["POSTGRESQL://u:SECRETPW@h:1/db", "postgresql+psycopg2://u:SECRETPW@h/db",
+                                    "password=SECRETPW host=h", "Authorization: Bearer fo1_SECRETPW"])
+def test_redaction_variants(tmp_path, monkeypatch, secret):
+    def boom(a):
+        raise RuntimeError("fail " + secret)
+    monkeypatch.setattr(B, "run", boom)
+    with pytest.raises(RuntimeError):
+        B.main(_argv(tmp_path))
+    (r,) = _rows(tmp_path)
+    assert "SECRETPW" not in r["error"]
+
+
+def test_long_error_keeps_cause(tmp_path, monkeypatch):
+    def boom(a):
+        raise RuntimeError("ROOTCAUSE " + "x" * 5000)
+    monkeypatch.setattr(B, "run", boom)
+    with pytest.raises(RuntimeError):
+        B.main(_argv(tmp_path))
+    (r,) = _rows(tmp_path)
+    assert r["error"].startswith("RuntimeError: ROOTCAUSE")
+
+
+def test_systemexit_bool_is_int(tmp_path, monkeypatch):
+    def fatal(a):
+        raise SystemExit(True)
+    monkeypatch.setattr(B, "run", fatal)
+    with pytest.raises(SystemExit):
+        B.main(_argv(tmp_path))
+    (r,) = _rows(tmp_path)
+    assert r["rc"] == 1 and type(r["rc"]) is int
+
+
+def test_record_survives_dead_stdout(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "run", lambda a: {"mode": "apply", "written": 3})
+    def dead(*a, **k):
+        raise BrokenPipeError
+    monkeypatch.setattr("builtins.print", dead)
+    with pytest.raises(BrokenPipeError):
+        B.main(_argv(tmp_path))
+    (r,) = _rows(tmp_path)
+    assert r["rc"] == 0 and r["report"]["written"] == 3

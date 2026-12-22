@@ -15,11 +15,11 @@ def get_dispute(server_id: str, status: Optional[str] = None, limit: int = 100, 
 
     disputes = query.limit(limit).offset(offset).all()
 
+    # Public route: no account identifiers or reviewer notes in the record.
     return [
         {
             "id": dispute.id,
             "server_id": dispute.server_id,
-            "submitted_by": dispute.submitted_by,
             "proposed_overall_risk": dispute.proposed_overall_risk,
             "proposed_axes": dispute.proposed_axes,
             "reason_category": dispute.reason_category,

@@ -1,6 +1,9 @@
 """dispute_detail_api.py -- Read-only detail router for score disputes.
 
 Exposes GET /disputes/{dispute_id} and GET /disputes/{dispute_id}/axes.
+Both are public, so they return the public dispute record only: account
+identifiers and reviewer notes stay on the signed-in and admin routes in
+score_dispute_api.py.
 Mounted via _OPTIONAL_ROUTERS in app/main.py (exports `router`).
 """
 from __future__ import annotations
@@ -33,13 +36,11 @@ class DisputeDetailResponse(BaseModel):
     id: int
     server_id: str
     server_name: Optional[str] = None
-    submitted_by: str
     proposed_overall_risk: str
     proposed_axes: Optional[dict] = None
     reason_category: str
     explanation: str
     status: str
-    admin_note: Optional[str] = None
     created_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
 
@@ -61,13 +62,11 @@ def _dispute_to_detail(d: McpScoreDispute, server_name: Optional[str] = None) ->
         id=d.id,
         server_id=d.server_id,
         server_name=server_name,
-        submitted_by=d.submitted_by,
         proposed_overall_risk=d.proposed_overall_risk,
         proposed_axes=d.proposed_axes,
         reason_category=d.reason_category,
         explanation=d.explanation,
         status=d.status,
-        admin_note=d.admin_note,
         created_at=d.created_at,
         resolved_at=d.resolved_at,
     )
@@ -90,7 +89,7 @@ def get_dispute_detail(
     dispute_id: int,
     db: Session = Depends(get_session),
 ) -> DisputeDetailResponse:
-    """Return the full detail record for a single dispute by ID, including
+    """Return the public detail record for a single dispute by ID, including
     server_name from the mcp_server_registry join."""
     dispute = db.execute(
         select(McpScoreDispute).where(McpScoreDispute.id == dispute_id)

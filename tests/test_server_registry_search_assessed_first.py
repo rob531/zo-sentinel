@@ -2,9 +2,8 @@
 
 Prod 2026-12-22, read-only: ordered by server_id alone, q=slack's top 10 held 5
 unassessed rows although 725 of its 1107 matches carry a verdict; q=mcp 4/10 with
-310,650 assessed matches. A risk lookup whose first page has no risk verdict while
-hundreds exist is the wrong answer. Assessed rows now rank first, server_id breaks
-ties, so the order stays total and repeatable.
+310,650 assessed. Assessed (a tier in served_tier.TIERS, case/space-insensitive)
+rows now rank first, server_id breaks ties, so the order stays total.
 """
 import os
 
@@ -23,10 +22,14 @@ import server_registry_search_api as sapi
 from app.db import get_session
 from app.models import Base, McpServerRegistry
 
-# Lowest keys are unassessed, so key order alone would fill the page with them.
-ROWS = [("a", "pg a", None), ("b", "pg b", "unassessed"), ("c", "pg c", "UNASSESSED"),
-        ("d", "pg d", ""), ("e", "pg e", "unknown"), ("x", "pg x", "HIGH"),
-        ("y", "pg y", "LOW"), ("z", "pg z", "CRITICAL"), ("q", "other", "LOW")]
+# Inserted OUT of key order (sqlite's unordered scan returns insertion order), and the
+# lowest keys are not verdicts: key order alone, or scan order, fills the page wrongly.
+ROWS = [("z", "pg z", "CRITICAL"), ("e", "pg e", "unknown"), ("x", "pg x", "HIGH"),
+        ("a", "pg a", None), ("y", "pg y", " low "), ("d", "pg d", "   "),
+        ("b", "pg b", "unassessed"), ("c", "pg c", "pending"),
+        ("g", "pg g", "unassessed"), ("f", "pg f", "unassessed"), ("q", "other", "LOW")]
+ASSESSED = ["x", "y", "z"]
+UNASSESSED = ["a", "b", "c", "d", "e", "f", "g"]
 
 
 @pytest.fixture()
@@ -56,17 +59,28 @@ def _ids(resp):
 
 
 def test_page_shows_assessed_before_unassessed(client):
-    assert _ids(client.get("/servers/search", params={"q": "pg", "limit": 3})) == ["x", "y", "z"]
+    assert _ids(client.get("/servers/search", params={"q": "pg", "limit": 3})) == ASSESSED
 
 
-def test_unassessed_follow_in_key_order(client):
-    assert _ids(client.get("/servers/search", params={"q": "pg"})) == [
-        "x", "y", "z", "a", "b", "c", "d", "e"]
+def test_full_order_is_assessed_then_unassessed_each_by_key(client):
+    assert _ids(client.get("/servers/search", params={"q": "pg"})) == ASSESSED + UNASSESSED
+
+
+def test_page_boundary_inside_the_unassessed_tail(client):
+    # limit 5 = all 3 assessed + the 2 lowest-keyed unassessed.
+    assert _ids(client.get("/servers/search", params={"q": "pg", "limit": 5})) == [
+        "x", "y", "z", "a", "b"]
+
+
+def test_sentinel_blank_and_padded_unassessed_never_rank_as_verdicts(client):
+    first = _ids(client.get("/servers/search", params={"q": "pg", "limit": 3}))
+    assert not {"c", "d", "e"} & set(first)
 
 
 def test_all_unassessed_falls_back_to_key_order(client):
-    assert _ids(client.get("/servers/search", params={"q": "pg", "limit": 2,
-                                                      "risk_tier": "unassessed"})) == ["b"]
+    # Three literal "unassessed" rows inserted b, g, f: key order is b, f, g.
+    assert _ids(client.get("/servers/search", params={"q": "pg", "limit": 3,
+                                                      "risk_tier": "unassessed"})) == ["b", "f", "g"]
 
 
 def test_order_is_repeatable(client):

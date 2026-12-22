@@ -38,7 +38,13 @@ _REQUIRED = (
 )
 
 
+def _uncommented(html: str) -> str:
+    # A tag inside <!-- --> is not a tag a crawler reads; never let it satisfy the card.
+    return re.sub(r"<!--.*?-->", "", html, flags=re.S)
+
+
 def _meta(html: str, attr: str, key: str) -> list:
+    html = _uncommented(html)
     pat = re.compile(
         r'<meta\s+' + attr + r'="' + re.escape(key) + r'"\s+content="([^"]*)"\s*/?>',
         re.IGNORECASE,
@@ -46,7 +52,12 @@ def _meta(html: str, attr: str, key: str) -> list:
     return pat.findall(html)
 
 
-@pytest.mark.parametrize("path", STATIC_PAGES)
+# Lookup pages: out of the sitemap by design (public_pages.STATIC_PAGES), but a link to them is
+# still pasted into chat apps, so they carry the same card and a self-canonical (r11-20).
+SHARE_PAGES = ("/perspectives", "/threat-intel", "/ask")
+
+
+@pytest.mark.parametrize("path", STATIC_PAGES + SHARE_PAGES)
 def test_static_page_has_complete_social_card(path):
     client = TestClient(app)
     resp = client.get(path)
@@ -71,3 +82,16 @@ def test_static_page_has_complete_social_card(path):
 def test_static_pages_list_is_not_empty():
     # Degenerate guard: an emptied STATIC_PAGES would make the parametrized test vacuous.
     assert {"/", "/roadmap", "/scan", "/dispute", "/disclaimer"} <= set(STATIC_PAGES)
+
+
+@pytest.mark.parametrize("path", SHARE_PAGES)
+def test_share_page_canonical_is_itself(path):
+    resp = TestClient(app).get(path)
+    assert resp.status_code == 200
+    canon = re.findall(r'<link\s+rel="canonical"\s+href="([^"]*)"\s*/?>', _uncommented(resp.text), re.IGNORECASE)
+    assert canon == [ORIGIN + path], f"{path}: canonical {canon!r} is not exactly this page"
+
+
+def test_share_pages_stay_out_of_the_sitemap():
+    # The card is for sharing, not indexing: the lookup forms stay out of STATIC_PAGES/pages.xml.
+    assert not set(SHARE_PAGES) & set(STATIC_PAGES)

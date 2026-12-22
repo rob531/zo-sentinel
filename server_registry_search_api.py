@@ -14,6 +14,11 @@ from verdict_breakdown_api import _latest_model_version
 router = APIRouter()
 
 MAX_LIMIT = 100
+# Reads one tier-filtered page may take while held-back rows are dropped (r11-45).
+_MAX_READ_ROUNDS = 4
+_MAX_CURSOR_LEN = 512
+_READ_BUDGET_DETAIL = ("search exceeded the read budget -- this name filter is too "
+                       "slow to serve right now; narrow it and retry")
 
 
 def _like_literal(s: str) -> str:
@@ -54,6 +59,26 @@ class ServerSearchResult(BaseModel):
 class ServerSearchResponse(BaseModel):
     results: List[ServerSearchResult]
     count: int
+    # Pass back as ?after= for the next page; None when no further row matches.
+    next_cursor: Optional[str] = None
+
+
+def _parse_cursor(after: Optional[str]):
+    """?after= -> (bucket, server_id), or None for the first page.
+
+    The cursor names the last row a page READ in the total order (assessed,
+    server_id): "a:<id>" inside the assessed read, "u:<id>" inside the rest.
+    Before r11-45 there was no way past page one: page= and offset= were ignored
+    and count was the page length (prod 2026-12-22, q=slack page=2 returned page 1).
+    A malformed cursor is a 400, never a silent restart from page one."""
+    if after is None or after == "":
+        return None
+    if len(after) > _MAX_CURSOR_LEN:
+        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
+    bucket, sep, key = after.partition(":")
+    if not sep or bucket not in ("a", "u") or not key or "\x00" in key:
+        raise HTTPException(status_code=400, detail="invalid ?after= cursor")
+    return bucket, key
 
 def _shown_tiers(db_session, servers) -> dict:
     """server_id -> the tier its public page shows.
@@ -109,9 +134,11 @@ def search_servers(
     limit: int = Query(10),
     db_session=Depends(get_session),
     q: Optional[str] = Query(None, description="Alias for name"),
+    after: Optional[str] = Query(None, description="next_cursor from the previous page"),
 ):
     # Direct (non-HTTP) callers that omit q get the Query default object, not None.
     name = name or (q if isinstance(q, str) else None)
+    cursor = _parse_cursor(after if isinstance(after, str) else None)
     limit = max(1, min(limit, MAX_LIMIT))
     risk_tier = _canonical_tier(risk_tier if isinstance(risk_tier, str) else None)
 
@@ -160,24 +187,67 @@ def search_servers(
                     if fixed is None else (true() if fixed else false()))
         unassessed = (or_(McpServerRegistry.risk_tier.is_(None), ~assessed)
                       if fixed is None else (false() if fixed else true()))
-        first = query.filter(assessed).order_by(McpServerRegistry.server_id).limit(limit).all()
-        rest = (query.filter(unassessed)
-                .order_by(McpServerRegistry.server_id).limit(limit - len(first)).all())
-        seen = [s.server_id for s in first]  # a tier that flips between the reads
-        results = first + [s for s in rest if s.server_id not in seen]
-        tiers = _shown_tiers(db_session, results)
+        #
+        # Paging (r11-45): ?after= resumes strictly after the cursor row in that same
+        # order, and each read takes one row more than the page so the page knows
+        # whether another exists. Both reads stay PK range scans that stop at LIMIT.
+        want = limit + 1
+        # A tier-filtered page reads at least a full page per round, so a caller's
+        # small limit cannot shrink the budget of dropped rows it reads past.
+        batch_size = max(want, MAX_LIMIT + 1) if risk_tier else want
+        sid = McpServerRegistry.server_id
+
+        def read_after(cur):
+            if cur is None or cur[0] == "a":
+                head = query.filter(assessed)
+                if cur is not None:
+                    head = head.filter(sid > cur[1])
+                first = head.order_by(sid).limit(batch_size).all()
+            else:
+                first = []
+            rest = []
+            if len(first) < batch_size:
+                tail = query.filter(unassessed)
+                if first:
+                    # A row whose tier flips between the two reads is excluded in SQL,
+                    # before LIMIT: deduped afterwards it cost a slot, so a short read
+                    # looked exhausted and cut every later row (Argon, r11-45 v1).
+                    tail = tail.filter(~sid.in_([s.server_id for s in first]))
+                if cur is not None and cur[0] == "u":
+                    tail = tail.filter(sid > cur[1])
+                rest = tail.order_by(sid).limit(batch_size - len(first)).all()
+            return [("a", s) for s in first] + [("u", s) for s in rest]
+
+        # With ?risk_tier= a row whose shown tier differs from its stored one is
+        # dropped below; a hidden tier must not be inferable from which rows the
+        # filter returns. So the cursor names only a row the caller was SHOWN: read
+        # on (internal cursor, never returned) until limit+1 rows are kept or the
+        # matches run out. A dropped row's id must never reach next_cursor.
+        kept, tiers, cur = [], {}, cursor
+        for _ in range(_MAX_READ_ROUNDS):
+            batch = read_after(cur)
+            tiers.update(_shown_tiers(db_session, [s for _, s in batch]))
+            kept += [(b, s) for b, s in batch
+                     if not risk_tier or tiers[s.server_id] == risk_tier]
+            if len(kept) > limit or len(batch) < batch_size:
+                exhausted = len(batch) < batch_size
+                break
+            cur = (batch[-1][0], batch[-1][1].server_id)
+        else:
+            exhausted = False
+        if not kept and not exhausted:
+            # Same answer as the statement timeout below, so it says nothing about
+            # how many hidden rows the filter matched.
+            raise HTTPException(status_code=503, detail=_READ_BUDGET_DETAIL)
+        more = len(kept) > limit or not exhausted
+        kept = kept[:limit]
+        next_cursor = f"{kept[-1][0]}:{kept[-1][1].server_id}" if more else None
+        results = [s for _, s in kept]
     except OperationalError as e:
         if is_statement_timeout(e):
-            raise HTTPException(
-                status_code=503,
-                detail=("search exceeded the read budget -- this name filter is too "
-                        "slow to serve right now; narrow it and retry"),
-            ) from e
+            raise HTTPException(status_code=503, detail=_READ_BUDGET_DETAIL) from e
         raise
 
-    if risk_tier:
-        # A hidden tier must not be inferable from which rows the filter returns.
-        results = [s for s in results if tiers[s.server_id] == risk_tier]
 
     return {
         "results": [
@@ -191,7 +261,8 @@ def search_servers(
                 "last_assessed": server.last_assessed
             } for server in results
         ],
-        "count": len(results)
+        "count": len(results),
+        "next_cursor": next_cursor,
     }
 
 if __name__ == "__main__":

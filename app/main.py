@@ -626,17 +626,80 @@ async def _security_headers(request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # Production Clerk serves clerk-js from its own Frontend API host,
+    # clerk.ai-assaymark.ai (the host the live pk_live key decodes to), which
+    # neither *.clerk.com nor *.clerk.accounts.dev matches, and 'self' is the
+    # exact origin only. Without it an enforced policy would block sign-in; with
+    # no report-uri the report-only policy could never show that.
+    # challenges.cloudflare.com is Clerk's bot-protection widget (Clerk's CSP doc).
     resp.headers["Content-Security-Policy-Report-Only"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://*.clerk.com; "
+        "script-src 'self' 'unsafe-inline' https://clerk.ai-assaymark.ai https://*.clerk.accounts.dev https://*.clerk.com https://challenges.cloudflare.com; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data: https:; "
-        "connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com; "
-        "frame-src https://*.clerk.accounts.dev https://*.clerk.com; "
-        "worker-src 'self' blob:; base-uri 'self'; frame-ancestors 'none'"
+        "connect-src 'self' https://clerk.ai-assaymark.ai https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com; "
+        "frame-src https://clerk.ai-assaymark.ai https://*.clerk.accounts.dev https://*.clerk.com https://challenges.cloudflare.com; "
+        "worker-src 'self' blob:; base-uri 'self'; frame-ancestors 'none'; "
+        "report-uri /api/csp-report"
     )
     return resp
+
+
+# --- CSP violation reports ----------------------------------------------------
+# A report-only CSP is only worth having if its reports land somewhere. Counts
+# only, like /api/funnel: (directive, blocked host) pairs; no page URLs, no IPs,
+# no raw bodies kept. Bounded: the body is read up to _CSP_REPORT_MAX bytes and
+# the counter holds at most _CSP_REPORT_KEYS distinct keys. Always 204.
+from collections import Counter as _Counter
+from urllib.parse import urlsplit as _urlsplit
+import json as _json
+
+_CSP_REPORT_MAX = 16384
+_CSP_REPORT_KEYS = 256
+_CSP_REPORTS: _Counter = _Counter()
+_CSP_LOCK = threading.Lock()
+_csp_log = logging.getLogger("csp")
+
+
+def _csp_report_key(body: bytes):
+    """(violated directive, blocked host) from a report-uri body, or None."""
+    try:
+        doc = _json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    rep = doc.get("csp-report") if isinstance(doc, dict) else None
+    if not isinstance(rep, dict):
+        return None
+    directive = str(rep.get("effective-directive") or rep.get("violated-directive") or "")
+    directive = directive.split(" ")[0][:40]
+    if not directive:
+        return None
+    blocked = str(rep.get("blocked-uri") or "")
+    host = (_urlsplit(blocked).hostname or "") if "://" in blocked else blocked
+    return directive, host[:80]
+
+
+@app.post("/api/csp-report", status_code=204)
+async def csp_report(request: Request):
+    """Browser CSP violation report (report-uri). Counted, never stored raw."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _CSP_REPORT_MAX:
+            return None
+    key = _csp_report_key(body)
+    if key is None:
+        return None
+    with _CSP_LOCK:
+        if key in _CSP_REPORTS or len(_CSP_REPORTS) < _CSP_REPORT_KEYS:
+            _CSP_REPORTS[key] += 1
+            n = _CSP_REPORTS[key]
+        else:
+            n = 0
+    if n and (n & (n - 1)) == 0:  # log the 1st, 2nd, 4th, 8th ... of each key
+        _csp_log.warning("csp violation directive=%s blocked=%s count=%d", key[0], key[1], n)
+    return None
 
 
 # --- Vanity-domain redirects -------------------------------------------------

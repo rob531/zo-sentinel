@@ -2,7 +2,9 @@
 # Read by apply_risk_tier_backfill.py (weekly rescore backfill + hourly sync) and
 # registry_tier_drift_guard.py. The Fly app never reads this file (serving_model_allowlist() is env-only).
 # Keep in step with Fly; the daily guard fails (planner_vs_live_mismatch) if it drifts.
-# Inferred 2026-12-13 from live answers: v6c_x402_hybrid is NOT served (payments pool hidden).
+# 2026-12-22: v6c_x402_hybrid added (Robin: "switch on"). It covers the 3,246 x402 servers of FU-1651 only;
+# every other agent-payments match (AP2, UCP, unclear x402) stays hidden. Fly env changes with the same release.
 v3.0_40974559
 v3.4_4971edc314ed
 v5_lifecycle_20261024
+v6c_x402_hybrid

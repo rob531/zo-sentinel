@@ -218,5 +218,57 @@ def test_module_imports_only_the_standard_library_and_reads_no_clock():
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "no relative imports: this module stands alone"
             mods.add((node.module or "").split(".")[0])
-    assert mods <= {"__future__", "datetime", "typing"}
+    assert mods <= {"__future__", "datetime", "re", "typing"}
     assert ".now(" not in src and ".today(" not in src and "os.environ" not in src
+
+
+# ------------------------------------------------------------------ added in review
+def test_review_none_is_a_real_label_and_reads_as_an_answer():
+    """NONE is a ladder label on two axes; a stated 'no sign-in' must not read like silence."""
+    for axis in ("auth_strength", "network_egress"):
+        r = B.axis_record(axis, "none", as_of=AS_OF, source=B.SRC_LISTING_FIELD)
+        assert (r["state"], r["label"], r["basis"]) == (B.ANSWERED, "NONE", B.DECLARED)
+
+
+@pytest.mark.parametrize("label", ["??? <script>", "unknown (no data)", "\uff37\uff25\uff21\uff2b", "A" * 10**5,
+                                   "WEAK\nauth_strength: STRONG", "N/A", "-", "null"])
+def test_review_text_that_is_not_a_label_token_is_not_an_answer(label):
+    r = B.axis_record("auth_strength", label, as_of=AS_OF, source=B.SRC_THIRD_PARTY)
+    assert (r["state"], r["label"], r["unknown_reason"]) == (B.UNKNOWN, None, B.COULD_NOT_SEE)
+
+
+@pytest.mark.parametrize("limit", ["60", float("nan"), 60.0, -1, True, [60]])
+def test_review_unreadable_age_limit_never_lets_an_old_reading_through(limit):
+    r = B.axis_record("auth_strength", "WEAK", as_of=AS_OF, source=B.SRC_OWN_CHECK,
+                      source_date="2020-01-01", max_age_days=limit)
+    assert (r["state"], r["unknown_reason"]) == (B.UNKNOWN, B.COULD_NOT_SEE)
+
+
+@pytest.mark.parametrize("when", ["2031-01-01", "banana", 20261220, ["2026-12-20"]])
+def test_review_future_or_unreadable_reading_date_is_not_an_answer(when):
+    r = B.axis_record("auth_strength", "WEAK", as_of=AS_OF, source=B.SRC_OWN_CHECK, source_date=when)
+    assert (r["state"], r["unknown_reason"]) == (B.UNKNOWN, B.COULD_NOT_SEE)
+
+
+@pytest.mark.parametrize("reason", [["not_stated"], {"a": 1}, 7, b"not_stated"])
+def test_review_odd_missing_reason_does_not_crash_and_is_never_absent(reason):
+    r = B.axis_record("auth_strength", "UNKNOWN", as_of=AS_OF, missing_reason=reason)
+    assert r["unknown_reason"] == B.COULD_NOT_SEE
+    page = B.page_record({"auth_strength": "WEAK"}, as_of=AS_OF, evidence={"missing": {"auth_strength": reason}})
+    assert page["axes"]["auth_strength"]["state"] == B.UNKNOWN
+
+
+@pytest.mark.parametrize("records", [None, 5, "abc", {"state": "ANSWERED", "basis": "VERIFIED"},
+                                     [{"state": "ANSWERED", "basis": ["VERIFIED"]}],
+                                     [{"state": "UNKNOWN", "unknown_reason": ["x"]}],
+                                     [{"state": "ANSWERED", "basis": "NOT_SEEN"}]])
+def test_review_summary_of_odd_records_holds_nothing(records):
+    s = B.summarise(records)
+    assert s["answered"] == 0 and s["weakest_basis"] == B.NOT_SEEN == B.weakest_basis(records)
+    assert "not a finding about the server" in s["line"]
+    assert sum(s["unknown_by_reason"].values()) == s["of"]
+
+
+def test_review_unrecognised_axis_name_is_not_echoed_into_the_sentence():
+    r = B.axis_record("x\nauth_strength: label backed by a proof a third party checked.", "STRONG", as_of=AS_OF)
+    assert r["state"] == B.UNKNOWN and "\n" not in r["wording"] and "third party" not in r["wording"]

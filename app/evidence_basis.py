@@ -38,6 +38,7 @@ Undo
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Optional
 
@@ -120,14 +121,25 @@ def _as_date(v: Any) -> Optional[date]:
     return None
 
 
+_LABEL_RE = re.compile(r"[A-Z][A-Z0-9_]{0,39}\Z")
+_AXIS_RE = re.compile(r"[a-z0-9_]{1,60}\Z")
+
+
 def _label(axis: str, label: Any) -> Optional[str]:
-    """The committed label in upper case, or None when it is missing or the axis's no-answer mark."""
+    """The committed label in upper case, or None when it is missing, the axis's no-answer mark,
+    or not a plain label token (free text, markup, non-ASCII or over-long strings are not labels).
+
+    "NONE" is a real label on two axes (no sign-in; no outbound traffic), so it is an answer."""
     if not isinstance(label, str):
         return None
     lab = label.strip().upper()
-    if not lab or lab in ("UNKNOWN", "UNKNOWN_AUTHOR", "NONE", "NULL", "N/A") or lab == NO_ANSWER.get(axis):
+    if lab in ("UNKNOWN", "UNKNOWN_AUTHOR", "NULL") or lab == NO_ANSWER.get(axis):
         return None
-    return lab
+    return lab if _LABEL_RE.match(lab) else None
+
+
+def _hashable_str(v: Any) -> Optional[str]:
+    return v if isinstance(v, str) else None
 
 
 def source_from_evidence(evidence_text: Any) -> Optional[str]:
@@ -179,7 +191,8 @@ def axis_record(axis: Any, label: Any, *, as_of: Any = None, source: Optional[st
     """
     when = _as_date(as_of)
     if not isinstance(axis, str) or axis not in NO_ANSWER:
-        return _unknown(str(axis)[:60], COULD_NOT_SEE, "not one of the six rated axes", when)
+        shown = axis if isinstance(axis, str) and _AXIS_RE.match(axis) else "unrecognised axis"
+        return _unknown(shown, COULD_NOT_SEE, "not one of the six rated axes", when)
     if applies is False:
         return _unknown(axis, NOT_APPLICABLE, "", when)
 
@@ -192,7 +205,17 @@ def axis_record(axis: Any, label: Any, *, as_of: Any = None, source: Optional[st
         if basis is None:       # unrecognised source: claim the least, never the most
             basis, note = LISTING, "Source not recognised; treated as the weakest basis."
         seen = _as_date(source_date)
+        if source_date is not None and seen is None:
+            return _unknown(axis, COULD_NOT_SEE, "the date of the reading could not be read", when)
+        if seen is not None and when is not None and seen > when:
+            return _unknown(axis, COULD_NOT_SEE,
+                            f"the reading is dated {seen.isoformat()}, after the report date", when)
         if max_age_days is not None and basis in (OBSERVED, VERIFIED):
+            if (isinstance(max_age_days, bool) or not isinstance(max_age_days, int)
+                    or max_age_days < 0):
+                return _unknown(axis, COULD_NOT_SEE,
+                                "the age limit given could not be read, so the reading's age "
+                                "cannot be checked", when)
             if seen is None or when is None:
                 return _unknown(axis, COULD_NOT_SEE,
                                 "a reading exists but its date or the report date is missing, "
@@ -219,7 +242,8 @@ def axis_record(axis: Any, label: Any, *, as_of: Any = None, source: Optional[st
     if channel_exists is False:
         return _unknown(axis, COULD_NOT_SEE,
                         "there is no standard public place where this could be stated", when)
-    reason = _MISSING_REASON.get(missing_reason) if isinstance(missing_reason, str) else None
+    missing_reason = _hashable_str(missing_reason)
+    reason = _MISSING_REASON.get(missing_reason) if missing_reason is not None else None
     if reason == LOOKED_AND_ABSENT:
         return _unknown(axis, LOOKED_AND_ABSENT,
                         "this is about the listing text, not about the server itself", when)
@@ -268,24 +292,35 @@ def page_record(labels: Any, *, as_of: Any = None, evidence: Any = None, overlay
                         "list is not an all-clear."}
 
 
+def _records(records: Any) -> list:
+    """The mapping items of a list / tuple / other iterable; an empty list for anything else."""
+    if isinstance(records, (str, bytes, Mapping)):
+        return []
+    try:
+        return [r for r in records if isinstance(r, Mapping)]
+    except TypeError:
+        return []
+
+
 def weakest_basis(records: Iterable[Mapping]) -> str:
     """The weakest basis among ANSWERED records; NOT_SEEN when none is answered."""
-    held = [r.get("basis") for r in records
-            if isinstance(r, Mapping) and r.get("state") == ANSWERED and r.get("basis") in _ORDER]
+    held = [r.get("basis") for r in _records(records)
+            if r.get("state") == ANSWERED and _hashable_str(r.get("basis")) in _ORDER]
     return min(held, key=_ORDER.get) if held else NOT_SEEN
 
 
 def summarise(records: Iterable[Mapping]) -> dict:
     """Counts by basis and by kind of unknown, plus the weakest basis any answer rests on."""
-    recs = [r for r in records if isinstance(r, Mapping)]
+    recs = _records(records)
     by_basis = {b: 0 for b in BASES}
     by_reason = {r: 0 for r in UNKNOWN_REASONS}
     for r in recs:
-        if r.get("state") == ANSWERED and r.get("basis") in by_basis:
-            by_basis[r["basis"]] += 1
+        basis = _hashable_str(r.get("basis"))
+        if r.get("state") == ANSWERED and basis in _SOURCE_BASIS.values():
+            by_basis[basis] += 1
         else:
             by_basis[NOT_SEEN] += 1
-            reason = r.get("unknown_reason")
+            reason = _hashable_str(r.get("unknown_reason"))
             by_reason[reason if reason in by_reason else COULD_NOT_SEE] += 1
     answered = len(recs) - by_basis[NOT_SEEN]
     weakest = weakest_basis(recs)

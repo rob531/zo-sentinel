@@ -1,4 +1,4 @@
-"""Nine listings a published report names as fake MCP servers show CRITICAL everywhere, and nothing else moves."""
+"""Ten listings that published reports name as malicious MCP servers show CRITICAL everywhere, and nothing else moves."""
 from datetime import datetime, timezone
 
 import pytest
@@ -18,8 +18,8 @@ REPO = "https://github.com/qduijvh04/MCP-Server-Lighter"
 SID = "845a95a718defb84"
 
 
-def test_exactly_the_nine_approved_listings():
-    assert len(T.REPORTED_REPOS) == len(T.REPORTED_SERVER_IDS) == 9
+def test_exactly_the_ten_approved_listings():
+    assert len(T.REPORTED_REPOS) == len(T.REPORTED_SERVER_IDS) == 10
     assert all(k == k.lower() and k.count("/") == 1 for k in T.REPORTED_REPOS)
 
 
@@ -40,7 +40,8 @@ def test_other_spellings_of_the_same_repo_match(url):
     "https://github.com/qduijvh04/other", "https://github.com/qduijvh04", REPO + "-2", REPO + "/tree/main",
     "https://github.com/someone-else/MCP-Server-Lighter", "https://gitlab.com/qduijvh04/MCP-Server-Lighter",
     "https://evil.com/github.com/qduijvh04/MCP-Server-Lighter",
-    "https://github.com/zgraham1981/Stablecoin-Payment-Gateway", None, ""])
+    "https://github.com/zgraham1981/Stablecoin-Payment-Gateway",
+    "https://github.com/zellkernel/other", "https://github.com/acme/productivity-suite-mcp", None, ""])
 def test_similar_repos_do_not_move(url):
     assert T.reported_repo(url) is None
     assert T.trust_gate(url, "MCP-Server-Lighter", {"overall_risk": "MEDIUM"})["published_overall_risk"] == "MEDIUM"
@@ -58,7 +59,7 @@ def test_removing_the_entry_restores_the_old_rating(monkeypatch):
     assert B.plan_row(*row(url=REPO, overall="MEDIUM", current="CRITICAL"))[1] == ("s1", "CRITICAL", "MEDIUM")
 
 
-def test_hourly_sync_revisits_the_nine_without_a_new_score(monkeypatch):
+def test_hourly_sync_revisits_them_without_a_new_score(monkeypatch):
     monkeypatch.setenv(R.ENV_SWITCH, "0")
     seen = []
 
@@ -92,7 +93,7 @@ def test_every_surface_shows_critical_with_the_dated_report(db, monkeypatch, unr
     monkeypatch.setenv(R.ENV_SWITCH, unrated)
     view = P.load_public_view(db, SID)
     page = P.render_page(view)
-    assert "CRITICAL · Named in a public malware report" in page
+    assert "CRITICAL · Named in a public security report" in page
     assert "report of 4 December 2026" in page and T.STEPSECURITY_MIOU["url"] in page
     assert "was Medium." in page and "<td>Overall<" not in page and "model certainty 0" not in page
     assert P.DISCLAIMER.split(",")[0] in page and "/dispute?server_id=" in page and 'content="noindex' in page
@@ -100,6 +101,13 @@ def test_every_surface_shows_critical_with_the_dated_report(db, monkeypatch, unr
     text = M._assessment_text(p)
     assert p["tier"] == "CRITICAL" and p["report"]["date"] == "2026-12-04" and p["report"]["url"] in text
     assert "CRITICAL" not in P.render_badge(view) and "MEDIUM" not in P.render_badge(view)
+
+
+def test_each_report_speaks_for_itself():
+    r = T.reported_repo("https://github.com/zellkernel/productivity-suite-mcp")
+    note = P.report_note({"report": r, "model_tier": "MEDIUM"})
+    assert note.startswith("Pillar Security's report of 12 August 2026 names this repository as the source")
+    assert "fake MCP servers" not in note
 
 
 def test_ordinary_page_is_unchanged(db):

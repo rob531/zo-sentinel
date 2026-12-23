@@ -297,7 +297,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
 
 def tier_phrase(view: dict) -> str:
     if view.get("report"):
-        return "Named in a public malware report"
+        return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
 
 
@@ -305,8 +305,8 @@ def report_note(view: dict) -> str:
     """Why the tier is what it is, for a repository a published report names. Plain text."""
     r = view["report"]
     day = datetime.strptime(r["date"], "%Y-%m-%d")
-    return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository in a campaign of fake "
-            f"MCP servers that deliver malware. This rating comes from that report. Our model's own "
+    return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
+            f"{r['finding']}. This rating comes from that report. Our model's own "
             f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
 
 

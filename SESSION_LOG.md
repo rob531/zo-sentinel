@@ -164,7 +164,7 @@ back to staged with a _veto.json: it ignores the vuln.otx_enabled kill switch
 Routes: /api/threat/indicator-mix (removed)
 
 ## 2026-12-23T15:49:28Z
-Nine listings that StepSecurity names as fake MCP servers (2026-12-04 report) publish as CRITICAL with a dated link; list in trust_gating_override.py, tests/test_reported_repos.py.
+Nine listings that StepSecurity names as fake MCP servers (2026-12-04 report) publish as CRITICAL with a dated link; list in trust_gating_override.py, tests/test_reported_repos.py. A tenth, zellkernel/productivity-suite-mcp, follows Pillar Security's 2026-08-12 report.
 Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
 
 ## 2026-12-23T15:40:00Z

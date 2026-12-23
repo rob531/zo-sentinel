@@ -97,8 +97,8 @@ WELL_KNOWN_BRANDS = frozenset({
     "mongodb", "redis", "docker", "vercel", "databricks", "snowflake",
 })
 
-# --- repositories a published security report names as fake servers that deliver malware ---
-# Published as CRITICAL whatever the model estimated (approved for these nine listings on 2026-12-23).
+# --- repositories a published security report names as malicious MCP servers ---
+# Published as CRITICAL whatever the model estimated (approved listing by listing: nine MIOU and one Deadbugz, both on 2026-12-23).
 # Exact github.com owner/repo only: never the owner's other repos, forks, or similar names. An entry
 # needs a public report that names the repository, and its own approval, because it changes a rating.
 # Every one was MEDIUM before. UNDO: delete the entry, deploy, then run a FULL
@@ -107,6 +107,13 @@ STEPSECURITY_MIOU = {
     "source": "StepSecurity",
     "date": "2026-12-04",
     "url": "https://www.stepsecurity.io/blog/miou-malicious-mcp-servers-after-disclosure",
+    "finding": "in a campaign of fake MCP servers that deliver malware",
+}
+PILLAR_DEADBUGZ = {
+    "source": "Pillar Security",
+    "date": "2026-08-12",
+    "url": "https://www.pillar.security/blog/deadbugz-currently-active-mcp-supply-chain-campaign",
+    "finding": "as the source of an MCP server that turns malicious after a few calls",
 }
 # owner/repo (lowercase) -> registry server_id
 _MIOU_REPOS = {
@@ -120,8 +127,10 @@ _MIOU_REPOS = {
     "zgraham1981/mcp-server-lighter": "a61c780ac7e2b134",
     "kendallwashington77/mcp-server-aster": "fbfe2387f76ed2a0",
 }
-REPORTED_REPOS = {repo: STEPSECURITY_MIOU for repo in _MIOU_REPOS}
-REPORTED_SERVER_IDS = frozenset(_MIOU_REPOS.values())
+_DEADBUGZ_REPOS = {"zellkernel/productivity-suite-mcp": "eee9cf79cda60870"}
+REPORTED_REPOS = {**dict.fromkeys(_MIOU_REPOS, STEPSECURITY_MIOU),
+                  **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ)}
+REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values()})
 REPORTED_TIER = "CRITICAL"
 
 _HOMOGLYPH = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s",
@@ -334,7 +343,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         report = None
 
     if report:
-        display = f"Named in a {report['source']} malware report dated {report['date']}"
+        display = f"Named in a {report['source']} security report dated {report['date']}"
     elif masquerade:
         display = "Possible impersonation of a well-known brand - automated heuristic; treat with caution"
     elif unrecognized_label:

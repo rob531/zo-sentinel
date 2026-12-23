@@ -174,8 +174,8 @@ _BODY_CAPS = {
     "/auth/login": 16384,
     "/auth/refresh": 16384,
     # Raw bytes read before svix verify (r11-83). Clerk user events are a few KB
-    # (metadata is capped at 8 KB per field); 1 MiB leaves ~100x headroom, so a
-    # real delivery is never refused, while a 400 MB unsigned POST is no longer
+    # (user metadata is capped at 8 KB combined) and 1 MiB is Svixs own payload
+    # ceiling, so a real delivery is never refused, while a 400 MB unsigned POST is no longer
     # buffered whole into a <1 GB worker just to fail its signature.
     "/webhooks/clerk": 1048576,
 }

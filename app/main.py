@@ -845,10 +845,33 @@ from .traffic import COUNTER as _TRAFFIC, traffic_middleware as _traffic_middlew
 app.middleware("http")(_traffic_middleware)
 
 
+# The real beacon body is {"event":"<name>"} -- under 40 bytes. Like
+# /api/csp-report, the body is read under a hard cap and never handed to the
+# framework's unbounded JSON parse: this route is unauthenticated and the VM has
+# under 1 GB, so an uncapped body was a one-request worker OOM.
+_FUNNEL_MAX = 1024
+
+
 @app.post("/api/funnel", status_code=204)
-async def funnel_event(payload: dict):
-    """Anonymous landing-funnel beacon. Unknown event names are ignored (204 either way)."""
-    _TRAFFIC.record_funnel(str((payload or {}).get("event", ""))[:40])
+async def funnel_event(request: Request):
+    """Anonymous landing-funnel beacon. Unknown event names, malformed and
+    oversized bodies are all ignored (204 either way)."""
+    try:
+        if int(request.headers.get("content-length") or 0) > _FUNNEL_MAX:
+            return None
+    except ValueError:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _FUNNEL_MAX:
+            return None
+    try:
+        doc = _json.loads(bytes(body).decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None
+    event = doc.get("event", "") if isinstance(doc, dict) else ""
+    _TRAFFIC.record_funnel(str(event)[:40])
     return None
 
 

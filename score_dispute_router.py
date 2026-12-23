@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.paging import MAX_OFFSET
 from typing import List, Optional
 from app.db import get_session
 from app.models import McpScoreDispute
@@ -7,7 +8,7 @@ import requests
 
 router = APIRouter()
 
-def get_dispute(server_id: str, status: Optional[str] = None, limit: int = 100, offset: int = 0, db: Session = Depends(get_session)) -> List[dict]:
+def get_dispute(server_id: str, status: Optional[str] = None, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=MAX_OFFSET), db: Session = Depends(get_session)) -> List[dict]:
     query = db.query(McpScoreDispute).filter(McpScoreDispute.server_id == server_id)
 
     if status:

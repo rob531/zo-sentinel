@@ -23,6 +23,7 @@ import jwt
 import requests
 from jwt import PyJWKClient
 from fastapi import APIRouter, Depends, HTTPException
+from app.paging import MAX_OFFSET
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import select, or_, and_, func, text, exists
@@ -419,7 +420,7 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination."""
     charge_lookup(db, principal)   # a search counts as a lookup
     reveal = _reveal(principal)
-    limit = max(1, min(limit, 100)); offset = max(0, offset)
+    limit = max(1, min(limit, 100)); offset = max(0, min(offset, MAX_OFFSET))
     conds = []
     if q.strip():
         # q is caller text: match it literally (r11-29). Imported here because

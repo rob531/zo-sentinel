@@ -258,6 +258,31 @@ def ph_bundle(run: Run, args) -> None:
 AUTH_HEADROOM_MARGIN_MIN = 30
 
 
+def _gh_local_expiry(pat: str):
+    """Fallback when GitHub will not answer (403 rate limit, 5xx, network): `gh`
+    stores the expiry of its own credential locally, so read it there -- but ONLY
+    when `pat` IS gh's current credential. Otherwise ("unknown", None), as before.
+
+    12-23: the shared fleet login hit "API rate limit exceeded" at 13:40Z; a fire in
+    that minute would have read "unknown" and rented with whatever life was left.
+    """
+    try:
+        cur = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+                             timeout=60).stdout.strip()
+        if not cur or cur != pat:
+            return ("unknown", None)
+        st = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True,
+                            timeout=60)
+        m = re.search(r"Token expires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z",
+                      (st.stdout or "") + (st.stderr or ""))
+        if not m:
+            return ("unknown", None)
+        exp = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+        return ("expiring", exp.replace(tzinfo=timezone.utc))
+    except Exception:  # noqa: BLE001
+        return ("unknown", None)
+
+
 def _github_auth_expiry(pat: str):
     """(status, expires_at) for the credential the pod will clone AND push with.
 
@@ -280,9 +305,9 @@ def _github_auth_expiry(pat: str):
         with urllib.request.urlopen(req, timeout=20) as r:
             hdr = r.headers.get("github-authentication-token-expiration")
     except urllib.error.HTTPError as e:
-        return ("rejected", None) if e.code == 401 else ("unknown", None)
+        return ("rejected", None) if e.code == 401 else _gh_local_expiry(pat)
     except Exception:  # noqa: BLE001
-        return ("unknown", None)
+        return _gh_local_expiry(pat)
     if not hdr:
         return ("non_expiring", None)
     try:

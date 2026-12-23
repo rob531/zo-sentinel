@@ -212,7 +212,8 @@
     var items = Array.isArray(blocks)
       ? blocks.map(function (b, i) { return [b && typeof b.name === 'string' && b.name ? b.name : 'server_' + i, b]; })
       : (blocks && typeof blocks === 'object' ? Object.keys(blocks).map(function (k) { return [k, blocks[k]]; }) : []);
-    return items.filter(function (it) { return !off(it[1]); });
+    // "_comment", "_disabled_x", "//note": a key people use to park an entry, not a running server.
+    return items.filter(function (it) { return !off(it[1]) && !/^(_|\/\/|#|disabled[-_ ])/i.test(it[0]); });
   }
 
   /* Roles for one entry: the public list first (what the server's own documentation says), then the
@@ -255,6 +256,9 @@
       if (readOnly) roles.way_out = ['weak', 'set to read-only in this config'];
       return { n: n, name: it[0], kind: ident.kind, basis: r.basis, label: r.label, key: r.key, roles: roles, matched: r.matched || [], readOnly: !!readOnly };
     });
+    function family(e) {
+      return e.basis === 'listed' ? String(e.label).toLowerCase().split(/[^a-z0-9]+/)[0] : e.matched.slice().sort()[0];
+    }
     function strong(e, role) { return !!(e.roles[role] && e.roles[role][0] === 'strong'); }
     function holders(list, role) { return list.filter(function (e) { return strong(e, role); }); }
     // Two entries for the same product are one server here.
@@ -267,7 +271,17 @@
     var others = products.filter(function (e) { return solo.indexOf(e) < 0; });
     var chainSet = null, why = null;
     if (ROLES.every(function (r) { return holders(others, r).length; })) { chainSet = others; why = 'spread'; }
-    else if (solo.length && holders(products, 'private_data').length > 1) { chainSet = products; why = 'new_target'; }
+    else if (solo.length) {
+      // A second entry for the same product (GitHub listed twice, hosted and local Supabase) is not a new target.
+      var soloFamilies = {};
+      solo.forEach(function (e) { soloFamilies[family(e)] = 1; });
+      var added = holders(products, 'private_data').filter(function (e) { return solo.indexOf(e) < 0 && !soloFamilies[family(e)]; });
+      var otherSolo = Object.keys(soloFamilies).length > 1;
+      if (added.length || otherSolo) {
+        chainSet = products.filter(function (e) { return solo.indexOf(e) >= 0 || !soloFamilies[family(e)]; });
+        why = 'new_target';
+      }
+    }
     var out = {
       servers: entries.length,
       recognised: entries.filter(function (e) { return e.basis; }).length,

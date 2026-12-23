@@ -50,6 +50,9 @@ def test_one_server_holding_all_three_alone_is_named_but_is_not_a_combination():
                 _cfg(github=GITHUB, again={"url": "https://api.githubcopilot.com/mcp/"})):
         a = _assess(cfg)
         assert not a["triggered"] and [s["name"] for s in a["solo"]] == ["github"]
+    same = _assess(_cfg(github=GITHUB, **{"GitHub CLI": {"command": "node", "args": ["./gh.js"]},
+                                          "_comment_email": {"command": "node", "args": ["./x.js"]}}))
+    assert not same["triggered"] and same["servers"] == 2             # same product twice; parked key skipped
     a = _assess(_cfg(github=GITHUB, files=FILES))                      # a second server adds a target
     assert a["triggered"] and a["kind"] == "new_target" and "github" in a["statement"]["next_step"]
 

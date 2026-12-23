@@ -85,7 +85,11 @@ _DATE_PLACEHOLDER_RE = re.compile(r"\{[^{}]*(date|_at\b|_at[^a-z]|as_?of|when|da
                                   r"_ts\b|time|_on\b)[^{}]*\}", re.I)
 _ANON_PLACEHOLDER_RE = re.compile(r"\{\}|\{\d+\}|%\(?\w*\)?[sdr]")
 
-_QUOTE_RE = re.compile(r"“[^”]{2,}”|\"[^\"]{2,}\"|‘[^’]{2,}’|«[^»]{2,}»")
+_QUOTE_RE = re.compile(r"“[^”]+”|\"[^\"]+\"|‘[^’]+’|«[^»]+»")
+# A placeholder is a brace group with no space in it; "{any words here}" is prose and is still read.
+_PLACEHOLDER_RE = re.compile(r"\{[^{}\s]{0,80}\}")
+# A Python string is read as HTML only when it holds something shaped like a real tag.
+_TAG_RE = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[\w:.-]+=(?:\"[^\"]*\"|'[^']*'|[^\s<>]+))*\s*/?>")
 _ATTRIBUTED_RE = re.compile(r"\b(reported by|according to|as reported|stated (?:on|that)|states that|"
                             r"said (?:on|that)|reports? that|published by|advisory|source:)", re.I)
 _OPINION_RE = re.compile(r"\b(rated|rating|we rate|our (?:view|opinion|estimate|rating|label)|opinion|"
@@ -126,6 +130,10 @@ class _Text(HTMLParser):
         for k, v in attrs:
             if k == "class" and v and DANGER_CLASS_RE.search(v):
                 self.danger.append((self.getpos()[0], v))
+            if k in ("title", "alt", "aria-label", "placeholder") and v and not self._skip:
+                self._break()                 # attribute text a reader is shown is read as its own piece
+                self._add(v)
+                self._break()
         if tag in self.BLOCK:
             self._break()
         if tag in ("q", "blockquote"):
@@ -152,6 +160,10 @@ class _Text(HTMLParser):
         self._cur[1] += data
 
 
+class _Unfinished(ValueError):
+    """Markup that stops part-way, so some of its text would be dropped without notice."""
+
+
 _JINJA_EXPR_RE = re.compile(r"\{\{\s*(.*?)\s*\}\}", re.S)
 _JINJA_STMT_RE = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.S)
 
@@ -168,7 +180,10 @@ def _html_chunks(text, line_offset=0):
     text = _JINJA_EXPR_RE.sub(lambda m: _placeholder(m.group(1)) + "\n" * m.group(0).count("\n"), text)
     p = _Text()
     p.feed(text)
+    pending = p.rawdata
     p.close()
+    if p._skip or "<" in pending:
+        raise _Unfinished("HTML ends inside an unclosed tag, comment or script; the text after it was not read")
     return ([(ln + line_offset, t) for ln, t in p.chunks],
             [(ln + line_offset, c) for ln, c in p.danger])
 
@@ -299,21 +314,35 @@ def extract(path, raw):
             out.update(status="incomplete", reason="Python did not parse: %s" % type(e).__name__)
             return out
         v = _PyStrings()
-        v.visit(tree)
+        try:
+            v.visit(tree)
+        except RecursionError:
+            out.update(status="incomplete", reason="Python is nested too deeply to walk")
+            return out
         out["skipped"] = v.skipped
         for line, s in v.found:
-            if "<" in s and ">" in s:
-                chunks, danger = _html_chunks(s, line_offset=line - 1)
+            chunks = None
+            if _TAG_RE.search(s):
+                try:
+                    chunks, danger = _html_chunks(s, line_offset=line - 1)
+                except _Unfinished:
+                    chunks = None          # a piece of markup: read the string as plain text instead
+            if chunks is not None:
                 out["chunks"].extend(c for c in chunks if _looks_like_prose(c[1]))
                 out["danger"].extend(danger)
             elif _looks_like_prose(s):
                 out["chunks"].append((line, s))
     elif ext in HTML_EXT:
-        out["chunks"], out["danger"] = _html_chunks(text)
+        try:
+            out["chunks"], out["danger"] = _html_chunks(text)
+        except _Unfinished as e:
+            out.update(status="incomplete", reason=str(e))
+            return out
     elif ext in JSON_EXT:
         try:
             strings = []
-            _json_strings(json.loads(text), strings)
+            # object_pairs_hook keeps every value, so a repeated key cannot hide an earlier string
+            _json_strings(json.loads(text, object_pairs_hook=lambda pairs: [v for _, v in pairs]), strings)
         except (ValueError, RecursionError) as e:
             out.update(status="incomplete", reason="JSON did not parse: %s" % type(e).__name__)
             return out
@@ -370,7 +399,7 @@ def lint_sentence(sentence):
     flags = []
     plain = _strip_noise(sentence)
     outside_quotes = _QUOTE_RE.sub(" ", plain)
-    outside_quotes = re.sub(r"\{[^{}]*\}", " ", outside_quotes)
+    outside_quotes = _PLACEHOLDER_RE.sub(" ", outside_quotes)
     for m in _WORD_RE.finditer(outside_quotes):
         word = m.group(1).lower()
         negated = bool(_NEGATION_RE.search(outside_quotes[:m.start()]))
@@ -403,14 +432,20 @@ def lint_sentence(sentence):
 # --------------------------------------------------------------------------- run and report
 
 def _iter_files(paths):
+    """Yields (path, found). found is False for a named folder in which no file was found to read."""
     for p in paths:
         p = Path(p)
         if p.is_dir():
+            any_file = False
             for f in sorted(x for x in p.rglob("*") if x.is_file()):
-                if "__pycache__" not in f.parts and not any(part.startswith(".") for part in f.parts):
-                    yield f
+                rel = f.relative_to(p).parts
+                if "__pycache__" not in rel and not any(part.startswith(".") for part in rel):
+                    any_file = True
+                    yield f, True
+            if not any_file:
+                yield p, False
         else:
-            yield p
+            yield p, True
 
 
 def run(paths, today=None, max_flags=2000):
@@ -421,10 +456,14 @@ def run(paths, today=None, max_flags=2000):
     kind_counts = {}
     sentences_total = claims_total = 0
     dropped = 0
-    for f in _iter_files(paths):
+    for f, found in _iter_files(paths):
         rec = {"path": str(f), "status": "read", "reason": "", "sentences_read": 0, "server_claims": 0,
                "flags": 0}
         files.append(rec)
+        if not found:
+            rec.update(status="incomplete", reason="folder holds no file this tool would open")
+            not_read.append(rec["path"])
+            continue
         if f.suffix.lower() not in SUPPORTED:
             rec.update(status="not_read", reason="file type %r is not read by this tool" % f.suffix)
             not_read.append(rec["path"])
@@ -444,7 +483,14 @@ def run(paths, today=None, max_flags=2000):
             rec.update(status="incomplete", reason="larger than %d bytes; not read" % MAX_FILE_BYTES)
             not_read.append(rec["path"])
             continue
-        got = extract(f, raw)
+        try:
+            got = extract(f, raw)
+            pieces = [(line, split_sentences(text)) for line, text in got["chunks"]]
+        except (RecursionError, MemoryError, ValueError, TypeError, AttributeError, IndexError, KeyError) as e:
+            got = {"status": "incomplete", "reason": "reader failed: %s" % type(e).__name__}
+        if got["status"] == "read" and not any(sents for _, sents in pieces) and not got["danger"]:
+            # A: a file that yields no sentence was not shown to hold acceptable wording
+            got = {"status": "incomplete", "reason": "opened, but no sentence was found in it to read"}
         if got["status"] != "read":
             rec.update(status=got["status"], reason=got["reason"])
             not_read.append(rec["path"])
@@ -467,8 +513,8 @@ def run(paths, today=None, max_flags=2000):
         for line, cls_value in got["danger"]:
             add(line, "danger_styling", 'class="%s"' % cls_value[:120], None,
                 {"note": "danger-style class name; neutral styling is the stated rule for a match or a tier"})
-        for line, text in got["chunks"]:
-            for sentence in split_sentences(text):
+        for line, sentences in pieces:
+            for sentence in sentences:
                 rec["sentences_read"] += 1
                 cls, sflags = lint_sentence(sentence)
                 if cls is not None:
@@ -518,6 +564,10 @@ def run(paths, today=None, max_flags=2000):
             "The class is guessed from wording cues; a sentence can be given a class it does not deserve.",
             "A date placeholder is recognised by its name only; whether it renders a date was not checked.",
             "Words inside quote marks are not flagged; whether the quote has a source was not checked.",
+            "HTML attribute text other than title, alt, aria-label and placeholder, <template> bodies, Python "
+            "bytes literals and string literals inside a template expression were not read.",
+            "Hidden files and folders inside a named folder were skipped and are not listed.",
+            "Look-alike letters, full-width letters and words split by invisible characters are not matched.",
         ],
         "files": files,
         "flags": flags,
@@ -533,12 +583,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
     report = run(args.paths, today=args.date, max_flags=args.max_flags)
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        # backslashreplace: a lone surrogate from a source string is written as an escape, not a crash
+        out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8",
+                       errors="backslashreplace")
+    except OSError as e:
+        print("%s: no report written, --out %r could not be written (%s)" % (TOOL, args.out, type(e).__name__),
+              file=sys.stderr)
+        return 2
     t = report["totals"]
-    print("%s %s: status=%s; read %d of %d files, %d sentences, %d server claims, %d flags; report at %s. %s" % (
+    print(("%s %s: status=%s; read %d of %d files, %d sentences, %d server claims, %d flags; report at %s. %s" % (
         TOOL, report["run_on"], report["status"], t["files_read"], t["files_named"], t["sentences_read"],
-        t["server_claims"], t["flags"], out, report["status_note"]))
+        t["server_claims"], t["flags"], out, report["status_note"])).encode("utf-8", "backslashreplace").decode("utf-8"))
     return 0
 
 

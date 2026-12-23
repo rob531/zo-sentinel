@@ -111,6 +111,8 @@ def f(x):
     """The package is a scam."""
     log.warning("the server is malicious and that is bad")
     return x
+
+LABEL = "Paste a repository link to begin."
 '''
     r = run_on(tmp_path, "mod.py", src)
     assert r["status"] == "no_flags_in_what_was_read" and r["totals"]["flags"] == 0
@@ -192,3 +194,79 @@ def test_cli_runs_on_the_repo_and_writes_a_report(tmp_path, capsys):
     assert r["totals"]["files_named"] == 2 and r["totals"]["sentences_read"] > 0
     assert sum(r["flags_by_kind"].values()) == r["totals"]["flags"]
     assert "status=" in capsys.readouterr().out
+
+
+# ---- review additions: inputs built to produce an empty or flag-free result
+
+def test_file_with_no_sentence_is_incomplete_not_flag_free(tmp_path):
+    for name, body in (("ws.html", "  \n\n "), ("e.json", "{}"), ("n.json", "42"), ("x.py", "x = 1\n"),
+                       ("only_doc.py", '"""This server is malicious."""\n')):
+        r = run_on(tmp_path, name, body)
+        assert r["status"] == "incomplete", name
+        assert "no sentence" in r["files"][0]["reason"]
+
+
+def test_html_that_stops_inside_script_comment_or_tag_is_incomplete(tmp_path):
+    hidden = "<p>This server is malicious.</p>"
+    for i, body in enumerate(("<p>Some fine words here.</p><script>var a = 1;\n" + hidden,
+                              "<p>Some fine words here.</p><!-- " + hidden,
+                              '<p>Some fine words here.</p><p title="x>' + hidden)):
+        r = run_on(tmp_path, "u%d.html" % i, body)
+        assert r["status"] == "incomplete" and "unclosed" in r["files"][0]["reason"], body
+
+
+def test_verdict_word_between_two_short_quotes_is_still_flagged():
+    assert "verdict_word" in kinds('The "a" server is malicious "b" today.')
+    assert "verdict_word" not in kinds('The listing says "a" and the tool list was read on 2026-12-01.')
+
+
+def test_braces_with_spaces_are_prose_not_a_placeholder():
+    assert "verdict_word" in kinds("The server {is malicious} today.")
+    assert "verdict_word" not in kinds("The server tier is {server.trusted} as of {scored_at}.")
+
+
+def test_python_string_with_angle_brackets_but_no_tag_is_read_as_text(tmp_path):
+    r = run_on(tmp_path, "cmp.py", 's = "a<b and this server is malicious, c>d"\n')
+    assert r["flags_by_kind"].get("verdict_word") == 1
+    r = run_on(tmp_path, "frag.py", 's = "<p>This server is malicious.</p><script>"\n')
+    assert r["flags_by_kind"].get("verdict_word") == 1
+
+
+def test_json_repeated_key_cannot_hide_a_string(tmp_path):
+    r = run_on(tmp_path, "dup.json", '{"a": "This server is malicious.", "a": "fine"}')
+    assert r["flags_by_kind"].get("verdict_word") == 1
+
+
+def test_deeply_nested_python_is_incomplete_not_a_crash(tmp_path):
+    r = run_on(tmp_path, "deep.py", "s = " + " + ".join(['"x"'] * 6000) + "\n")
+    assert r["status"] == "incomplete"
+
+
+def test_lone_surrogate_in_a_string_does_not_stop_the_report(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text('{"a": "This server is malicious \\ud800 today."}', encoding="utf-8")
+    out = tmp_path / "r.json"
+    assert L.main([str(p), "--out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["flags_by_kind"]["verdict_word"] == 1
+
+
+def test_out_path_that_cannot_be_written_is_a_usage_error(tmp_path, capsys):
+    (tmp_path / "ok.txt").write_text("Observed on 2026-12-20: the server listed 3 tools.", encoding="utf-8")
+    assert L.main([str(tmp_path / "ok.txt"), "--out", str(tmp_path)]) == 2
+    assert "no report written" in capsys.readouterr().err
+
+
+def test_folder_reading_is_not_switched_off_by_a_dotted_parent_and_empty_folder_is_noted(tmp_path):
+    base = tmp_path / ".cache" / "pages"
+    base.mkdir(parents=True)
+    (base / "a.html").write_text("<p>This server is malicious.</p>", encoding="utf-8")
+    assert L.run([str(base)], today="2026-12-23")["flags_by_kind"].get("verdict_word") == 1
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = L.run([str(base), str(empty)], today="2026-12-23")
+    assert r["status"] == "incomplete" and str(empty) in r["not_read"]
+
+
+def test_title_and_alt_attribute_text_is_read(tmp_path):
+    r = run_on(tmp_path, "attr.html", '<img alt="This server is malicious."><p title="This package is safe.">x</p>')
+    assert sorted(f["word"] for f in r["flags"] if f["kind"] == "verdict_word") == ["malicious", "safe"]

@@ -212,6 +212,7 @@ def test_get_on_capped_path_untouched():
     assert c.get("/mcp").status_code != 413
 
 
-def test_uncapped_unknown_path_is_not_read_here():
+def test_unknown_path_under_default_cap_is_not_refused():
+    # Since r11-84 an unlisted path gets the 1 MiB default; 200 KB stays under it.
     r = c.post("/api/zz-not-a-route", content=b"x" * 200000, headers=JSON)
     assert r.status_code != 413

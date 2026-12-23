@@ -167,7 +167,8 @@ app.add_middleware(RejectNulMiddleware)
 
 # Unauthenticated routes that parse a request body, and the most each may read
 # (r11-82). Exact paths only; longest-prefix logic would let a new route inherit
-# a cap by accident. /api/funnel and /api/csp-report cap inside their handlers.
+# a small cap by accident. Any path not listed gets _BODY_CAP_DEFAULT below
+# (r11-84). /api/funnel and /api/csp-report cap inside their handlers.
 _BODY_CAPS = {
     "/mcp": 65536,              # JSON-RPC; a 20-message batch is a few KB
     "/auth/register": 16384,
@@ -181,6 +182,18 @@ _BODY_CAPS = {
 }
 _BODY_CAP_PREFIXES = (("/auth/oauth/", 16384),)  # /auth/oauth/{provider}/callback
 _BODY_CAP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Every other write path (r11-84). FastAPI reads and parses a pydantic body
+# BEFORE it runs the route's dependencies, so get_principal / require_admin
+# routes (/api/scan, /api/ask, /api/disputes, /api/submit, /api/watchlist,
+# /api/perspectives, /api/admin/*, PUT /servers/{id}/verdict ...) parsed an
+# unauthenticated body of any size and only then answered 401. The largest real
+# body on any of them is an /api/scan config of at most 50 entries (tens of KB),
+# so 1 MiB never refuses a real request. A new route that needs more must add
+# its own row above; the default fails closed, not open.
+_BODY_CAP_DEFAULT = 1048576
+# Beacons that stream-cap inside their handlers and answer 204 to any body;
+# left to their own (smaller) caps so that contract is unchanged.
+_BODY_CAP_SELF = frozenset({"/api/funnel", "/api/csp-report"})
 
 
 def _body_cap_for(path: str):
@@ -189,7 +202,9 @@ def _body_cap_for(path: str):
     for prefix, cap in _BODY_CAP_PREFIXES:
         if path.startswith(prefix):
             return cap
-    return None
+    if path in _BODY_CAP_SELF:
+        return None
+    return _BODY_CAP_DEFAULT
 
 
 class BodyCapMiddleware:
@@ -204,8 +219,9 @@ class BodyCapMiddleware:
     For a capped path this reads at most cap+1 bytes (a declared Content-Length
     over the cap is refused before reading anything; a chunked body is counted as
     it arrives) and answers 413 without calling the app. A body within the cap is
-    replayed to the app unchanged, so handlers see the same bytes. Every other
-    path is passed through untouched and its body is never read here.
+    replayed to the app unchanged, so handlers see the same bytes. Any other
+    write path gets _BODY_CAP_DEFAULT (r11-84); only the self-capping beacons in
+    _BODY_CAP_SELF and non-write methods pass through with their body unread.
     """
 
     _BODY = b'{"detail":"request body too large"}'

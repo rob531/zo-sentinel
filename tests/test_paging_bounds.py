@@ -48,15 +48,16 @@ def test_in_bounds_value_still_validates():
 
 PAGING = {"limit", "offset", "page", "page_size"}
 # Handlers that clamp the value in code (read r11-95): min/max before SQL.
+# path -> (spine service that mounts it, how it clamps).
 CLAMPED_IN_CODE = {
-    "/api/probes/axes/attribution": "400 unless 1 <= limit <= 500",
-    "/reports/axis-score-variance": "python slice of a fetched list, never SQL",
-    "/api/admin/decide/shadow": "slice of a capped record list",
-    "/servers/search": "max(1, min(limit, MAX_LIMIT))",
-    "/api/servers": "limit and offset clamped, offset <= MAX_OFFSET",
-    "/api/top": "max(1, min(limit, 100))",
-    "/api/admin/submissions": "max(1, min(limit, 500))",
-    "/api/export/portfolio.csv": "max(1, min(limit, 1000))",
+    "/api/probes/axes/attribution": ("axis_change_attribution_probe", "400 unless 1 <= limit <= 500"),
+    "/reports/axis-score-variance": ("axis_score_variance_report", "python slice of a fetched list, never SQL"),
+    "/api/admin/decide/shadow": ("decide_shadow_api", "slice of a capped record list"),
+    "/servers/search": ("server_registry_search_api", "max(1, min(limit, MAX_LIMIT))"),
+    "/api/servers": ("verdict_breakdown_api", "limit and offset clamped, offset <= MAX_OFFSET"),
+    "/api/top": ("verdict_breakdown_api", "max(1, min(limit, 100))"),
+    "/api/admin/submissions": ("verdict_breakdown_api", "max(1, min(limit, 500))"),
+    "/api/export/portfolio.csv": ("verdict_export_router", "max(1, min(limit, 1000))"),
 }
 
 
@@ -82,5 +83,18 @@ def test_every_mounted_paging_param_is_bounded():
 
 
 def test_clamped_list_names_only_live_routes():
+    # A stale exemption must not linger. A path may be absent only when its own
+    # spine service failed to mount in THIS environment (boot-anyway records it
+    # on app.state; the census above then skips the same routes, so nothing is
+    # hidden). A mounted service that no longer serves the path is stale.
     live = {getattr(r, "path", None) for r in _m.app.routes}
-    assert set(CLAMPED_IN_CODE) <= live, set(CLAMPED_IN_CODE) - live
+    failed = {f.get("service") for f in getattr(_m.app.state, "spine_mount_failures", [])}
+    mounted = set(getattr(_m.app.state, "spine_mounted", []))
+    stale = []
+    for path, (service, _how) in CLAMPED_IN_CODE.items():
+        if path in live:
+            continue
+        if service in failed and service not in mounted:
+            continue
+        stale.append((path, service))
+    assert stale == [], stale

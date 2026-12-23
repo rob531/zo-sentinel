@@ -326,9 +326,54 @@ def _auth_headroom_guard(run: Run, args, pat: str, now=None) -> None:
         log(f"auth headroom: {status} (no expiry to bound)")
 
 
+AUTH_REFRESH_GRACE_S = 90
+
+
+def _gh_force_refresh() -> int:
+    """Any authenticated `gh` call past expiry makes gh swap in a fresh 8h credential
+    (it holds a 6-month refresh token). No credential is created or granted."""
+    try:
+        return subprocess.run(["gh", "api", "user", "-q", ".login"], capture_output=True,
+                              text=True, timeout=180).returncode
+    except Exception:  # noqa: BLE001
+        return -1
+
+
+def _await_auth_refresh(run: Run, args, now=None, sleep=None, refresh=None) -> bool:
+    """When the live credential is too short-lived to fire, WAIT for gh to rotate it
+    instead of skipping the week.
+
+    The 8h rotation cycle means a fixed 07:00Z fire lands inside the refuse window
+    (deadline+margin = 204m of every 480m, ~42%) on a coin-flip basis, and
+    `_auth_headroom_guard` alone turns each of those into a missed week ($0, but no
+    landing -- the 12-22 re-fire never ran at all). The wait is bounded by the
+    credential's own remaining life (< deadline+margin by construction) and happens
+    BEFORE an offer is chosen or anything is rented. Returns True iff it waited;
+    `_auth_headroom_guard` still re-reads and refuses honestly if gh did not refresh.
+    """
+    status, exp = _github_auth_expiry(secret("github"))
+    if status != "expiring":
+        return False
+    now = now or datetime.now(timezone.utc)
+    need_min = _eff_deadline(run, args) + AUTH_HEADROOM_MARGIN_MIN
+    left_s = (exp - now).total_seconds()
+    if left_s / 60 >= need_min:
+        return False
+    wait_s = max(0.0, left_s) + AUTH_REFRESH_GRACE_S
+    ledger("auth_wait_refresh", run.state["run_id"], expires_at=exp.isoformat(),
+           left_min=round(left_s / 60, 1), need_min=need_min, wait_s=round(wait_s))
+    log(f"auth headroom short ({left_s / 60:.0f}m < {need_min}m): waiting {wait_s / 60:.0f}m "
+        f"for gh to rotate the credential (nothing rented)")
+    (sleep or time.sleep)(wait_s)
+    rc = (refresh or _gh_force_refresh)()
+    log(f"auth refresh: gh api user rc={rc}")
+    return True
+
+
 def ph_fire(run: Run, args) -> None:
     if run.done("fire") or run.state["phases"].get("fire") == "skipped":
         return
+    _await_auth_refresh(run, args)                # BEFORE an offer is chosen
     from vastai_sdk import VastAI
     v = VastAI(api_key=secret("vast"))
     max_dph = args.max_dph

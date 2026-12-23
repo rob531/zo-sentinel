@@ -225,3 +225,76 @@ def test_watch_waits_inside_grace_for_fail_branch(wr, monkeypatch, quiet, tmp_pa
     with pytest.raises(RuntimeError, match="did not stop"):
         wr.ph_watch_collect(run, args)
     assert "result" not in run.state and not destroyed
+
+
+# ------------------------------------------- wait-for-refresh instead of skipping
+# The 12-22 re-fire never ran, and a fixed 07:00Z fire lands in the 204m-of-480m
+# refuse window ~42% of weeks. Short headroom must DELAY the fire, not skip it.
+def _wait_rig(wr, monkeypatch, status, exp):
+    monkeypatch.setattr(wr, "secret", lambda name: "k")
+    _expiry(wr, monkeypatch, status, exp)
+    slept, refreshed = [], []
+    return slept, refreshed, dict(now=NOW, sleep=slept.append,
+                                  refresh=lambda: refreshed.append(1) or 0)
+
+
+def test_short_headroom_waits_past_expiry_then_refreshes(wr, monkeypatch, quiet):
+    """POLE A: 185m left (13:25Z shape) -> sleep until expiry+grace, force a refresh."""
+    slept, refreshed, kw = _wait_rig(wr, monkeypatch, "expiring", NOW + timedelta(minutes=185))
+    assert wr._await_auth_refresh(_Run(), None, **kw) is True
+    assert slept == [185 * 60 + wr.AUTH_REFRESH_GRACE_S]
+    assert refreshed == [1]
+    assert quiet[0][0] == "auth_wait_refresh"
+
+
+def test_ample_headroom_does_not_wait(wr, monkeypatch, quiet):
+    """POLE B: a fresh 8h credential fires immediately -- no sleep, no refresh."""
+    slept, refreshed, kw = _wait_rig(wr, monkeypatch, "expiring", NOW + timedelta(hours=8))
+    assert wr._await_auth_refresh(_Run(), None, **kw) is False
+    assert slept == [] and refreshed == [] and not quiet
+
+
+def test_wait_boundary_matches_guard(wr, monkeypatch, quiet):
+    need = 174 + wr.AUTH_HEADROOM_MARGIN_MIN
+    _, _, kw = _wait_rig(wr, monkeypatch, "expiring", NOW + timedelta(minutes=need))
+    assert wr._await_auth_refresh(_Run(), None, **kw) is False
+    _, _, kw = _wait_rig(wr, monkeypatch, "expiring", NOW + timedelta(minutes=need - 1))
+    assert wr._await_auth_refresh(_Run(), None, **kw) is True
+
+
+def test_already_expired_waits_only_grace(wr, monkeypatch, quiet):
+    slept, _, kw = _wait_rig(wr, monkeypatch, "expiring", NOW - timedelta(minutes=5))
+    assert wr._await_auth_refresh(_Run(), None, **kw) is True
+    assert slept == [wr.AUTH_REFRESH_GRACE_S]
+
+
+@pytest.mark.parametrize("status", ["non_expiring", "unknown", "rejected"])
+def test_non_expiring_unknown_rejected_do_not_wait(wr, monkeypatch, quiet, status):
+    """rejected is left to the guard (refuses, $0); waiting would only hide it."""
+    slept, refreshed, kw = _wait_rig(wr, monkeypatch, status, None)
+    assert wr._await_auth_refresh(_Run(), None, **kw) is False
+    assert slept == [] and refreshed == []
+
+
+def test_ph_fire_waits_before_choosing_an_offer(wr, monkeypatch):
+    """Order matters: an offer picked before a 3h wait is stale, and the wait must
+    precede any rental."""
+    calls = []
+    monkeypatch.setattr(wr, "_await_auth_refresh",
+                        lambda run, args: calls.append("wait") or False)
+
+    class _Boom(Exception):
+        pass
+
+    fake = types.ModuleType("vastai_sdk")
+
+    class VastAI:
+        def __init__(self, api_key):
+            calls.append("vast")
+            raise _Boom()
+    fake.VastAI = VastAI
+    monkeypatch.setitem(sys.modules, "vastai_sdk", fake)
+    monkeypatch.setattr(wr, "secret", lambda name: "k")
+    with pytest.raises(_Boom):
+        wr.ph_fire(_Run(), None)
+    assert calls == ["wait", "vast"]

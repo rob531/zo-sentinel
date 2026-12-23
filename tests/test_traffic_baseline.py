@@ -232,7 +232,8 @@ def test_usage_summary_keeps_own_jobs_out_of_tool_calls():
     assert u["mcp_tool_calls"] == 4 and u["own_job_tool_calls"] == 200
     assert u["mcp_tool_calls_by_source"] == {"browser": 0, "client": 3, "space": 1}
     assert T.is_own("registry-tier-drift-guard/1") and not T.is_own("python-urllib/3.11")
-    assert not T.is_own(_BROWSER) and not T.is_own(None)
+    assert T.is_own("agent-signal-watch/1") and T.is_own("zo-slo-watch/1")
+    assert not T.is_own(_BROWSER) and not T.is_own(None) and not T.is_own("python-requests/2.32")
 
 
 def test_notes_are_whitelisted():

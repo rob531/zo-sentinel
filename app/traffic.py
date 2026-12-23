@@ -69,7 +69,8 @@ def embedder(user_agent: str | None, ref_host: str | None) -> str | None:
 
 
 # Our own scheduled checks say who they are in the User-Agent. Their lookups are not take-up.
-_OWN_RE = re.compile(r"registry-tier-drift-guard|assaymark-(?:own|internal|monitor|probe)|"
+_OWN_RE = re.compile(r"registry-tier-drift-guard|agent-signal-watch|tower-health-ledger|"
+                     r"assaymark-(?:own|internal|monitor|probe)|"
                      r"zo-(?:slo|health|accept|outside|sentinel)", re.I)
 MCP_SOURCES = {"space", "browser", "client"}
 NOTES = {"netlimit_would", "netlimit_refused"}

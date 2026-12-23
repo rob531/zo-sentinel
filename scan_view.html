@@ -100,7 +100,7 @@
     <span id="status" role="status" aria-live="polite"></span>
   </div>
   <div id="summary"></div>
-  <p id="comboStanding" class="combo-quiet" hidden>We also look for one risky combination across your servers. A notice appears below only if we find it. No notice is not a finding: we cannot read many servers, and we do not test your setup.</p>
+  <p id="comboStanding" class="combo-quiet" hidden>We also look for one risky combination across your servers. A notice appears below only if we find it. No notice is not a finding: we cannot read many servers, and we do not test your setup. Your client's own tools, such as web fetch and shell, can also bring text in or send data out, and a config file does not show them.</p>
   <div id="combo" aria-live="polite"></div>
   <div id="results"></div>
   <p class="sub" id="for-agents" style="font-size:.85em"><b>For agents and scripts.</b> Start at <a href="/llms.txt">/llms.txt</a>. Look servers up over MCP at <a href="/mcp"><code>/mcp</code></a> (streamable HTTP, no sign-in; tools <code>search_servers</code> and <code>get_assessment</code>), or search as JSON at <a href="/servers/search?q=filesystem&amp;limit=5"><code>/servers/search?q=&lt;name&gt;</code></a>. Each server has a page at <code>/s/&lt;server_id&gt;</code>.</p>

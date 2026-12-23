@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import logging
 import re
 import threading
@@ -57,6 +58,7 @@ SHARDS = "0123456789abcdef"
 from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
 import served_tier as _served  # noqa: E402
 from . import answer_envelope as _answer_envelope  # noqa: E402
+from . import evidence_basis as _basis  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
 from . import rating_view as _rating  # noqa: E402
 from . import rating_explain as _explain  # noqa: E402
@@ -378,6 +380,36 @@ def indexable(view: dict) -> bool:
             and (view["tier"] or view.get("index_tier")) in INDEXABLE_TIERS)
 
 
+def label_basis_on() -> bool:
+    """Show what each axis label rests on, and which kind of "unknown" an empty one is.
+    Off unless LABEL_BASIS=1. It changes how a rating reads, so switching it on is the owner's call."""
+    return os.getenv("LABEL_BASIS", "0").strip() == "1"
+
+
+def axis_basis(view: dict) -> dict:
+    """{axis: {"basis", "unknown_reason", "line"}} for the axes on the page, or {} when off or unusable.
+    Reads only what the view already holds; changes no label."""
+    if not label_basis_on() or view.get("held_back") or view.get("status") not in ("scored", "unrated"):
+        return {}
+    ts = view.get("scored_at")
+    rec = _basis.page_record(view.get("axes") or {}, as_of=(ts.date() if ts else None),
+                             evidence=view.get("rating_evidence"), overlay_evidence=view.get("axis_evidence"))
+    out = {}
+    for a, r in (rec.get("axes") or {}).items():
+        if a not in (view.get("axes") or {}):
+            continue
+        # The line carries the read date itself, so the older "Observed on ..." line is dropped
+        # while this is on (render_page) and the page cannot say two things about one label.
+        own = r.get("basis") in (_basis.OBSERVED, _basis.VERIFIED)    # the evidence line has its own date
+        when = "" if own else (f" Read {ts:%Y-%m-%d}." if ts else " The read date was not recorded.")
+        if r.get("state") == _basis.ANSWERED:
+            line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}.{when}"
+        else:
+            line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}.{when}"
+        out[a] = {"basis": r.get("basis"), "unknown_reason": r.get("unknown_reason"), "line": line}
+    return out
+
+
 def _is_stale(ts) -> bool:
     if ts is None:
         return True
@@ -496,12 +528,15 @@ def render_page(view: dict) -> str:
             tier_html += ('<p class="note">Published by a recognised official publisher, so the '
                           'overall label is capped.</p>')
         rows = []
+        basis = axis_basis(view)
         for a in AXES:
             if a not in view["axes"]:
                 continue
             src = (view.get("axis_evidence") or {}).get(a)
             src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
-            seen = _explain.observed_line(view["scored_at"], src)
+            if a in basis:
+                src_html += f'<div class="help">{_esc(basis[a]["line"])}</div>'
+            seen = "" if a in basis else _explain.observed_line(view["scored_at"], src)
             fix = _explain.fix_for(a, view["axes"][a])
             src_html += (f'<div class="help">{_esc(seen)}</div>' if seen else "")
             src_html += (f'<div class="help">How to fix: {_esc(fix)}</div>' if fix else "")

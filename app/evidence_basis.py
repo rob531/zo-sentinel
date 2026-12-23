@@ -28,7 +28,8 @@ Findings implemented
     T-079 (what a reading rests on is its own line, separate from the reading).
 
 Report-only
-    Nothing imports this module. It reads no database, no network, no clock (the caller passes
+    Since 2026-12-23 app/public_pages.py calls page_record, only when LABEL_BASIS=1 (off by default).
+    It reads no database, no network, no clock (the caller passes
     `as_of`), and it does not change, feed or import any rating, tier or score. It returns plain
     dicts for a caller to print or store. It was written beside app/axis_evidence.py and
     rating_evidence.py and accepts the shapes they return, but does not import them.

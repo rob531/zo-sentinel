@@ -134,6 +134,9 @@ def assessment_payload(view: dict) -> dict:
         # day the page's own staleness rule starts to apply; it adds no new promise.
         base.update(answer_envelope.dated(view["scored_at"], lifetime_days=P.STALE_DAYS,
                                           now=datetime.now(timezone.utc)))
+    basis = P.axis_basis(view)      # {} unless LABEL_BASIS=1
+    if basis:
+        base["axis_basis"] = {P.AXIS_TITLES[a]: b for a, b in basis.items() if a in P.AXIS_TITLES}
     purpose = P._stated_purpose(sid, view["name"], view.get("description"))
     if purpose:
         base["stated_purpose"] = purpose

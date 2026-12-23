@@ -1,0 +1,4 @@
+{
+  "by": "r11-90 unmount review 2026-12-23",
+  "reason": "The live /dashboard/overview (root overview_dashboard_api.py) was unregistered in r11-90: it answered 500 on every call (requests.post to a write_service that never existed on Fly, no timeout, on the event loop) and took org_id from the query string with no auth. This staged twin imports a .logic that does not exist, and the real dashboard is /api/dashboard/summary (verdict_breakdown_api, get_principal auth). Remove this veto only for a version that derives org from the authenticated principal and is not a duplicate of /api/dashboard/summary."
+}

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
@@ -32,7 +33,7 @@ class ScoringTimelineResponse(BaseModel):
 def get_scoring_timeline(
     server_id: str,
     limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_session),

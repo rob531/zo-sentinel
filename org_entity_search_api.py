@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -87,7 +88,7 @@ def search_servers(
     risk_tier: Optional[str] = Query(None, description="Filter by risk_tier (CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN)"),
     source: Optional[str] = Query(None, description="Filter by registry_source"),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> SearchResponse:
@@ -169,7 +170,7 @@ def search_users(
     q: str = Query("", min_length=0, max_length=256, description="Search query (email)"),
     role: Optional[str] = Query(None, description="Filter by role (admin/member/viewer)"),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> SearchResponse:

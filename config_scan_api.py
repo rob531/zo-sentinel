@@ -63,7 +63,9 @@ def extract_servers(config_text: str) -> List[dict]:
         if isinstance(spec, dict):
             hint = spec.get("url")
             if not hint:
-                blob = json.dumps(spec)
+                # env and headers hold credentials, never the server's identity: an address
+                # there must not be matched on or echoed back.
+                blob = json.dumps({k: v for k, v in spec.items() if k not in ("env", "headers")})
                 m = _URL_RX.search(blob)
                 hint = m.group(0) if m else None
             if not hint:

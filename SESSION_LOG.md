@@ -162,3 +162,7 @@ GR-23: score_provenance_lineage confirmed live and recorded in promotions.json. 
 back to staged with a _veto.json: it ignores the vuln.otx_enabled kill switch
 (off by default) and returned zero rows in prod.
 Routes: /api/threat/indicator-mix (removed)
+
+## 2026-12-23T15:40:00Z
+Scan my config: the page posted the whole pasted config, API keys included. It now sends only each server's name and public repository, npm package or host; invalid JSON is caught in the browser and nothing is sent. The API no longer reads an identity out of env or headers.
+Routes: /scan, /api/scan

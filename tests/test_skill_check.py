@@ -155,3 +155,12 @@ def test_two_model_reason_carries_no_address_or_verdict_word():
 
 def test_stop_explanation_does_not_call_anyone_malicious():
     assert "malicious" not in S.EXPLAIN["stop"].lower()
+
+
+def test_no_outcome_is_served_without_a_reviewer():
+    nf = dict(outcome="nothing_found", findings=[])
+    rf = dict(outcome="read_first", findings=[{"pattern": "terminal_paste", "file": "SKILL.md", "excerpt": "x"}])
+    for kw in (nf, rf):
+        assert S.valid(_sheet(**kw))
+        assert not S.valid(_sheet(reviewed_by="", **kw))
+        assert not S.valid(_sheet(reviewed_on="", **kw))

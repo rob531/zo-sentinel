@@ -39,6 +39,12 @@ FEED = "https://github.com/ossf/malicious-packages.git"
 KEY = re.compile(r"^(npm|pypi):((?:@[a-z0-9._~-]+/)?[a-z0-9._~-]+)$")
 
 
+def norm_key(key: str) -> str:
+    """Lower-case; for PyPI also PEP 503 (runs of - _ . become one -), as app.compromised_versions does."""
+    eco, _, name = key.strip().lower().partition(":")
+    return f"{eco}:{re.sub(r'[-_.]+', '-', name) if eco == 'pypi' else name}"
+
+
 def _vkey(v: str):
     return [int(p) if p.isdigit() else -1 for p in re.split(r"[.+_-]", v)], v
 
@@ -56,7 +62,7 @@ def advisory_paths(feed: Path) -> dict:
     for p in out.splitlines():
         m = re.match(r"osv/malicious/(npm|pypi)/(.+)/(MAL-[0-9-]+)\.json$", p)
         if m:
-            by.setdefault(f"{m.group(1)}:{m.group(2).lower()}", []).append(p)
+            by.setdefault(norm_key(f"{m.group(1)}:{m.group(2)}"), []).append(p)
     return by
 
 
@@ -85,8 +91,13 @@ def registry_state(key: str) -> dict:
         return {"current": None, "published": [], "error": str(e)[:80]}
     if eco == "npm":
         return {"current": (j.get("dist-tags") or {}).get("latest"), "published": list(j.get("versions") or {})}
-    return {"current": (j.get("info") or {}).get("version"),
-            "published": [v for v, files in (j.get("releases") or {}).items() if files]}
+    # A yanked release still installs when pinned, so it counts as published; the current release is
+    # the registry's own answer only if it still has a file that is not yanked.
+    releases = j.get("releases") or {}
+    current = (j.get("info") or {}).get("version")
+    if not any(not f.get("yanked") for f in releases.get(current) or []):
+        current = None
+    return {"current": current, "published": [v for v, files in releases.items() if files]}
 
 
 def build_entry(recs: list, reg: dict):
@@ -119,7 +130,7 @@ def main(argv=None) -> int:
 
     out = Path(a.out)
     old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"reviewed": [], "packages": {}}
-    reviewed = sorted(k for k in old.get("reviewed", []) if KEY.match(k))
+    reviewed = sorted({k for k in map(norm_key, old.get("reviewed", [])) if KEY.match(k)})
     with tempfile.TemporaryDirectory() as tmp:
         feed = Path(a.feed) if a.feed else clone_feed(Path(tmp) / "feed")
         paths = advisory_paths(feed)
@@ -133,7 +144,7 @@ def main(argv=None) -> int:
             else:
                 print(f"dropped  {k}: {why}")
         if a.names:
-            extra = {l.strip().lower() for l in Path(a.names).read_text(encoding="utf-8").splitlines()}
+            extra = {norm_key(l) for l in Path(a.names).read_text(encoding="utf-8").splitlines() if l.strip()}
             for k in sorted(k for k in extra if KEY.match(k) and k not in reviewed and k in paths):
                 recs = read_advisories(feed, paths[k])
                 print(f"candidate {k}: {', '.join(r['id'] for r in recs)} (review before adding to 'reviewed')")

@@ -163,6 +163,95 @@ class RejectNulMiddleware:
 
 
 app.add_middleware(RejectNulMiddleware)
+
+
+# Unauthenticated routes that parse a request body, and the most each may read
+# (r11-82). Exact paths only; longest-prefix logic would let a new route inherit
+# a cap by accident. /api/funnel and /api/csp-report cap inside their handlers.
+_BODY_CAPS = {
+    "/mcp": 65536,              # JSON-RPC; a 20-message batch is a few KB
+    "/auth/register": 16384,
+    "/auth/login": 16384,
+    "/auth/refresh": 16384,
+}
+_BODY_CAP_PREFIXES = (("/auth/oauth/", 16384),)  # /auth/oauth/{provider}/callback
+_BODY_CAP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _body_cap_for(path: str):
+    if path in _BODY_CAPS:
+        return _BODY_CAPS[path]
+    for prefix, cap in _BODY_CAP_PREFIXES:
+        if path.startswith(prefix):
+            return cap
+    return None
+
+
+class BodyCapMiddleware:
+    """Refuse an oversized body on the unauthenticated routes in _BODY_CAPS (r11-82).
+
+    POST /mcp read `await request.body()` with no limit, and the /auth/* routes
+    take pydantic bodies, which the framework reads and parses whole before the
+    handler runs. Nothing else caps a body (gunicorn/uvicorn defaults, no Fly
+    concurrency limit), so one large unauthenticated POST could take a <1 GB worker
+    to OOM, the r11-79 /api/funnel defect on five more routes.
+
+    For a capped path this reads at most cap+1 bytes (a declared Content-Length
+    over the cap is refused before reading anything; a chunked body is counted as
+    it arrives) and answers 413 without calling the app. A body within the cap is
+    replayed to the app unchanged, so handlers see the same bytes. Every other
+    path is passed through untouched and its body is never read here.
+    """
+
+    _BODY = b'{"detail":"request body too large"}'
+
+    def __init__(self, app):
+        self.app = app
+
+    async def _refuse(self, scope, send):
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(self._BODY)).encode()),
+                                (b"connection", b"close")]})
+        await send({"type": "http.response.body", "body": self._BODY, "more_body": False})
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") not in _BODY_CAP_METHODS:
+            return await self.app(scope, receive, send)
+        cap = _body_cap_for(scope.get("path") or "")
+        if cap is None:
+            return await self.app(scope, receive, send)
+        for name, value in scope.get("headers") or []:
+            if name.lower() == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    return await self._refuse(scope, send)
+                if declared > cap:
+                    return await self._refuse(scope, send)
+        buf = bytearray()
+        while True:
+            message = await receive()
+            if message.get("type") == "http.disconnect":
+                return None
+            buf += message.get("body", b"")
+            if len(buf) > cap:
+                return await self._refuse(scope, send)
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(buf), "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
+app.add_middleware(BodyCapMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS or ["*"],

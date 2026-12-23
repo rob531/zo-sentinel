@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 
 import rating_evidence as R
-from trust_gating_override import reported_repo, trust_gate
+from trust_gating_override import reported, trust_gate
 
 from . import axis_evidence as AE
 
@@ -143,7 +143,7 @@ def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None
     ev = evidence_for(db, reg, labels)
-    ev["unrated"] = (ev["too_thin"] and reported_repo(reg.url) is None
+    ev["unrated"] = (ev["too_thin"] and reported(reg.url) is None
                      and not confirmed_fault(db, reg.server_id))
     return (R.UNRATED if ev["unrated"] else tier), ev
 

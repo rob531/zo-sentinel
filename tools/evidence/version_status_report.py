@@ -58,6 +58,7 @@ def releases(ecosystem: str, package: str) -> dict:
         return {"latest": tags.get("latest"), "installable": [v for v in versions if v not in holders],
                 "ever_published": ever, "also_current": sorted(set(tags.values()) - {tags.get("latest")}),
                 "registry_removed": bool(holders) and len(holders) == len(versions),
+                "latest_published": ((doc.get("time") or {}).get(tags.get("latest") or "") or "")[:10] or None,
                 "repository": repo.get("url") if isinstance(repo, dict) else repo}
     if ecosystem == "pypi":
         doc = _get(f"https://pypi.org/pypi/{urllib.parse.quote(package)}/json")
@@ -65,8 +66,11 @@ def releases(ecosystem: str, package: str) -> dict:
             return {}
         rel = doc.get("releases") or {}
         # a yanked file still downloads when pinned, so it stays installable; deleted releases vanish
-        return {"latest": (doc.get("info") or {}).get("version"), "installable": [v for v, f in rel.items() if f],
-                "ever_published": list(rel), "repository": None}
+        latest = (doc.get("info") or {}).get("version")
+        uploaded = sorted(f.get("upload_time") or "" for f in rel.get(latest) or [])
+        return {"latest": latest, "installable": [v for v, f in rel.items() if f],
+                "ever_published": list(rel), "repository": None,
+                "latest_published": (uploaded[0][:10] or None) if uploaded else None}
     raise ValueError(f"unsupported ecosystem: {ecosystem}")
 
 
@@ -85,6 +89,7 @@ def status_for(ecosystem: str, package: str, advisory_ids: list, today: str) -> 
         if not out["malicious"]:                             # a firm finding stands; anything else is doubt
             out["state"], out["reason"] = VS.UNKNOWN, "advisory_not_found"
     out["repository"] = rel.get("repository")
+    out["current_release_published"] = rel.get("latest_published")
     out["note"] = VS.page_note(out)
     return out
 

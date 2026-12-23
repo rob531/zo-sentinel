@@ -218,7 +218,11 @@ class BodyCapMiddleware:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http" or scope.get("method") not in _BODY_CAP_METHODS:
             return await self.app(scope, receive, send)
-        cap = _body_cap_for(scope.get("path") or "")
+        path = scope.get("path") or ""
+        root = scope.get("root_path") or ""
+        if root and path.startswith(root):  # ASGI: path includes root_path
+            path = path[len(root):] or "/"
+        cap = _body_cap_for(path)
         if cap is None:
             return await self.app(scope, receive, send)
         for name, value in scope.get("headers") or []:
@@ -227,13 +231,15 @@ class BodyCapMiddleware:
                     declared = int(value)
                 except ValueError:
                     return await self._refuse(scope, send)
-                if declared > cap:
+                if declared < 0 or declared > cap:
                     return await self._refuse(scope, send)
         buf = bytearray()
         while True:
             message = await receive()
             if message.get("type") == "http.disconnect":
-                return None
+                # The client is gone; still answer, so an outer BaseHTTPMiddleware
+                # does not raise "No response returned." The send is a no-op.
+                return await self._refuse(scope, send)
             buf += message.get("body", b"")
             if len(buf) > cap:
                 return await self._refuse(scope, send)

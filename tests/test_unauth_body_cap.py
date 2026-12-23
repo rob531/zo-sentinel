@@ -147,6 +147,58 @@ def test_declared_length_over_cap_is_refused_before_reading():
     assert sent[0]["status"] == 413
 
 
+def _run_mw(scope, messages):
+    import asyncio
+
+    mw_cls = getattr(_m, "BodyCapMiddleware", None)
+    assert mw_cls is not None, "no BodyCapMiddleware on this build"
+    reached, sent, it = [], [], iter(messages)
+
+    async def inner(scope, receive, send):
+        reached.append(await receive())
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def receive():
+        return next(it)
+
+    async def send(msg):
+        sent.append(msg)
+
+    asyncio.run(mw_cls(inner)(scope, receive, send))
+    return reached, sent
+
+
+def test_root_path_mount_is_still_capped():
+    cap = _CAPS["/mcp"]
+    scope = {"type": "http", "method": "POST", "path": "/v1/mcp", "root_path": "/v1", "headers": []}
+    reached, sent = _run_mw(scope, [{"type": "http.request", "body": b"x" * (cap + 1), "more_body": False}])
+    assert not reached and sent[0]["status"] == 413
+
+
+def test_negative_content_length_is_refused():
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": [(b"content-length", b"-10")]}
+    reached, sent = _run_mw(scope, [])
+    assert not reached and sent[0]["status"] == 413
+
+
+def test_disconnect_mid_body_still_answers():
+    """An outer BaseHTTPMiddleware raises 'No response returned.' if nothing is sent."""
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": []}
+    reached, sent = _run_mw(scope, [{"type": "http.request", "body": b"{", "more_body": True},
+                                    {"type": "http.disconnect"}])
+    assert not reached and sent and sent[0]["type"] == "http.response.start"
+
+
+def test_within_cap_body_is_replayed_unchanged():
+    body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    scope = {"type": "http", "method": "POST", "path": "/mcp", "headers": []}
+    reached, sent = _run_mw(scope, [{"type": "http.request", "body": body[:10], "more_body": True},
+                                    {"type": "http.request", "body": body[10:], "more_body": False}])
+    assert reached == [{"type": "http.request", "body": body, "more_body": False}]
+    assert sent[0]["status"] == 200
+
+
 # --- untouched paths --------------------------------------------------------------
 
 def test_funnel_keeps_its_own_cap_semantics():

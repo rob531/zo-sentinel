@@ -52,6 +52,9 @@ def test_insert_is_unassessed_idempotent_and_undoable(tmp_path):
     first = run("--apply")
     assert first["inserted"] == 2 and first["same_server_held"] == 1
     assert "inserted" not in run("--apply")                            # second run finds nothing new
+    src.write_text(json.dumps(es[-1]) + "\n", encoding="utf-8")      # only a held-back entry left: exit 0
+    left = run("--apply")
+    assert left["ok"] and left["to_insert"] == 0 and "inserted" not in left
     cur.execute("SELECT DISTINCT risk_tier, trust_score FROM mcp_server_registry WHERE server_id NOT IN ('g', 'p')")
     assert cur.fetchall() == [("unassessed", None)]
     cur.execute("DELETE FROM mcp_server_registry WHERE registry_source = 'mcp_registry' "

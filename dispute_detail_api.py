@@ -12,7 +12,7 @@ import os
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Path
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +23,12 @@ from app.models import McpScoreDispute, McpServerRegistry
 router = APIRouter(prefix="/disputes", tags=["disputes"])
 
 _USER_ID_HEADER = os.getenv("USER_ID_HEADER", "X-User-ID")
+
+# mcp_score_disputes.id is a Postgres INTEGER and the id is bound as ::INTEGER,
+# so a path id above int32 max raised NumericValueOutOfRange -> unauth 500
+# (r11-99: /disputes/2147483648 and /disputes/2**63 both 500 in prod). No row
+# can have a larger id, so refusing it with 422 changes no answer.
+MAX_DISPUTE_ID = 2**31 - 1
 
 
 def get_user_id(x_user_id: Optional[str] = Header(None, alias=_USER_ID_HEADER)) -> str:
@@ -86,7 +92,7 @@ def _extract_axes(proposed_axes: Optional[dict]) -> list[AxisEntry]:
 # ===================== Endpoints =====================
 @router.get("/{dispute_id}", response_model=DisputeDetailResponse)
 def get_dispute_detail(
-    dispute_id: int,
+    dispute_id: int = Path(..., le=MAX_DISPUTE_ID),
     db: Session = Depends(get_session),
 ) -> DisputeDetailResponse:
     """Return the public detail record for a single dispute by ID, including
@@ -107,7 +113,7 @@ def get_dispute_detail(
 
 @router.get("/{dispute_id}/axes", response_model=DisputeAxesResponse)
 def get_dispute_axes(
-    dispute_id: int,
+    dispute_id: int = Path(..., le=MAX_DISPUTE_ID),
     db: Session = Depends(get_session),
 ) -> DisputeAxesResponse:
     """Return list of proposed axis labels+values from the dispute's proposed_axes JSON."""

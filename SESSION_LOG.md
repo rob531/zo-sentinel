@@ -174,3 +174,7 @@ Routes: /scan, /api/scan
 ## 2026-12-23T15:52:00Z
 Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
 Routes: /s/{id}, /mcp
+
+## 2026-12-23T16:55:00Z
+428 listings (403 repositories) on Island's published list of fake repositories that deliver malware (2026-07-20 report) publish as CRITICAL with a dated link. Exact repository only; a listing with no score stays unassessed. List in trust_gating_override.py (_ISLAND_REPOS). Undo: delete the entries, deploy, FULL apply_risk_tier_backfill --apply.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app

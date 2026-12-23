@@ -184,3 +184,7 @@ Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
 ## 2026-12-23T18:20:00Z
 version_status.py: what public advisories say about one package version and about a listing's current release (NONE_KNOWN / PAST_ONLY / CURRENT_AFFECTED / WITHDRAWN / UNKNOWN), with a rating floor that is off unless VERSION_AWARE_RATING=1 and is wired to nothing. Report-only collector tools/evidence/version_status_report.py. 41 tests in tests/test_version_status.py.
 Routes: none
+
+## 2026-12-23T18:05:00Z
+Version floors: a package listing whose current release a malicious-package record names shows CRITICAL with the dated record, through trust_gate like a reported repository. Off unless VERSION_AWARE_RATING=1 (tools/rescore/version_aware_rating.txt on the tower). One entry today (postmark-mcp on npm). tools/evidence/version_floor_refresh.py re-reads and rewrites the table.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app

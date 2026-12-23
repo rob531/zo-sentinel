@@ -409,9 +409,9 @@ def page_note(status: Mapping) -> Optional[str]:
         if r["kind"] == MALICIOUS:
             lead = f"OpenSSF malicious-packages record {r['id']}{when}"
             if vs:
-                s = f"{lead} lists version{'s' if len(vs) != 1 else ''} {_list(vs)} of {pkg} as containing malicious code."
+                s = f"{lead} lists version{'s' if len(vs) != 1 else ''} {_list(vs)} of {pkg} as compromised."
             else:
-                s = f"{lead} lists {pkg} as containing malicious code, without naming versions."
+                s = f"{lead} lists {pkg} as compromised, without naming versions."
             if cur and r["current"] is True:
                 s += f" The current release, {cur}, is among them."
             elif cur and r["current"] == WHOLE_PACKAGE:

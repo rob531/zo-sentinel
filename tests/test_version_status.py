@@ -69,7 +69,7 @@ def test_hijacked_project_with_a_clean_current_release_is_past_only_and_never_fl
     assert st["advisories"][0]["named_versions"] == ["2.4.10", "2.4.11", "2.4.12"]
     assert VS.page_note(st) == (
         "OpenSSF malicious-packages record MAL-2025-190909, published 2025-11-24, lists versions 2.4.10, 2.4.11, "
-        "2.4.12 of @postman/postman-mcp-server as containing malicious code. None of them can be installed today. "
+        "2.4.12 of @postman/postman-mcp-server as compromised. None of them can be installed today. "
         "The current release, 2.15.0, is not listed. Checked 2026-12-23.")
 
 
@@ -192,7 +192,7 @@ def test_each_sentence_speaks_for_its_own_advisory():
     st = VS.listing_status("npm", "p", "2.0.0", ["1.0.0", "2.0.0"], ["1.0.0", "1.0.1", "2.0.0"], [old, flaw])
     assert st["state"] == VS.CURRENT_AFFECTED and not st["malicious"]
     note = VS.page_note(st)
-    assert "MAL-1, published 2025-11-24, lists version 1.0.1 of p as containing malicious code." in note
+    assert "MAL-1, published 2025-11-24, lists version 1.0.1 of p as compromised." in note
     assert "Advisory GHSA-1 reports a vulnerability in p. It covers the current release, 2.0.0." in note
     assert "among them" not in note and "GHSA-1, MAL" not in note
 
@@ -201,6 +201,15 @@ def test_removed_releases_are_named_from_the_advisory():
     adv = mal("MAL-7", "zotero-mcp-server", ["0.3.1"], eco="PyPI")
     st = VS.listing_status("pypi", "zotero_mcp_server", "0.4.0", ["0.2.0", "0.4.0"], ["0.2.0", "0.4.0"], [adv])
     assert st["state"] == VS.PAST_ONLY and st["advisories"][0]["named_versions"] == ["0.3.1"]
+
+
+def test_page_sentences_never_use_the_words_listing_pages_ban():
+    for st in (VS.listing_status("npm", PM, "2.15.0", ["2.15.0"], ["2.4.11", "2.15.0"], [HIJACK]),
+               VS.listing_status("npm", PK, "1.0.18", ["1.0.18"], None, [BY_DESIGN]),
+               VS.listing_status("npm", PK, None, [], ["1.0.18"], [BY_DESIGN]),
+               VS.listing_status("npm", BB, "3.0.0", ["3.0.0"], None, [MERGED])):
+        note = VS.page_note(st).lower()
+        assert "compromised" in note and not any(w in note for w in ("malicious ", "untrusted", " unsafe"))
 
 
 def test_no_advisory_is_never_reassurance():

@@ -72,6 +72,7 @@
   .combo p,.combo-quiet{color:var(--dim);font-size:.8rem;margin:.6rem 0 0}
   @media(max-width:560px){.combo dl{grid-template-columns:1fr}}
 </style>
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Guide for agents (llms.txt)">
 </head>
 <body>
 <header>
@@ -102,6 +103,7 @@
   <p id="comboStanding" class="combo-quiet" hidden>We also look for one risky combination across your servers. A notice appears below only if we find it. No notice is not a finding: we cannot read many servers, and we do not test your setup.</p>
   <div id="combo" aria-live="polite"></div>
   <div id="results"></div>
+  <p class="sub" id="for-agents" style="font-size:.85em"><b>For agents and scripts.</b> Start at <a href="/llms.txt">/llms.txt</a>. Look servers up over MCP at <a href="/mcp"><code>/mcp</code></a> (streamable HTTP, no sign-in; tools <code>search_servers</code> and <code>get_assessment</code>), or search as JSON at <a href="/servers/search?q=filesystem&amp;limit=5"><code>/servers/search?q=&lt;name&gt;</code></a>. Each server has a page at <code>/s/&lt;server_id&gt;</code>.</p>
 </main>
 <script>
 async function tok(){try{return (window.Clerk&&window.Clerk.session)?await window.Clerk.session.getToken():null}catch(e){return null}}

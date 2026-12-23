@@ -81,6 +81,24 @@ NOT_APPLICABLE = {"package": ("auth_strength",)}
 RECOMPUTED, INCOMPLETE = "recomputed", "incomplete"
 SAME, DIFFERENT, NOT_COMPARED = "same", "different", "not_compared"
 _BOOL_FACTS = ("verified_publisher", "impersonation_flag", "named_report", "confirmed_critical_advisory")
+_RECORD_KEYS = ("id", "labels", "facts", "unrated_display", "served_tier")
+_FACT_KEYS = _BOOL_FACTS + ("axes_checked", "axes_that_apply", "kind", "has_description", "own_checks", "no_reply")
+_REPEATED_KEY = "a JSON object in this record repeats a key"
+
+
+def _no_repeats(pairs):
+    """json hook: an object that repeats a key is not read as its last value; it is marked unreadable."""
+    d = dict(pairs)
+    if len(d) != len(pairs) or _REPEATED_KEY in d.values():
+        return _REPEATED_KEY
+    return d
+
+
+def _known(obj: dict, allowed: tuple, where: str) -> None:
+    """A misspelt key must not be read as "not stated"."""
+    extra = sorted(str(k) for k in obj if k not in allowed)
+    if extra:
+        raise _Bad(f"{where} key {extra[0]!r} is not a known key")
 
 
 class _Bad(Exception):
@@ -132,15 +150,21 @@ def recompute(record, unrated_display: bool = False) -> dict:
     cannot be read comes back as "incomplete" with no tier."""
     out = {"id": None, "status": INCOMPLETE, "tier": None, "steps": [], "comparison": NOT_COMPARED}
     try:
+        if record == _REPEATED_KEY:
+            raise _Bad(_REPEATED_KEY)
         if not isinstance(record, dict):
             raise _Bad("the record is not a JSON object")
+        _known(record, _RECORD_KEYS, "record")
         out["id"] = record.get("id") if isinstance(record.get("id"), (str, int)) else None
         labels = record.get("labels")
+        if _REPEATED_KEY in (labels, record.get("facts")):
+            raise _Bad(_REPEATED_KEY)
         if not isinstance(labels, dict):
             raise _Bad("the record has no labels object")
         facts = record.get("facts", {})
         if not isinstance(facts, dict):
             raise _Bad("facts is not a JSON object")
+        _known(facts, _FACT_KEYS, "facts")
         if "unrated_display" in record:
             unrated_display = record["unrated_display"]
             if not isinstance(unrated_display, bool):
@@ -206,17 +230,17 @@ def recompute(record, unrated_display: bool = False) -> dict:
 def read_records(text: str) -> tuple:
     """(records, unreadable_line_count). A JSON list, one JSON object, or one object per line."""
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_no_repeats)
         return (data if isinstance(data, list) else [data]), 0
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     records, bad = [], 0
     for line in text.splitlines():
         if not line.strip():
             continue
         try:
-            records.append(json.loads(line))
-        except ValueError:
+            records.append(json.loads(line, object_pairs_hook=_no_repeats))
+        except (ValueError, RecursionError):
             records.append(None)   # kept, so it is counted and reported as incomplete
             bad += 1
     return records, bad

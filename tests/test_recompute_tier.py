@@ -32,10 +32,11 @@ URL_FACTS = {
 }
 OVERALLS = ("LOW", "MEDIUM", "HIGH", "CRITICAL", "high", "Critical", "UNKNOWN", "INFO", "", None,
             "garbage", " HIGH", "   ", 123, 1.5, True, ["HIGH"])
-MAINTS = ("UNKNOWN_AUTHOR", "INDIVIDUAL", "ESTABLISHED", "VERIFIED", "established", None, 7)
+MAINTS = ("UNKNOWN_AUTHOR", "INDIVIDUAL", "ESTABLISHED", "VERIFIED", "established", None, 7,
+          " ESTABLISHED", "VERIFIED ")   # the app does not trim this label, so neither may the tool
 AXIS_VALUES = {
     "auth_strength": ("UNKNOWN", "OAUTH", None),
-    "capability_breadth": ("UNKNOWN", "NARROW"),
+    "capability_breadth": (" unknown ", "NARROW"),   # trimmed and upper-cased before the compare
     "data_sensitivity": ("UNKNOWN", "INTERNAL"),
     "network_egress": ("UNKNOWN", "external"),
     "exploit_surface": ("UNKNOWN", " LIMITED ", ""),
@@ -229,3 +230,33 @@ def test_program_is_dependency_free():
     p = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, cwd="/")
     assert p.returncode == 0, p.stderr
     assert p.stdout.split("\n")[:2] == ["[]", "HIGH"]
+
+
+# ---- added in review
+
+@pytest.mark.parametrize("record", [
+    {"labels": {"overall_risk": "CRITICAL"}, "facts": {"named_reprot": True}},           # misspelt fact
+    {"labels": {"overall_risk": "HIGH"}, "facts": {"impersonation": True, "verified_publisher": True}},
+    {"labels": {"overall_risk": "HIGH"}, "unrated_dispaly": True, "facts": {"axes_checked": 0, "axes_that_apply": 6}},
+    {"labels": {"overall_risk": "HIGH"}, "served": "LOW"},
+])
+def test_misspelt_key_is_incomplete_not_silently_ignored(record):
+    r = T.recompute(record)
+    assert r["status"] == T.INCOMPLETE and r["tier"] is None and "not a known" in r["reason"]
+
+
+def test_repeated_json_key_is_incomplete_not_last_one_wins():
+    for text in ('{"labels": {"overall_risk": "CRITICAL"}, "labels": {"overall_risk": "LOW"}}',
+                 '[{"labels": {"overall_risk": "CRITICAL", "overall_risk": "LOW"}}]',
+                 '{"labels": {"overall_risk": "CRITICAL"}, "facts": {"named_report": true, "named_report": false}}'):
+        records, _ = T.read_records(text)
+        rep = T.build_report(records, False, "s", "2026-12-23")
+        assert rep["counts"]["incomplete"] == 1 and rep["counts"]["recomputed"] == 0, text
+        assert rep["results"][0]["tier"] is None
+
+
+def test_deeply_nested_input_does_not_crash():
+    for text in ("[" * 200000, '{"labels": ' * 100000, "x\n" + "[" * 200000):
+        records, bad = T.read_records(text)
+        rep = T.build_report(records, False, "s", "2026-12-23")
+        assert rep["counts"]["records"] >= 1 and rep["counts"]["recomputed"] == 0

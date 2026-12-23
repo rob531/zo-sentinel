@@ -34,6 +34,11 @@ def _run(root: Path):
     ("direct", "@router.get('/x')\nasync def bad_direct():\n    time.sleep(1)\n", None),
     ("sync_helper", "def h():\n    return requests.get('u')\n@router.get('/x')\nasync def bad_sync():\n    return h()\n", None),
     ("awaited_async_helper", "async def h():\n    return requests.post('u')\n@router.get('/x')\nasync def bad_async():\n    return await h()\n", None),
+    ("dynamic_path", "P = '/x'\n@router.get(P)\nasync def bad_dyn():\n    time.sleep(1)\n", None),
+    ("fstring_path", "@router.get(f'/a/{1}')\nasync def bad_fs():\n    time.sleep(1)\n", None),
+    ("add_api_route", "async def bad_reg():\n    time.sleep(1)\nrouter.add_api_route('/x', bad_reg)\n", None),
+    ("helper_in_try", "try:\n    def h():\n        return requests.get('u')\nexcept Exception:\n    pass\n@router.get('/x')\nasync def bad_try():\n    return h()\n", None),
+    ("gathered_async_helper", "import asyncio\nasync def h():\n    requests.get('u')\n@router.get('/x')\nasync def bad_gat():\n    return await asyncio.gather(h())\n", None),
     ("relative_import_helper", "from .logic import run\n@router.get('/x')\nasync def bad_rel():\n    return run()\n",
      {"app/logic.py": "import requests\ndef run():\n    return requests.get('u')\n"}),
 ])

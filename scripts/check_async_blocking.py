@@ -105,7 +105,7 @@ class Module:
     def __init__(self, path: str, tree):
         self.path, self.tree = path, tree
         self.al, self.rel = _imports(module_level_nodes(tree))
-        self.local = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.local = {n.name: n for n in module_level_nodes(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 class Resolver:
@@ -151,6 +151,8 @@ def blocking_in(fn, mod: Module, res: Resolver, seen: set) -> list[str]:
     al = {**mod.al, **fal}
     awaited = {id(n.value) for n in own if isinstance(n, ast.Await)}
     for n in own:
+        if isinstance(n, ast.Call) and _chain(n.func)[-1:] in (["gather"], ["create_task"], ["ensure_future"], ["wait_for"], ["shield"]):
+            awaited.update(id(x) for x in n.args)
         if isinstance(n, ast.AsyncWith):
             for it in n.items:
                 awaited.add(id(it.context_expr))
@@ -191,17 +193,22 @@ def route_paths(fn) -> list[str]:
             for k in d.keywords:
                 if k.arg == "path" and isinstance(k.value, ast.Constant):
                     p = k.value.value
-            if isinstance(p, str):
-                rt.append(p)
+            rt.append(p if isinstance(p, str) else "<dynamic>")  # non-literal path is still a route
     return rt
 
 
 def census_module(mod: Module, res: Resolver) -> tuple[int, list[dict]]:
     seen_routes, bad = 0, []
+    registered = set()
+    for c in ast.walk(mod.tree):
+        if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in ("add_api_route", "add_api_websocket_route", "add_websocket_route", "add_route"):
+            for x in list(c.args[1:2]) + [k.value for k in c.keywords if k.arg in ("endpoint", "route")]:
+                if isinstance(x, ast.Name):
+                    registered.add(x.id)
     for f in ast.walk(mod.tree):
         if not isinstance(f, ast.AsyncFunctionDef):
             continue
-        rt = route_paths(f)
+        rt = route_paths(f) or (["<add_api_route>"] if f.name in registered else [])
         if not rt:
             continue
         seen_routes += 1

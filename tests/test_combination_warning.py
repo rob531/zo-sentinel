@@ -173,7 +173,7 @@ def test_the_page_never_words_an_all_clear():
     body = page[page.index("function comboHtml"):page.index("let comboRun")]
     # Every quiet state says something, so a blank can never be read against a note as "checked, fine".
     assert "No combination notice for this config. That is not a finding." in body and ":'';" not in body.split("a.level!=='warning'")[1].split("}")[0]
-    assert 'id="comboStanding"' in page and "No notice is not a finding" in page and "hidden>" in page
+    assert 'id="comboStanding"' in page and "No notice is not a finding" in page and "Your client's own tools" in page and "hidden>" in page
     for phrase in ("no chain", "all-clear", "not completed", "Possible chain", "looks fine", "safe"):
         assert phrase.lower() not in body.lower().replace("ever an all-clear", "")
     assert "a.level!=='warning'" in body and "We could not read what" in body

@@ -109,11 +109,13 @@ def test_every_surface_shows_critical_with_the_dated_record(db, monkeypatch, on,
     monkeypatch.setenv(R.ENV_SWITCH, unrated)
     view = P.load_public_view(db, SID)
     page = P.render_page(view)
-    assert "CRITICAL · Current release listed as malicious" in page
+    assert "CRITICAL · Current release reported as compromised" in page
     assert "OpenSSF malicious-packages record MAL-2025-47604, published 26 September 2025, lists this package" in page
     assert "https://osv.dev/vulnerability/MAL-2025-47604" in page and "Read the OpenSSF malicious-packages record" in page
     assert "stood for two weeks" in page and "was High." in page
     assert "<td>Overall<" not in page and "model certainty 0" not in page and "names this repository" not in page
+    # the page's own rule (tests/test_public_pages.py): we never call a listing malicious in our own words
+    assert "malicious " not in page.lower().replace("does not mean it is malicious", "")
     p = M.assessment_payload(view)
     assert p["tier"] == "CRITICAL" and p["report"]["advisory"] == "MAL-2025-47604"
     assert p["report"]["url"] in M._assessment_text(p)
@@ -121,7 +123,7 @@ def test_every_surface_shows_critical_with_the_dated_record(db, monkeypatch, on,
 
 def test_page_is_unchanged_while_off(db, off):
     page = P.render_page(P.load_public_view(db, SID))
-    assert "HIGH" in page and "MAL-2025-47604" not in page and "listed as malicious" not in page
+    assert "HIGH" in page and "MAL-2025-47604" not in page and "reported as compromised" not in page
 
 
 # ---- the refresh: what starts a floor, what ends it, what leaves it alone ----

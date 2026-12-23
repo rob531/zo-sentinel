@@ -299,7 +299,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
 def tier_phrase(view: dict) -> str:
     if view.get("report"):
         if view["report"].get("kind") == "version_floor":
-            return "Current release listed as malicious"
+            return "Current release reported as compromised"
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
 

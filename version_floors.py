@@ -37,8 +37,8 @@ SWITCH_FILE = Path(__file__).resolve().parent / "tools" / "rescore" / "version_a
 SOURCE = "OpenSSF malicious-packages"
 RECORD_URL = "https://osv.dev/vulnerability/{id}"
 FINDINGS = {
-    VS.CURRENT_AFFECTED: "lists the current release of this package as containing malicious code",
-    VS.WITHDRAWN: "lists this package as containing malicious code, and it can no longer be installed",
+    VS.CURRENT_AFFECTED: "lists the current release of this package as compromised",
+    VS.WITHDRAWN: "lists this package as compromised, and it can no longer be installed",
 }
 
 # (ecosystem, package) -> entry. server_ids are the register's listings for that exact package link.

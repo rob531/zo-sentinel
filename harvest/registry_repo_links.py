@@ -91,7 +91,7 @@ class Register:
     """GitHub repositories in the register, findable by owner and by name."""
     def __init__(self, keys):
         self.repos, self.owner, self.name = set(), defaultdict(set), defaultdict(set)
-        for k in {k.split("//")[0] for k in keys if k.startswith("github.com/")}:
+        for k in {k.split("//")[0] for k in keys if k.split("/")[0] == "github.com"}:
             _, o, n = k.split("/")[:3]
             self.repos.add(k)
             self.owner[squash(o)].add(k)

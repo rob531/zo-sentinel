@@ -127,14 +127,16 @@ def test_page_is_unchanged_while_off(db, off):
 
 
 # ---- the refresh: what starts a floor, what ends it, what leaves it alone ----
-def _status(state, malicious=False, published=None, reason=None):
+def _status(state, malicious=False, published=None, reason=None, release="2.0.0", left=()):
     return {"state": state, "malicious": malicious, "reason": reason, "current_release_published": published,
-            "advisories": [{"id": "MAL-9", "kind": VS.MALICIOUS, "published": "2026-01-02"}]}
+            "current_release": release,
+            "advisories": [{"id": "MAL-9", "kind": VS.MALICIOUS, "published": "2026-01-02", "still_installable": list(left)}]}
 
 
 CAND = {("npm", "p"): {"advisory": "MAL-9", "server_ids": ("aa",)}}
 HELD = {("npm", "p"): {"advisory": "MAL-9", "date": "2026-01-02", "state": "CURRENT_AFFECTED", "since": "2026-01-03",
                        "checked": "2026-01-03", "server_ids": ("aa",)}}
+COOLING = {("npm", "p"): dict(HELD[("npm", "p")], clean_release="2.0.0", clean_since="2026-02-10")}
 
 
 @pytest.mark.parametrize("floors,candidates,status,want_kept,want_result", [
@@ -146,9 +148,11 @@ HELD = {("npm", "p"): {"advisory": "MAL-9", "date": "2026-01-02", "state": "CURR
     ({}, CAND, _status(VS.CURRENT_AFFECTED, False), False, "not_started"),                # a vulnerability
     (HELD, {}, _status(VS.CURRENT_AFFECTED, True), True, "kept"),
     (HELD, {}, _status(VS.UNKNOWN, reason="could_not_evaluate"), True, "held_unread"),    # a failed read ends nothing
-    (HELD, {}, _status(VS.PAST_ONLY, published="2026-02-25"), True, "held_unread"),       # clean for 4 days
-    (HELD, {}, _status(VS.PAST_ONLY, published=None), True, "held_unread"),
-    (HELD, {}, _status(VS.PAST_ONLY, published="2026-02-10"), False, "ended"),            # clean for 19 days
+    (HELD, {}, _status(VS.PAST_ONLY, published="2020-01-01"), True, "cooling_off"),       # first clean read today
+    (COOLING, {}, _status(VS.PAST_ONLY), False, "ended"),                                 # same release, clean 19 days
+    (COOLING, {}, _status(VS.PAST_ONLY, release="2.0.1"), True, "cooling_off"),           # a new release restarts it
+    (COOLING, {}, _status(VS.PAST_ONLY, left=["1.9.0"]), True, "cooling_off"),            # a bad version still installs
+    (COOLING, {}, _status(VS.UNKNOWN, reason="could_not_evaluate"), True, "held_unread"),
     (HELD, {}, _status(VS.NONE_KNOWN), False, "ended"),                                   # record withdrawn
 ])
 def test_refresh_decisions(monkeypatch, floors, candidates, status, want_kept, want_result):
@@ -159,7 +163,41 @@ def test_refresh_decisions(monkeypatch, floors, candidates, status, want_kept, w
     assert lapsed == (["aa"] if want_result == "ended" else [])
     assert VS.ENV_SWITCH not in __import__("os").environ                 # the tool never leaves the switch on
     if want_result == "held_unread":
-        assert new[("npm", "p")] == HELD[("npm", "p")]
+        assert new[("npm", "p")] == floors[("npm", "p")]
+
+
+def test_pointing_latest_at_an_old_release_does_not_end_a_floor(monkeypatch):
+    """The clock is ours: it starts the day we first read clean, never on the release's own date."""
+    monkeypatch.delenv(VS.ENV_SWITCH, raising=False)
+    refresh = _refresh_module()
+    old = _status(VS.PAST_ONLY, published="2019-01-01", release="1.0.0")
+    floors, day = dict(HELD), 0
+    for day, date in enumerate(["2026-03-01", "2026-03-08", "2026-03-14"]):
+        floors, lapsed, log = refresh.refresh(floors, {}, date, status_for=lambda *a: old)
+        assert ("npm", "p") in floors and log[0]["result"] == "cooling_off" and not lapsed
+        assert floors[("npm", "p")]["clean_since"] == "2026-03-01"
+    floors, lapsed, log = refresh.refresh(floors, {}, "2026-03-15", status_for=lambda *a: old)
+    assert floors == {} and lapsed == ["aa"] and log[0]["result"] == "ended"
+    # a bad read in the middle restarts the clock
+    floors, _, _ = refresh.refresh(dict(COOLING), {}, "2026-03-01", status_for=lambda *a: _status(VS.CURRENT_AFFECTED, True))
+    assert "clean_since" not in floors[("npm", "p")]
+
+
+def test_every_record_for_a_package_is_read_and_survives_the_rewrite():
+    refresh = _refresh_module()
+    cands = refresh.parse_candidates("npm:p=MAL-9+MAL-10@aa\n")
+    assert cands[("npm", "p")]["also"] == ("MAL-10",)
+    asked = []
+
+    def status_for(eco, pkg, ids, today):
+        asked.append(ids)
+        return _status(VS.CURRENT_AFFECTED, True)
+    new, _, _ = refresh.refresh({}, cands, "2026-03-01", status_for=status_for)
+    assert asked == [["MAL-9", "MAL-10"]] and new[("npm", "p")]["also"] == ("MAL-10",)
+    scope: dict = {}
+    exec(refresh.render({("npm", "p"): dict(COOLING[("npm", "p")], also=("MAL-10",))}, []), scope)   # noqa: S102
+    assert scope["FLOORS"][("npm", "p")]["also"] == ("MAL-10",)
+    assert scope["FLOORS"][("npm", "p")]["clean_since"] == "2026-02-10"
 
 
 def test_refresh_survives_an_unreadable_package_and_writes_a_loadable_table(monkeypatch):

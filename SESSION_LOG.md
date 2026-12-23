@@ -200,3 +200,7 @@ Routes: /api/scoring/delta, /s/{id}, /mcp
 ## 2026-12-23T19:10:00Z
 Skill file check sheet: new stop finding `two_model_reading` (two different readers must agree, with a plain reason and a quoted line; a person still reads each sheet first). Page stays off (SKILL_CHECK unset); app/skill_checks.json still empty.
 Routes: /skill/{id}
+
+## 2026-12-23T20:50:00Z
+Version rule hardening after review: the two-week cool-off is counted from the day the refresh first reads a release clean (never the release's own date), restarts on a new release, and does not end while a named version still installs; the refresh reads every record known for a package; a pinned-version lookup answers not_a_version / no_such_version instead of not_named for a range, typo or missing version, and reads "v2.4.11" as 2.4.11. Still off.
+Routes: none

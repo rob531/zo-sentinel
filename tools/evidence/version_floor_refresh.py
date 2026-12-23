@@ -4,16 +4,17 @@
     python tools/evidence/version_floor_refresh.py --write              # rewrite version_floors.py
     python tools/evidence/version_floor_refresh.py --candidates c.txt   # also consider new packages
 
-A candidate line is  ecosystem:package=ADVISORY_ID@server_id[,server_id...]  : a package whose
-exact registry link is a listing in the register, and the malicious-package record that names it.
+A candidate line is  ecosystem:package=ADVISORY_ID[+ADVISORY_ID...]@server_id[,server_id...]  : a
+package whose exact registry link is a listing in the register, and every malicious-package
+record that names it (a later record for a later release must be read too).
 Finding candidates (matching the feed against the register) is a separate step.
 
 The decision is version_status.tier_floor with the switch forced on for this process only, so the
 table is always ready and version_floors.enabled() alone decides whether anything reads it:
   * a floor starts when the current release is confirmed malicious, or the package was withdrawn
     while malicious
-  * it ends when the status reads PAST_ONLY and the clean release has stood for COOL_OFF_DAYS, or
-    the record is withdrawn
+  * it ends when this refresh has read the same current release clean for COOL_OFF_DAYS and no
+    named version can still be installed, or the record is withdrawn
   * any reading that cannot be told keeps what was there: nothing starts, nothing ends
 Reads public registries and the public OSV export. Writes only version_floors.py, and only with --write.
 """
@@ -39,13 +40,32 @@ BEGIN = "# BEGIN GENERATED (tools/evidence/version_floor_refresh.py)\n"
 END = "# END GENERATED\n"
 
 
+def _days(today: str, since: str | None) -> int | None:
+    try:
+        return (_dt.date.fromisoformat(today) - _dt.date.fromisoformat(since)).days if since else None
+    except ValueError:
+        return None
+
+
 def decide(entry: dict | None, status: dict, today: str) -> tuple:
-    """(new entry or None, what happened). entry is the existing floor, or a candidate with no `since`."""
+    """(new entry or None, what happened). entry is the existing floor, or a candidate with no `since`.
+
+    The cool-off clock is ours, not the publisher's: it starts the day this refresh first reads a
+    release clean (entry["clean_since"], for entry["clean_release"]) and restarts whenever the
+    current release changes or a read is anything but clean. It never starts before the record's
+    own date or the floor's start. A release's publish date plays no part, so pointing "latest" at
+    an old release buys nothing."""
     had = bool(entry and entry.get("since"))
-    published = status.get("current_release_published")
+    out = dict(entry or {})
     clean_days = None
-    if status.get("state") == VS.PAST_ONLY and published:
-        clean_days = (_dt.date.fromisoformat(today) - _dt.date.fromisoformat(published)).days
+    if had and status.get("state") == VS.PAST_ONLY and status.get("current_release"):
+        if out.get("clean_release") != status["current_release"] or not out.get("clean_since"):
+            out.update(clean_release=status["current_release"],
+                       clean_since=max(today, out.get("date") or "", out.get("since") or ""))
+        clean_days = _days(today, out["clean_since"])
+    elif status.get("state") != VS.UNKNOWN:              # an unreadable day neither helps nor restarts
+        out.pop("clean_release", None)
+        out.pop("clean_since", None)
     before = os.environ.get(VS.ENV_SWITCH)
     os.environ[VS.ENV_SWITCH] = "1"                       # the rule itself, whatever the site's switch says
     try:
@@ -59,12 +79,12 @@ def decide(entry: dict | None, status: dict, today: str) -> tuple:
         return None, ("ended" if had else "not_started")
     mal = [a for a in status.get("advisories") or [] if a["kind"] == VS.MALICIOUS]
     fresh = status.get("state") in (VS.CURRENT_AFFECTED, VS.WITHDRAWN) and status.get("malicious")
-    out = dict(entry or {})
     if fresh:
         first = sorted(mal, key=lambda a: a.get("published") or "9")[0]
         out.update(advisory=first["id"], date=first.get("published") or today, state=status["state"], checked=today)
     out.setdefault("since", today)
-    return out, ("kept" if had and fresh else "held_unread" if had else "started")
+    what = "kept" if had and fresh else "cooling_off" if clean_days is not None else "held_unread" if had else "started"
+    return out, what
 
 
 def render(floors: dict, lapsed: list) -> str:
@@ -74,6 +94,10 @@ def render(floors: dict, lapsed: list) -> str:
         lines += [f'    ("{eco}", "{pkg}"): {{\n',
                   f'        "advisory": "{e["advisory"]}", "date": "{e["date"]}", "state": "{e["state"]}",\n',
                   f'        "since": "{e["since"]}", "checked": "{e["checked"]}",\n',
+                  *([f'        "clean_release": "{e["clean_release"]}", "clean_since": "{e["clean_since"]}",\n']
+                    if e.get("clean_since") else []),
+                  *([f'        "also": ({"".join(repr(i).replace(chr(39), chr(34)) + ", " for i in e["also"]).rstrip()}),\n']
+                    if e.get("also") else []),
                   f'        "server_ids": ({ids}),\n', "    },\n"]
     lines += ["}\n", "# Listings whose floor ended at the last refresh: the registry sync revisits them once more.\n",
               "LAPSED_SERVER_IDS: tuple = (" + "".join(f'"{i}", ' for i in sorted(lapsed)).rstrip() + ")\n", END]
@@ -84,9 +108,11 @@ def parse_candidates(text: str) -> dict:
     out = {}
     for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
-        m = re.fullmatch(r"(npm|pypi):([^=\s]+)=([A-Za-z0-9-]+)@([0-9a-f,]+)", line)
+        m = re.fullmatch(r"(npm|pypi):([^=\s]+)=([A-Za-z0-9+-]+)@([0-9a-f,]+)", line)
         if m:
-            out[(m.group(1), m.group(2))] = {"advisory": m.group(3), "server_ids": tuple(m.group(4).split(","))}
+            ids = [i for i in m.group(3).split("+") if i]
+            out[(m.group(1), m.group(2))] = {"advisory": ids[0], "server_ids": tuple(m.group(4).split(",")),
+                                             **({"also": tuple(ids[1:])} if ids[1:] else {})}
     return out
 
 
@@ -96,8 +122,12 @@ def refresh(floors: dict, candidates: dict, today: str, status_for=REPORT.status
         entry = dict(floors.get(key) or candidates[key])
         if key in candidates:                              # a re-match may add listings, never drop them
             entry["server_ids"] = tuple(sorted({*entry.get("server_ids", ()), *candidates[key]["server_ids"]}))
+            also = tuple(sorted({*entry.get("also", ()), *candidates[key].get("also", ()),
+                                 candidates[key]["advisory"]} - {entry["advisory"]}))
+            if also:
+                entry["also"] = also                       # every record known for the package is read
         try:
-            status = status_for(key[0], key[1], [entry["advisory"]], today)
+            status = status_for(key[0], key[1], [entry["advisory"], *entry.get("also", ())], today)
         except Exception as exc:  # noqa: BLE001 -- an unreadable package keeps what it had
             status = {"state": VS.UNKNOWN, "reason": repr(exc), "advisories": []}
         kept, what = decide(entry, status, today)

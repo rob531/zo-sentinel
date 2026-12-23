@@ -56,7 +56,7 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
     jobs = []
     for job_name, runs in job_runs.items():
         total_runs = len(runs)
-        success_count = sum(1 for r in runs if r["status"] == "success")
+        success_count = sum(1 for r in runs if r["status"] == "ok")
         success_rate = success_count / total_runs if total_runs > 0 else 0.0
         durations = [r["duration_sec"] for r in runs]
         avg_duration = sum(durations) / len(durations) if durations else 0.0
@@ -127,21 +127,21 @@ if __name__ == "__main__":
     base_ts = datetime(2024, 1, 1, 0, 0, 0)
     # (job, status, start_offset_s, end_offset_s, rows_affected)
     seed = [
-        ("data_sync", "success", 1, 121, 500),
-        ("data_sync", "success", 200, 300, 600),
-        ("data_sync", "success", 400, 500, 550),
-        ("data_sync", "success", 600, 700, 480),
-        ("data_sync", "success", 800, 900, 520),
-        ("etl_batch", "success", 1000, 1600, 10000),
+        ("data_sync", "ok", 1, 121, 500),
+        ("data_sync", "ok", 200, 300, 600),
+        ("data_sync", "ok", 400, 500, 550),
+        ("data_sync", "ok", 600, 700, 480),
+        ("data_sync", "ok", 800, 900, 520),
+        ("etl_batch", "ok", 1000, 1600, 10000),
         ("etl_batch", "failed", 1700, 2400, 0),
-        ("etl_batch", "success", 2500, 3200, 12000),
+        ("etl_batch", "ok", 2500, 3200, 12000),
         ("etl_batch", "failed", 3300, 4100, 0),
-        ("etl_batch", "success", 4200, 5000, 11000),
-        ("report_gen", "success", 10, 80, 200),
+        ("etl_batch", "ok", 4200, 5000, 11000),
+        ("report_gen", "ok", 10, 80, 200),
         ("report_gen", "failed", 200, 350, 0),
-        ("report_gen", "success", 400, 510, 180),
-        ("report_gen", "success", 600, 780, 220),
-        ("report_gen", "success", 900, 1100, 190),
+        ("report_gen", "ok", 400, 510, 180),
+        ("report_gen", "ok", 600, 780, 220),
+        ("report_gen", "ok", 900, 1100, 190),
     ]
     with TestSessionLocal() as db:
         for job, status, start_s, end_s, rows_affected in seed:

@@ -267,13 +267,25 @@ _daemon() {
         fi
         return
     fi
-    if [[ "$count" -eq 0 ]]; then
+    # Self-looping supervisors (2026-12-23, graphify-kl-daily-refresh): a
+    # `bash -c 'while true; do python3 <script> ...; sleep 30; done'` start_cmd
+    # outlives a pkill of its python child and respawns it after the sleep. The
+    # old dedup killed only the children and then launched ANOTHER supervisor,
+    # so every dedup tick ADDED one (measured live: 2 -> 3 -> 4 GraphRefresh
+    # supervisors at 09:16/09:32/09:47Z, i.e. 4-5 concurrent rebuilds of one
+    # graph). Count the supervisors too, kill them FIRST, and never treat the
+    # sleep gap between iterations (child absent, supervisor alive) as "down".
+    local spat="^bash -c while true; do python[0-9.]* [^ ]*$script"
+    local scount=$(pgrep -c -f "$spat" 2>/dev/null)
+    scount=${scount:-0}
+    if [[ "$count" -eq 0 && "$scount" -eq 0 ]]; then
         log "$name down -- restarting"
         eval "nohup $start_cmd >> $LOGS/$logfile 2>&1 &"
         HEALTHY=false; ACTIONS+=("${name}_restart")
         RESTART_VERIFY+=("$pat|$name")
-    elif [[ "$count" -gt 1 ]]; then
-        log "$name duplicates ($count) -- deduplicating"
+    elif [[ "$count" -gt 1 || "$scount" -gt 1 ]]; then
+        log "$name duplicates ($count procs, $scount self-loop supervisors) -- deduplicating"
+        pkill -f "$spat" 2>/dev/null
         pkill -f "$pat" 2>/dev/null; sleep 2
         eval "nohup $start_cmd >> $LOGS/$logfile 2>&1 &"
         HEALTHY=false; ACTIONS+=("${name}_dedup")

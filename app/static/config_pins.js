@@ -40,6 +40,10 @@
  *     is not needed, "key" already matches; "access"+"token" likewise). KEYBOARD, MONKEY, PATH,
  *     PORT, NODE_ENV do not match. A ..._URL name does not match even though a URL can carry a
  *     password: that is listed in "limits".
+ *   Not guessed (the entry lands on UNREAD and the result on "incomplete"): a launch line with more
+ *     than one command (&& ; | $( ) or more than one package (--package twice, --with, -c); a flag
+ *     this file does not know followed by a plain word; "env" or "headers" that is not an object.
+ *   A git source started through a package runner with no ref or a moving ref gets the same note.
  *   The note is written only when BOTH halves are present: kind is NONE, FLOATING_TAG or RANGE on
  *     a package runner, AND at least one credential-like key name. Either half alone is silent.
  *
@@ -48,30 +52,32 @@
 (function (root) {
   'use strict';
 
+  function tbl(o) { var t = Object.create(null); Object.keys(o).forEach(function (k) { t[k] = o[k]; }); return t; }
   var KINDS = ['EXACT', 'DIGEST', 'COMMIT', 'VERSION_TAG', 'RANGE', 'FLOATING_TAG', 'NONE', 'NOT_APPLICABLE', 'UNREAD'];
-  var FLOATING = { NONE: 1, FLOATING_TAG: 1, RANGE: 1 };
-  var FIXED = { EXACT: 1, DIGEST: 1, COMMIT: 1 };
+  var FLOATING = tbl({ NONE: 1, FLOATING_TAG: 1, RANGE: 1 });
+  var FIXED = tbl({ EXACT: 1, DIGEST: 1, COMMIT: 1 });
 
-  var WRAP = { cmd: 1, sh: 1, bash: 1, zsh: 1, fish: 1, powershell: 1, pwsh: 1, env: 1, sudo: 1, arch: 1, wsl: 1, exec: 1 };
-  var NPX = { npx: 1, bunx: 1, pnpx: 1 };
-  var NPM_SUB = { pnpm: ['dlx'], yarn: ['dlx'], npm: ['exec', 'x'], bun: ['x'] };
-  var CONTAINER = { docker: 1, podman: 1, nerdctl: 1 };
-  var BOOL_FLAGS = { '-y': 1, '--yes': 1, '-q': 1, '--quiet': 1, '-i': 1, '--rm': 1, '-it': 1, '-t': 1, '-d': 1,
+  var WRAP = tbl({ cmd: 1, sh: 1, bash: 1, zsh: 1, fish: 1, powershell: 1, pwsh: 1, env: 1, sudo: 1, arch: 1, wsl: 1, exec: 1 });
+  var NPX = tbl({ npx: 1, bunx: 1, pnpx: 1 });
+  var NPM_SUB = tbl({ pnpm: ['dlx'], yarn: ['dlx'], npm: ['exec', 'x'], bun: ['x'] });
+  var CONTAINER = tbl({ docker: 1, podman: 1, nerdctl: 1 });
+  var BOOL_FLAGS = tbl({ '-y': 1, '--yes': 1, '-q': 1, '--quiet': 1, '-i': 1, '--rm': 1, '-it': 1, '-t': 1, '-d': 1,
     '--no-install': 1, '--ignore-existing': 1, '--verbose': 1, '--no-cache': 1, '--offline': 1, '--isolated': 1,
     '--refresh': 1, '-U': 1, '--upgrade': 1, '--native-tls': 1, '--no-progress': 1, '--init': 1, '--privileged': 1,
-    '--interactive': 1, '--tty': 1, '--silent': 1, '--prefer-offline': 1, '--read-only': 1, '--no': 1, '-n': 1 };
+    '--interactive': 1, '--tty': 1, '--silent': 1, '--prefer-offline': 1, '--read-only': 1, '--no': 1, '-n': 1 });
   // Flags that take the next argument as their value.
-  var VALUE_FLAGS = {
-    npm: { '-c': 1, '--call': 1, '--registry': 1, '--cache': 1, '--node-options': 1, '--prefix': 1 },
-    pypi: { '--python': 1, '-p': 1, '--with': 1, '-w': 1, '--index': 1, '--index-url': 1, '--extra-index-url': 1,
-      '--default-index': 1, '--with-editable': 1, '--constraints': 1, '--pip-args': 1, '--python-preference': 1 },
-    image: { '-e': 1, '--env': 1, '-v': 1, '--volume': 1, '-p': 1, '--publish': 1, '--name': 1, '--network': 1,
+  var VALUE_FLAGS = tbl({
+    npm: tbl({ '--registry': 1, '--cache': 1, '--node-options': 1, '--prefix': 1 }),
+    pypi: tbl({ '--python': 1, '-p': 1, '--index': 1, '--index-url': 1, '--extra-index-url': 1,
+      '--default-index': 1, '--constraints': 1, '--pip-args': 1, '--python-preference': 1 }),
+    image: tbl({ '-e': 1, '--env': 1, '-v': 1, '--volume': 1, '-p': 1, '--publish': 1, '--name': 1, '--network': 1,
       '--net': 1, '-w': 1, '--workdir': 1, '--mount': 1, '--env-file': 1, '-u': 1, '--user': 1, '--entrypoint': 1,
       '--platform': 1, '-l': 1, '--label': 1, '--add-host': 1, '--pull': 1, '-m': 1, '--memory': 1, '--cpus': 1,
-      '-h': 1, '--hostname': 1, '--cap-add': 1, '--cap-drop': 1, '--security-opt': 1, '--restart': 1, '--tmpfs': 1 }
-  };
-  var KEY_WORDS = { key: 1, apikey: 1, token: 1, secret: 1, password: 1, passwd: 1, pwd: 1, pat: 1, credential: 1,
-    credentials: 1, auth: 1, authorization: 1, bearer: 1, cookie: 1, dsn: 1, accesstoken: 1, privatekey: 1 };
+      '-h': 1, '--hostname': 1, '--cap-add': 1, '--cap-drop': 1, '--security-opt': 1, '--restart': 1, '--tmpfs': 1 })
+  });
+  var KEY_WORDS = tbl({ key: 1, apikey: 1, token: 1, secret: 1, password: 1, passwd: 1, pwd: 1, pat: 1, credential: 1,
+    credentials: 1, auth: 1, authorization: 1, bearer: 1, cookie: 1, dsn: 1, accesstoken: 1, privatekey: 1,
+    keys: 1, secrets: 1, passwords: 1, passphrase: 1, jwt: 1 });
 
   function str(x) { return typeof x === 'string' ? x : ''; }
   function base(p) { return str(p).split(/[\\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|sh|ps1)$/, ''); }
@@ -180,7 +186,7 @@
 
   /* Names of env and header keys of one entry. Values are never read. */
   function keyNames(spec, argv, eco) {
-    var names = [], seen = {};
+    var names = [], seen = Object.create(null);
     function add(n) { n = str(n).trim(); if (n && !seen[n] && /^[A-Za-z_][A-Za-z0-9_.-]{0,120}$/.test(n)) { seen[n] = 1; names.push(n); } }
     ['env', 'environment', 'headers'].forEach(function (f) {
       var o = spec[f];
@@ -197,7 +203,7 @@
   }
 
   function firstPlain(list, eco) {
-    var vf = VALUE_FLAGS[eco] || {};
+    var vf = VALUE_FLAGS[eco] || tbl({});
     for (var j = 0; j < list.length; j++) {
       var a = list[j];
       if (a === '--') { return j + 1 < list.length ? { tok: list[j + 1], at: j + 1 } : null; }
@@ -206,7 +212,7 @@
       if (vf[a]) { j++; continue; }
       var next = list[j + 1];
       if (next == null || next.charAt(0) === '-') continue;
-      if (j + 2 < list.length) j++;          // unknown "--flag value" with something after it: skip as a pair
+      return { unknown: a };                 // unknown flag, then a plain word: flag value or package? not guessed
     }
     return null;
   }
@@ -227,9 +233,15 @@
     if (spec.args != null && !Array.isArray(spec.args)) return done('UNREAD', '"args" is not a list');
     var args = (spec.args || []);
     if (args.some(function (a) { return typeof a !== 'string'; })) return done('UNREAD', '"args" holds something that is not text');
+    var badKeys = ['env', 'environment', 'headers'].filter(function (f) {
+      return spec[f] != null && (typeof spec[f] !== 'object' || Array.isArray(spec[f]));
+    });
+    if (badKeys.length) return done('UNREAD', '"' + badKeys[0] + '" is not an object: its key names were not read');
     var cmdline = str(spec.command).trim();
     if (spec.command != null && typeof spec.command !== 'string') return done('UNREAD', '"command" is not text');
-    var argv = (cmdline ? [cmdline] : []).concat(args).reduce(function (acc, a) {
+    var wholeCmd = /[\\\/]/.test(cmdline) && /^[a-z]+$/.test(base(cmdline));
+    var argv = (cmdline ? [cmdline] : []).concat(args).reduce(function (acc, a, k) {
+      if (k === 0 && cmdline && wholeCmd) return acc.concat([a]);
       return acc.concat(/\s/.test(a) && !/^[a-z]+:\/\//i.test(a) ? a.split(/\s+/).filter(Boolean) : [a]);
     }, []);
     if (!argv.length) {
@@ -286,14 +298,21 @@
     eco = out.eco = L.eco;
     rest = argv.slice(L.from);
     cmd = L.runner;
-    var named = null, hit;
+    var named = null, hit, namedCount = 0;
+    if (rest.some(function (a) { return /^(&&|\|\||;|\||&)$/.test(a) || /[;|&]$/.test(a) || /^[;|&]/.test(a) || /\$\(|`/.test(a); })) {
+      return done('UNREAD', 'the launch line holds more than one command');
+    }
     if (eco !== 'image') {
+      var extra = eco === 'npm' ? /^(-c|--call)(=|$)/ : /^(--with|-w|--with-editable|--with-requirements)(=|$)/;
+      if (rest.some(function (a) { return extra.test(a); })) return done('UNREAD', 'the launch line names more than one package or a command string');
       rest.forEach(function (a, j) {
         var m = (eco === 'npm' ? /^(--package|-p)(?:=(.+))?$/ : /^(--from|--spec)(?:=(.+))?$/).exec(a);
-        if (m && named == null) named = m[2] || rest[j + 1] || '';
+        if (m) { namedCount++; if (named == null) named = m[2] || rest[j + 1] || ''; }
       });
+      if (namedCount > 1) return done('UNREAD', 'the launch line names more than one package');
     }
     hit = named != null ? { tok: named } : firstPlain(rest, eco);
+    if (hit && hit.unknown) return done('UNREAD', 'a flag this check does not know (' + hit.unknown.slice(0, 40) + ') sits before the package or image name');
     if (!hit || !hit.tok) return done('UNREAD', 'no package or image named after ' + cmd);
     if (isGit(hit.tok)) { out.eco = 'git'; out.pin = gitPin(hit.tok); return done(); }
     if (/^[a-z]+:\/\//i.test(hit.tok)) return done('UNREAD', 'launches from an address, not a named package');
@@ -323,8 +342,10 @@
 
   /* The one note: a package runner with no fixed version that is also handed a credential-like key. */
   function floatingKeyNote(e, today) {
-    if (!e || !e.pin || (e.eco !== 'npm' && e.eco !== 'pypi')) return null;
-    if (!FLOATING[e.pin.kind] || !e.credential_key_names.length || !e.package) return null;
+    if (!e || typeof e !== 'object' || !e.pin || typeof e.pin !== 'object') return null;
+    if (e.eco !== 'npm' && e.eco !== 'pypi' && e.eco !== 'git') return null;
+    if (typeof e.runner !== 'string' || /^(docker|podman|nerdctl)\b/.test(e.runner)) return null;
+    if (!FLOATING[e.pin.kind] || !Array.isArray(e.credential_key_names) || !e.credential_key_names.length || !e.package) return null;
     var keys = e.credential_key_names.slice(0, 5), more = e.credential_key_names.length - keys.length;
     var syn = syntaxFor(e), spec = e.pin.spec ? ' ("' + e.pin.spec.replace(/^@/, '') + '")' : '';
     return {

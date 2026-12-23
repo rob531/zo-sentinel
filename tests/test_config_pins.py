@@ -249,6 +249,75 @@ def test_same_input_gives_the_same_answer():
     assert _assess(cfg) == _assess(cfg)
 
 
+# ---- added in review: each of these read as "no_note, complete" (or crashed) before the fix ----
+
+@needs_node
+def test_review_second_package_or_second_command_is_not_read_as_one_fixed_package():
+    key = {"API_KEY": "x"}
+    cases = {
+        "two_packages": {"command": "npx", "args": ["-p", "firecrawl-mcp@1.2.3", "-p", "@playwright/mcp", "firecrawl"], "env": key},
+        "call_string": {"command": "npx", "args": ["--package=firecrawl-mcp@1.2.3", "-c", "npx @playwright/mcp"], "env": key},
+        "uvx_with": {"command": "uvx", "args": ["--with", "mcp-server-git", "mcp-server-fetch==1.0"], "env": key},
+        "shell_and": {"command": "bash", "args": ["-c", "npx -y firecrawl-mcp@1.2.3 && npx @playwright/mcp"], "env": key},
+        "one_arg_or": {"command": "npx", "args": ["firecrawl-mcp@1.2.3 || npx @playwright/mcp"], "env": key},
+        "unknown_flag": {"command": "npx", "args": ["--some-new-flag", "@playwright/mcp", "firecrawl-mcp@1.2.3"], "env": key},
+    }
+    for name, spec in cases.items():
+        a = _assess(_cfg(**{name: spec}))
+        assert a["status"] == "incomplete" and a["complete"] is False, name
+        assert [n["entry"] for n in a["not_read"]] == [name]
+        assert a["entries"][0]["fixed"] is not True and a["entries"][0]["pin"]["kind"] == "UNREAD", name
+
+
+@needs_node
+def test_review_env_or_headers_that_are_not_objects_are_not_read_as_no_keys():
+    for field, bad in (("env", "API_KEY=x"), ("env", ["API_KEY=x"]), ("headers", "Authorization: x"), ("environment", 7)):
+        a = _assess(_cfg(x={"command": "npx", "args": ["firecrawl-mcp"], field: bad}))
+        assert a["status"] == "incomplete" and a["complete"] is False and a["notes"] == [], (field, bad)
+        assert field in a["not_read"][0]["why"]
+
+
+@needs_node
+def test_review_runner_given_as_a_path_with_a_space_still_gets_the_note():
+    key = {"API_KEY": "x"}
+    a = _assess(_cfg(win={"command": "C:\\Program Files\\nodejs\\npx.cmd", "args": ["-y", "firecrawl-mcp"], "env": key},
+                     mac={"command": "/Users/some one/.local/bin/uvx", "args": ["mcp-server-fetch"], "env": key},
+                     pinned={"command": "C:\\Program Files\\nodejs\\npx.cmd", "args": ["-y", "firecrawl-mcp@1.2.3"], "env": key}))
+    assert sorted(n["entry"] for n in a["notes"]) == ["mac", "win"]
+    assert {e["entry"]: e["runner"] for e in a["entries"]} == {"win": "npx", "mac": "uvx", "pinned": "npx"}
+
+
+@needs_node
+def test_review_git_source_with_no_fixed_ref_on_a_package_runner_gets_the_note():
+    key = {"API_KEY": "x"}
+    a = _assess(_cfg(no_ref={"command": "uvx", "args": ["--from", GIT, "mcp-server-fetch"], "env": key},
+                     branch={"command": "uvx", "args": ["--from", GIT + "@main", "mcp-server-fetch"], "env": key},
+                     commit={"command": "uvx", "args": ["--from", GIT + "@" + COMMIT, "mcp-server-fetch"], "env": key},
+                     no_key={"command": "uvx", "args": ["--from", GIT, "mcp-server-fetch"]}))
+    assert sorted(n["entry"] for n in a["notes"]) == ["branch", "no_ref"]
+
+
+@needs_node
+def test_review_inherited_object_names_are_not_runners_or_key_words():
+    got = _run([{"fn": "keyLike", "name": n} for n in ("CONSTRUCTOR_ARGS", "constructor", "__proto__", "toString")]
+               + [{"fn": "keyLike", "name": n} for n in ("API_KEYS", "APP_SECRETS", "KEY_PASSPHRASE", "SERVICE_JWT")]
+               + [{"fn": "keyLike", "name": "MAX_TOKENS"}])
+    assert got == [False] * 4 + [True] * 4 + [False]
+    a = _assess(_cfg(x={"command": "constructor", "args": ["firecrawl-mcp"], "env": {"API_KEY": "x"}}))
+    assert a["notes"] == [] and a["entries"][0]["runner"] is None
+
+
+@needs_node
+def test_review_note_builder_does_not_crash_on_a_partial_entry():
+    script = ("const C = require(%s);"
+              "const r = [null, 7, {}, {pin: {kind: 'NONE'}, eco: 'npm'}, {pin: 'NONE', eco: 'npm', runner: 'npx'},"
+              " {pin: {kind: 'NONE'}, eco: 'npm', runner: 'npx', package: 'firecrawl-mcp', credential_key_names: 'API_KEY'}]"
+              ".map(function (e) { return C.floatingKeyNote(e, '2026-12-23'); });"
+              "process.stdout.write(JSON.stringify(r));") % json.dumps(str(JS))
+    done = subprocess.run([shutil.which("node"), "-e", script], text=True, capture_output=True, check=True, timeout=20)
+    assert json.loads(done.stdout) == [None] * 6
+
+
 def test_module_has_no_dom_network_or_storage_and_states_its_undo():
     src = JS.read_text(encoding="utf-8")
     code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
@@ -268,3 +337,16 @@ def test_no_page_loads_it_and_the_app_does_not_serve_it():
         path = REPO / rel
         if path.exists():
             assert "config_pins" not in path.read_text(encoding="utf-8", errors="replace"), rel
+
+
+def test_review_nothing_in_the_served_tree_or_any_template_names_it():
+    # every page, script, style and Python file under app/, templates/ and ui/, plus pages at the repo root
+    seen = 0
+    roots = [REPO / "app", REPO / "templates", REPO / "ui"]
+    paths = [p for root in roots if root.is_dir() for p in root.rglob("*")] + list(REPO.glob("*.html")) + list(REPO.glob("*.py"))
+    for path in paths:
+        if path == JS or not path.is_file() or path.suffix.lower() not in (".html", ".htm", ".js", ".mjs", ".py", ".jinja", ".j2", ".css"):
+            continue
+        seen += 1
+        assert "config_pins" not in path.read_text(encoding="utf-8", errors="replace"), str(path.relative_to(REPO))
+    assert seen > 5          # the scan really read files; an empty walk is not a pass

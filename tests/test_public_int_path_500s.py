@@ -33,6 +33,7 @@ from app.models import McpScoreDispute, McpServerRegistry  # noqa: E402
 import dispute_detail_api  # noqa: E402
 
 INT32_MAX = 2**31 - 1
+INT32_MIN = -(2**31)
 
 
 def _client() -> TestClient:
@@ -64,9 +65,9 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
-def test_dispute_id_above_int32_is_422_not_sql():
+def test_dispute_id_outside_int32_is_422_not_sql():
     c = _client()
-    for bad in (INT32_MAX + 1, 2**63, 2**63 - 1):
+    for bad in (INT32_MAX + 1, 2**63, 2**63 - 1, INT32_MIN - 1, -(2**63), -(2**63) - 1):
         for suffix in ("", "/axes"):
             r = c.get(f"/disputes/{bad}{suffix}")
             assert r.status_code == 422, (bad, suffix, r.status_code, r.text)
@@ -80,6 +81,9 @@ def test_dispute_valid_ids_unchanged():
     assert c.get(f"/disputes/{INT32_MAX}").status_code == 404
     assert c.get(f"/disputes/{INT32_MAX}/axes").status_code == 404
     assert c.get("/disputes/0").status_code == 404
+    assert c.get("/disputes/-1").status_code == 404
+    assert c.get(f"/disputes/{INT32_MIN}").status_code == 404
+    assert c.get(f"/disputes/{INT32_MIN}/axes").status_code == 404
 
 
 def test_scorecard_route_unregistered_and_twin_vetoed():

@@ -133,6 +133,21 @@ def _parse_cursor(after: Optional[str]):
         raise bad
     return bucket, key
 
+# Every alternative of served_tier.HELD_BACK_RE contains one of these ASCII needles
+# (payments? / commerce / x402 / ap2 / ucp), and none contains s, k or i, the letters
+# Python's re.I folds to non-ASCII; so any text held_back() matches, this matches too.
+_POOL_NEEDLES = ("payment", "commerce", "x402", "ap2", "ucp")
+
+
+def _pool_sql():
+    """SQL superset of served_tier.held_back over the same text (name, description, url
+    joined by single spaces), so a pattern that spans two fields is still caught."""
+    text = (func.coalesce(McpServerRegistry.name, "") + " "
+            + func.coalesce(McpServerRegistry.description, "") + " "
+            + func.coalesce(McpServerRegistry.url, ""))
+    return or_(*(text.ilike(f"%{n}%") for n in _POOL_NEEDLES))
+
+
 def _shown_tiers(db_session, servers) -> dict:
     """server_id -> the tier its public page shows.
 
@@ -242,6 +257,18 @@ def search_servers(
                     if fixed is None else (true() if fixed else false()))
         unassessed = (or_(McpServerRegistry.risk_tier.is_(None), ~assessed)
                       if fixed is None else (false() if fixed else true()))
+        # Held-back rows are ranked by the tier they SHOW, not the one stored (r11-63).
+        # A held-back agent-payments server keeps its stored (over-rated) tier while its
+        # page shows none, so ranked by the stored tier it sat among the verdicts, ahead
+        # of every unassessed row: its place on the page said "this hidden server has a
+        # stored verdict". Without ?risk_tier=, a row the pool pattern can match and that
+        # shows no verdict is placed in the unassessed read instead; the pool flag comes
+        # back from SQL so the two reads partition the rows exactly (no row is lost or
+        # shown twice). With ?risk_tier= a hidden row never matches, so nothing moves.
+        move = fixed is None
+        pool = (_pool_sql() if move else false()).label("pool")
+        stored_a = (assessed if move else false()).label("stored_a")
+        tail_scope = or_(unassessed, and_(assessed, _pool_sql())) if move else unassessed
         #
         # Paging (r11-45): ?after= resumes strictly after the cursor row in that same
         # order, and each read takes one row more than the page so the page knows
@@ -257,21 +284,34 @@ def search_servers(
                 head = query.filter(assessed)
                 if cur is not None:
                     head = head.filter(sid > cur[1])
-                first = head.order_by(sid).limit(batch_size).all()
+                first = head.add_columns(pool).order_by(sid).limit(batch_size).all()
             else:
                 first = []
             rest = []
             if len(first) < batch_size:
-                tail = query.filter(unassessed)
+                tail = query.filter(tail_scope)
                 if first:
                     # A row whose tier flips between the two reads is excluded in SQL,
                     # before LIMIT: deduped afterwards it cost a slot, so a short read
                     # looked exhausted and cut every later row (Argon, r11-45 v1).
-                    tail = tail.filter(~sid.in_([s.server_id for s in first]))
+                    # A pool row is not excluded: the tail is where it is shown when
+                    # it shows no verdict, and the emit rule below skips it otherwise.
+                    tail = tail.filter(~sid.in_([s.server_id for s, p in first if not p]))
                 if cur is not None and cur[0] == "u":
                     tail = tail.filter(sid > cur[1])
-                rest = tail.order_by(sid).limit(batch_size - len(first)).all()
-            return [("a", s) for s in first] + [("u", s) for s in rest]
+                rest = (tail.add_columns(pool, stored_a).order_by(sid)
+                        .limit(batch_size - len(first)).all())
+            return ([("a", s, bool(p), True) for s, p in first]
+                    + [("u", s, bool(p), bool(a)) for s, p, a in rest])
+
+        def shown_here(b, is_pool, is_stored_a, shown):
+            """True when this read is the row's place in the (shown bucket, id) order."""
+            if not move or not is_pool:
+                return True          # stored bucket == placement, as before
+            verdict = isinstance(shown, str) and shown in TIERS
+            if b == "a":
+                return verdict       # a pool row showing no verdict is placed in the tail
+            return not verdict if is_stored_a else True
 
         # With ?risk_tier= a row whose shown tier differs from its stored one is
         # dropped below; a hidden tier must not be inferable from which rows the
@@ -283,10 +323,11 @@ def search_servers(
         exhausted = False
         for _ in range(_MAX_READ_ROUNDS):
             batch = read_after(cur)
-            tiers.update(_shown_tiers(db_session, [s for _, s in batch]))
-            for b, s in batch:
+            tiers.update(_shown_tiers(db_session, [r[1] for r in batch]))
+            for b, s, is_pool, is_stored_a in batch:
                 if s.server_id not in kept_ids and (
-                        not risk_tier or tiers[s.server_id] == risk_tier):
+                        not risk_tier or tiers[s.server_id] == risk_tier) and shown_here(
+                            b, is_pool, is_stored_a, tiers[s.server_id]):
                     kept.append((b, s))
                     kept_ids.add(s.server_id)
             if batch:

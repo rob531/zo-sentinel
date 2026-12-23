@@ -117,3 +117,30 @@ def test_short_list_exits_red_and_says_why(tmp_path, capsys):
     p.write_text("{}\n")
     assert ori.main(["--from", str(p), "--status-out", str(tmp_path / "s.jsonl")]) == 1
     assert "ShortList" in (tmp_path / "s.jsonl").read_text()
+
+
+def kept(entries, remotes=()):
+    new, _ = ori.choose_new([r for r in map(ori.to_row, entries) if r], [])
+    got, why = ori.hold_back(new, remotes)
+    return sorted(r["name"] for r in got), why
+
+
+def test_entries_that_name_no_repository_are_held_back():
+    got, why = kept([entry("com.acme/hosted", remote="https://tools.acme.io/mcp"), entry("b/pkg", npm="b-weather-mcp"),
+                     entry("io.github.acme/bare"), entry("c/repo", repo="https://github.com/c/repo")])
+    assert got == ["c/repo"] and why == {"no_repository": 3, "endpoint_held": 0}
+
+
+def test_repo_entry_whose_endpoint_is_already_held_is_held_back():
+    r = entry("io.github.acme/b", repo="https://github.com/acme/b", remote="https://tools.acme.io/mcp/")
+    assert kept([r])[0] == ["io.github.acme/b"]
+    assert kept([r], ["https://TOOLS.acme.io/mcp"]) == ([], {"no_repository": 0, "endpoint_held": 1})
+    assert kept([r], ["https://tools.acme.io/mcp?tools=a"])[0] == ["io.github.acme/b"]
+
+
+def test_template_endpoints_and_forks_are_not_held_back():
+    t = entry("io.github.acme/t", repo="https://github.com/acme/t", remote="https://{host}/mcp")
+    assert kept([t], ["https://{host}/mcp"])[0] == ["io.github.acme/t"]
+    # A foreign-scope package names its repository; the identity rules already keep it apart.
+    fork = entry("io.github.me/f", repo="https://github.com/orig/f", npm="@me/f-mcp")
+    assert kept([fork])[0] == ["io.github.me/f"]

@@ -10,6 +10,14 @@ counted and skipped. The decision is made on complete groups (every registry ent
 and every stored listing that share a base key), because two entries in one repo are
 two servers only when seen together.
 
+What it holds back (counted, never inserted, see hold_back()):
+  no_repository  the entry names no repository, only an endpoint, a package or nothing.
+                 The same server's GitHub row then has a different base key, so the
+                 identity rules cannot see that both are one server and it would show
+                 two ratings. Held until such entries can be linked to a repository.
+  endpoint_held  it names a repository we do not hold, but its endpoint belongs to a
+                 stored listing: a renamed or second repository of one server.
+
 Rows are inserted 'unassessed' with ON CONFLICT DO NOTHING. Nothing is updated or
 deleted. Undo one run: DELETE ... WHERE metadata::jsonb->>'harvest_run' = '<run id>'.
 
@@ -27,6 +35,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -158,6 +167,29 @@ def choose_new(rows, stored, current=None):
     return [by_id[i] for i in new.values()], counts
 
 
+def norm_remote(u):
+    """Comparable form of an endpoint (query kept), or None for a template or docs host."""
+    if not isinstance(u, str) or not re.match(r"\s*https?://", u, re.I):
+        return None
+    s = re.sub(r"^www\.", "", re.sub(r"^https?://", "", u.strip().lower())).rstrip("/")
+    return None if "{" in s or "<" in s or re.match(r"(example\.|localhost|127\.|0\.0\.0\.0)", s) else s
+
+
+def hold_back(new, held_remotes=()):
+    """(rows safe to add, counts by reason)."""
+    known = {norm_remote(u) for u in held_remotes} - {None}
+    keep, why = [], {"no_repository": 0, "endpoint_held": 0}
+    for r in new:
+        item = listing(r)
+        if not (item.repo or item.claimed_repo):
+            why["no_repository"] += 1
+        elif known & {norm_remote(u) for u in r["meta"]["remotes"]}:
+            why["endpoint_held"] += 1
+        else:
+            keep.append(r)
+    return keep, why
+
+
 def pick(new, days, max_new, now):
     """Newest first, inside the date window (days=None: no window)."""
     floor = datetime.min.replace(tzinfo=timezone.utc)
@@ -185,6 +217,21 @@ def stored_listings(con, keys, ids):
         cur.execute(sql)
         out.update({r[0]: parse_listing(*r) for r in cur})
     return list(out.values())
+
+
+def held_remotes(con):
+    """Endpoints named by stored directory listings. This lane's own rows are left out:
+    they are in the list being read, and several servers may share one endpoint there."""
+    cur = con.cursor()
+    cur.execute("SELECT url, metadata::jsonb->'remotes' FROM mcp_server_registry "
+                "WHERE registry_source NOT IN ('github', 'npm', 'npm_official', 'pypi', 'candidate_promoter') "
+                "AND metadata LIKE '%%\"remotes\": [%%' AND metadata NOT LIKE %s", (f'%"harvest_lane": "{LANE}"%',))
+    out = []
+    for url, remotes in cur:
+        out.append(url)
+        for x in remotes if isinstance(remotes, list) else []:
+            out.append(x if isinstance(x, str) else (x.get("url") or x.get("url_direct")) if isinstance(x, dict) else None)
+    return out
 
 
 def pending_identities(con):
@@ -256,6 +303,10 @@ def main(argv=None):
         stored = stored_listings(con, keys, [r["server_id"] for r in rows])
         con.rollback()
         new, counts = choose_new(rows, stored)
+        known = held_remotes(con)
+        con.rollback()
+        new, why = hold_back(new, known)
+        counts.update(new=len(new), held_back=why)
         batch, due = pick(new, None if a.backlog else a.days, max_new, now)
         out.update(counts, due=due, to_insert=len(batch), left_for_later=due - len(batch))
         if a.apply and batch:

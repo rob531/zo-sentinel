@@ -188,6 +188,9 @@ def _html_chunks(text, line_offset=0):
             [(ln + line_offset, c) for ln, c in p.danger])
 
 
+_HEADER_POLICY_RE = re.compile(r"\b(?:default|script|style|img|font|connect|frame|object|base|form)-(?:src|uri|action|ancestors)\s+['\"*a-z]")
+
+
 def _looks_like_prose(s):
     s = s.strip()
     if len(s) < 12 or " " not in s:
@@ -195,8 +198,8 @@ def _looks_like_prose(s):
     words = re.findall(r"[A-Za-z][A-Za-z'’-]+", s)
     if len(words) < 3:
         return False
-    if _SQL_RE.match(s):
-        return False
+    if _SQL_RE.match(s) or _HEADER_POLICY_RE.search(s):
+        return False  # a query or a response-header policy value is not a sentence a reader sees
     lettery = sum(ch.isalpha() or ch.isspace() for ch in s)
     return lettery / len(s) >= 0.6
 

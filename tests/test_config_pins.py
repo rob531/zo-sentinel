@@ -350,3 +350,25 @@ def test_review_nothing_in_the_served_tree_or_any_template_names_it():
         seen += 1
         assert "config_pins" not in path.read_text(encoding="utf-8", errors="replace"), str(path.relative_to(REPO))
     assert seen > 5          # the scan really read files; an empty walk is not a pass
+
+
+# --- first real-data run, 2026-12-23: `uv run --with NAME python -m mod` read as a local project ---
+
+@needs_node
+def test_first_run_uv_run_with_is_a_fetched_package_not_a_local_project():
+    def spec(*args, **env):
+        return {"type": "stdio", "command": "uv", "args": list(args), "env": env}
+    out = _run([
+        {"fn": "readEntry", "name": "a", "spec": spec("run", "--with", "example-pkg[extra]", "python", "-m", "example.serve")},
+        {"fn": "readEntry", "name": "b", "spec": spec("run", "--with", "example-pkg==1.2.3", "python", "-m", "example.serve")},
+        {"fn": "readEntry", "name": "c", "spec": spec("run", "--with", "example-pkg", "--with", "other-pkg", "python")},
+        {"fn": "readEntry", "name": "d", "spec": spec("run", "--with-requirements", "reqs.txt", "python")},
+        {"fn": "readEntry", "name": "e", "spec": spec("run", "server.py")},
+    ])
+    assert (out[0]["pin"]["kind"], out[0]["package"], out[0]["fixed"]) == ("NONE", "example-pkg", False)
+    assert (out[1]["pin"]["kind"], out[1]["fixed"]) == ("EXACT", True)
+    assert out[2]["pin"]["kind"] == "UNREAD" and out[3]["pin"]["kind"] == "UNREAD"
+    assert out[4]["pin"]["kind"] == "NOT_APPLICABLE"          # a plain project run stays as it was
+    rep = _assess(_cfg(g=spec("run", "--with", "example-pkg", "python", "-m", "m", EXAMPLE_API_KEY="x")))
+    assert rep["status"] == "notes" and rep["notes"][0]["package"] == "example-pkg"
+    assert "x.y.z" not in rep["notes"][0]["text"]

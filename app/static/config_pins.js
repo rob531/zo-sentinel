@@ -268,6 +268,10 @@
       if (c === 'uv') {
         var t = argv.indexOf('tool', k + 1);
         if (t >= 0 && argv[t + 1] === 'run') return { runner: 'uv tool run', eco: 'pypi', from: t + 2 };
+        // "uv run --with NAME program": the program is local, but --with fetches a package by name.
+        if (argv.slice(k + 1).some(function (a) { return /^(--with|-w|--with-editable|--with-requirements)(=|$)/.test(a); })) {
+          return { runner: 'uv run --with', eco: 'pypi', from: k + 1, withRun: true };
+        }
         return { runner: 'uv', eco: null, local: true };
       }
       if (c === 'pipx') return argv[k + 1] === 'run' ? { runner: 'pipx run', eco: 'pypi', from: k + 2 } : { runner: 'pipx', eco: null, local: true };
@@ -302,6 +306,19 @@
     if (rest.some(function (a) { return /^(&&|\|\||;|\||&)$/.test(a) || /[;|&]$/.test(a) || /^[;|&]/.test(a) || /\$\(|`/.test(a); })) {
       return done('UNREAD', 'the launch line holds more than one command');
     }
+    if (L.withRun) {
+      var withs = [], other = false;
+      rest.forEach(function (a, j) {
+        var w = /^(--with|-w)(?:=(.+))?$/.exec(a);
+        if (w) withs.push(w[2] || rest[j + 1] || '');
+        if (/^(--with-editable|--with-requirements)(=|$)/.test(a)) other = true;
+      });
+      if (other || withs.length !== 1 || !withs[0] || /,/.test(withs[0])) return done('UNREAD', 'the launch line names more than one package, or a requirements file that was not read');
+      if (isGit(withs[0])) { out.eco = 'git'; out.pin = gitPin(withs[0]); return done(); }
+      if (/^[a-z]+:\/\//i.test(withs[0]) || isPath(withs[0])) return done('UNREAD', 'the added package is an address or a path, not a named package');
+      out.pin = parsePin(withs[0], eco);
+      return done();
+    }
     if (eco !== 'image') {
       var extra = eco === 'npm' ? /^(-c|--call)(=|$)/ : /^(--with|-w|--with-editable|--with-requirements)(=|$)/;
       if (rest.some(function (a) { return extra.test(a); })) return done('UNREAD', 'the launch line names more than one package or a command string');
@@ -334,6 +351,7 @@
 
   function syntaxFor(e) {
     if (e.eco === 'npm') return e.package + '@x.y.z';
+    if (e.runner === 'uv run --with') return null;   // --with takes a requirement; its exact-pin spelling was not checked at source
     if (e.eco === 'pypi' && /^uv/.test(e.runner)) return e.package + '@x.y.z';
     return null;                              // no example where we have not checked the runner's own documentation
   }

@@ -83,6 +83,16 @@ def test_unknown_source_is_still_empty(client, typed):
     assert _ids(client.get("/servers/search", params={"registry_source": typed})) == []
 
 
+def test_blank_source_is_no_filter(client):
+    assert _ids(client.get("/servers/search", params={"registry_source": "  "})) == ["a", "b", "c", "d", "e"]
+
+
+@pytest.mark.parametrize("typed", [" _ ", " % ", "\t%\t"])
+def test_padded_wildcards_stay_literal(client, typed):
+    # Trimmed before _like_literal: a padded % or _ still matches only itself (r11-28).
+    assert _ids(client.get("/servers/search", params={"q": typed})) == []
+
+
 def test_fold_units():
     assert sapi._folded_text(None) is None and sapi._folded_text("  ") is None
     assert sapi._folded_text(" a b ") == "a b"

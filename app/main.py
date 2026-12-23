@@ -167,7 +167,8 @@ app.add_middleware(RejectNulMiddleware)
 
 # Unauthenticated routes that parse a request body, and the most each may read
 # (r11-82). Exact paths only; longest-prefix logic would let a new route inherit
-# a cap by accident. /api/funnel and /api/csp-report cap inside their handlers.
+# a small cap by accident. Any path not listed gets _BODY_CAP_DEFAULT below
+# (r11-84). /api/funnel and /api/csp-report cap inside their handlers.
 _BODY_CAPS = {
     "/mcp": 65536,              # JSON-RPC; a 20-message batch is a few KB
     "/auth/register": 16384,

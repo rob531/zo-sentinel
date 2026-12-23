@@ -201,6 +201,7 @@ class Verdict(BaseModel):
     axes: Dict[str, AxisScore]
     model_overall_risk: Optional[str] = None       # raw model overall_risk label
     published_overall_risk: Optional[str] = None    # after trust_gating_override (capped)
+    report: Optional[dict] = None                    # published malware report naming this exact repository
     trusted_override: bool = False                   # trust_gate applied an override
     override_reason: Optional[str] = None           # basis string when override applied
     trusted: bool = False
@@ -353,6 +354,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         trust_basis=trust_basis,
         masquerade_flag=masquerade_flag,
         display_label=gate.get("display_label", "Automated heuristic assessment"),
+        report=gate.get("report"),
     )
 
 

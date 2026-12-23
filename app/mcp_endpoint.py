@@ -108,7 +108,7 @@ def assessment_payload(view: dict) -> dict:
     else:
         base.update(
             status="assessed", tier=view["tier"],
-            summary=P.TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed")),
+            summary=P.tier_phrase(view),
             evidence=(round(view["evidence"], 2) if view["evidence"] is not None else None),
             # Same number under its right name. `evidence` stays for clients that already read it.
             model_certainty=(round(view["evidence"], 2) if view["evidence"] is not None else None),
@@ -123,6 +123,8 @@ def assessment_payload(view: dict) -> dict:
         if view.get("axis_evidence"):
             base["axis_sources"] = {P.AXIS_TITLES[a]: e for a, e in view["axis_evidence"].items()
                                     if a in P.AXIS_TITLES}
+        if view.get("report"):
+            base.update(note=P.report_note(view), report=dict(view["report"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
     purpose = P._stated_purpose(sid, view["name"], view.get("description"))
@@ -136,6 +138,8 @@ def _assessment_text(p: dict) -> str:
     if p["status"] == "assessed":
         ev = f", model certainty {p['model_certainty']:.2f}" if p.get("model_certainty") is not None else ""
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
+        if p.get("report"):
+            lines.append(f"{p['note']} Report: {p['report']['url']}")
         lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
         lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"
                      + (" (may be out of date)" if p.get("stale") else ""))

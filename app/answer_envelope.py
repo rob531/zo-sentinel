@@ -117,7 +117,7 @@ _NOT_READ_WORDS = {
 PROBLEMS = ("answer_not_a_mapping", "status_not_recognised", "basis_not_recognised",
             "basis_does_not_fit_status", "as_of_missing_or_unreadable", "as_of_has_no_timezone",
             "as_of_is_in_the_future", "now_missing_or_unreadable", "not_read_item_not_recognised",
-            "dispute_url_not_usable", "lifetime_not_usable")
+            "dispute_url_not_usable", "lifetime_not_usable", "input_not_usable")
 
 _CLOCK_SKEW = timedelta(minutes=5)
 _URL_OK = re.compile(r"^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$")
@@ -134,11 +134,16 @@ def _instant(value: Any) -> tuple[Optional[datetime], Optional[str]]:
         return None, "missing"
     if value.tzinfo is None or value.utcoffset() is None:
         return None, "naive"
-    return value.astimezone(timezone.utc).replace(microsecond=0), None
+    try:
+        return value.astimezone(timezone.utc).replace(microsecond=0), None
+    except (OverflowError, ValueError):      # at the edge of the calendar: not a usable instant
+        return None, "missing"
 
 
 def _iso(ts: Optional[datetime]) -> Optional[str]:
-    return ts.strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
+    if not ts:
+        return None
+    return f"{ts.year:04d}-{ts.month:02d}-{ts.day:02d}T{ts.hour:02d}:{ts.minute:02d}:{ts.second:02d}Z"
 
 
 def usable_dispute_url(url: Any) -> bool:
@@ -148,6 +153,7 @@ def usable_dispute_url(url: Any) -> bool:
     try:
         parts = urlsplit(url)
         host = parts.hostname
+        parts.port                           # raises ValueError on a port that is not a number in range
     except ValueError:
         return False
     if parts.scheme not in ("https", "http") or not host:
@@ -178,10 +184,29 @@ def sentence(status: str, basis: Optional[str], as_of: Optional[str], valid_unti
             f"not read: {unread}; {due}. Automated estimate, not a finding of fault or of its absence.")
 
 
-def envelope(answer: Any, *, status: Any, basis: Any, as_of: Any, now: Any, dispute_url: Any,
-             not_read: Iterable[Any] = (), disputed: bool = False,
-             lifetime_days: Optional[Mapping[str, Optional[int]]] = None) -> dict:
+def envelope(answer: Any, *, status: Any = None, basis: Any = None, as_of: Any = None, now: Any = None,
+             dispute_url: Any = None, not_read: Any = (), disputed: Any = False,
+             lifetime_days: Any = None) -> dict:
     """Return the envelope around `answer`. Never raises on bad input: it returns INCOMPLETE instead.
+
+    Anything the checks in _envelope do not foresee (an answer that cannot be copied, an input object
+    that raises when read) also lands on INCOMPLETE, with the problem "input_not_usable".
+    """
+    try:
+        return _envelope(answer, status=status, basis=basis, as_of=as_of, now=now, dispute_url=dispute_url,
+                         not_read=not_read, disputed=disputed, lifetime_days=lifetime_days)
+    except Exception:  # noqa: BLE001 - the contract is "never raises"; the reason is named, not hidden
+        return {"envelope_version": ENVELOPE_VERSION, "label_kind": LABEL_KIND, "dispute_url": None,
+                "disputed": False, "status": INCOMPLETE, "in_date": False, "as_of": None,
+                "valid_until": None, "lapses_by_timeout": True, "max_cache_seconds": 0, "basis": None,
+                "what_was_not_read": list(NOT_READ), "problems": ["input_not_usable"],
+                "sentence": sentence(INCOMPLETE, None, None, None, ()), "answer": None}
+
+
+def _envelope(answer: Any, *, status: Any, basis: Any, as_of: Any, now: Any, dispute_url: Any,
+              not_read: Iterable[Any] = (), disputed: bool = False,
+              lifetime_days: Optional[Mapping[str, Optional[int]]] = None) -> dict:
+    """The checks behind envelope().
 
     answer        a mapping the caller built; carried unchanged under "answer" (deep copy)
     status        one of CALLER_STATUSES
@@ -216,7 +241,7 @@ def envelope(answer: Any, *, status: Any, basis: Any, as_of: Any, now: Any, disp
     as_of_ts, err = _instant(as_of)
     if err:
         bad("as_of_has_no_timezone" if err == "naive" else "as_of_missing_or_unreadable")
-    if as_of_ts and now_ts and as_of_ts > now_ts + _CLOCK_SKEW:
+    if as_of_ts and now_ts and as_of_ts - now_ts > _CLOCK_SKEW:
         bad("as_of_is_in_the_future")
 
     if isinstance(not_read, (str, bytes)) or not isinstance(not_read, Iterable):
@@ -246,7 +271,10 @@ def envelope(answer: Any, *, status: Any, basis: Any, as_of: Any, now: Any, disp
         elif isinstance(days, bool) or not isinstance(days, int) or days <= 0:
             bad("lifetime_not_usable")
         elif as_of_ts:
-            valid_until_ts = as_of_ts + timedelta(days=days)
+            try:
+                valid_until_ts = as_of_ts + timedelta(days=days)
+            except OverflowError:
+                bad("lifetime_not_usable")
 
     link_ok = usable_dispute_url(dispute_url)
     if not link_ok:

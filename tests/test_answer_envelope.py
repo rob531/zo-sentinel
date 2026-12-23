@@ -252,3 +252,72 @@ def test_module_imports_only_the_standard_library_and_nothing_imports_it():
     for path in (root / "app").rglob("*.py"):
         if path.name != "answer_envelope.py":
             assert "answer_envelope" not in path.read_text(encoding="utf-8", errors="replace"), path
+
+
+# ---- review additions: inputs that used to raise, or to pass when they should not ---------------
+
+class _Raises(dict):
+    def get(self, *a):
+        raise RuntimeError("boom")
+
+
+class _NoHash(str):
+    def __hash__(self):
+        raise TypeError("no hash")
+
+
+def _raising_items():
+    yield "package_code"
+    raise RuntimeError("boom")
+
+
+def _deep():
+    top = cur = {}
+    for _ in range(5000):
+        cur["x"] = {}
+        cur = cur["x"]
+    return top
+
+
+EDGE = datetime.max.replace(tzinfo=timezone.utc)
+RAISED = [
+    (dict(answer=_deep()), "input_not_usable"),
+    (dict(answer={"lock": __import__("threading").Lock()}), "input_not_usable"),
+    (dict(status=_NoHash("RATED")), "input_not_usable"),
+    (dict(not_read=_raising_items()), "input_not_usable"),
+    (dict(lifetime_days=_Raises()), "input_not_usable"),
+    (dict(lifetime_days={E.BASIS_PUBLIC_LISTING: 10 ** 12}), "lifetime_not_usable"),
+    (dict(lifetime_days={E.BASIS_PUBLIC_LISTING: 3_000_000}), "lifetime_not_usable"),
+    (dict(as_of=EDGE), "as_of_is_in_the_future"),
+    (dict(as_of=datetime.max.replace(tzinfo=timezone(timedelta(hours=-14)))), "as_of_missing_or_unreadable"),
+    (dict(as_of=datetime.min.replace(tzinfo=timezone(timedelta(hours=14)))), "as_of_missing_or_unreadable"),
+    (dict(now=datetime.min.replace(tzinfo=timezone(timedelta(hours=14)))), "now_missing_or_unreadable"),
+    (dict(dispute_url="https://register.example:99999/dispute"), "dispute_url_not_usable"),
+    (dict(dispute_url="https://register.example:abc/dispute"), "dispute_url_not_usable"),
+]
+
+
+@pytest.mark.parametrize("change,code", RAISED)
+def test_input_that_used_to_raise_or_slip_through_is_incomplete(change, code):
+    e = _env(**change)
+    assert set(e) == KEYS
+    assert e["status"] == "INCOMPLETE" and code in e["problems"]
+    assert e["answer"] is None and e["in_date"] is False and e["max_cache_seconds"] == 0
+    assert set(e["problems"]) <= set(E.PROBLEMS)
+    json.dumps(e)
+
+
+def test_clock_at_the_edge_of_the_calendar_expires_instead_of_raising():
+    e = _env(now=EDGE)
+    assert e["status"] == "EXPIRED" and e["answer"] is None
+
+
+def test_missing_arguments_are_incomplete_not_a_type_error():
+    e = E.envelope(ANSWER)
+    assert e["status"] == "INCOMPLETE" and e["answer"] is None and len(e["problems"]) >= 4
+
+
+def test_early_years_keep_four_digits():
+    e = _env(as_of="0001-01-01T00:00:00+00:00")
+    assert e["status"] == "EXPIRED" and e["as_of"] == "0001-01-01T00:00:00Z"
+    assert e["valid_until"] == "0001-01-31T00:00:00Z" and "last checked 0001-01-01" in e["sentence"]

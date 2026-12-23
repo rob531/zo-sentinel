@@ -112,3 +112,5 @@ def test_refresh_rules():
                          {"current": "1.0.18", "published": ["1.0.18"]})[0] is None
     assert R.build_entry(recs, {"current": None, "published": []})[0] is None
     assert R.build_entry(recs, {"current": "1.0.9", "published": ["1.0.9"]})[0] is None
+    # npm's placeholder left after a takedown is not a clean release.
+    assert R.build_entry(recs, {"current": "0.0.1-security", "published": ["0.0.1-security"]})[0] is None

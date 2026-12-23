@@ -71,7 +71,8 @@ def _sound(e: dict) -> bool:
         return (bool(e["versions"]) and all(_SAFE_VERSION.match(v) for v in e["versions"])
                 and bool(_SAFE_ID.match(e["advisory"])) and bool(re.match(r"^\d{4}-\d{2}-\d{2}$", e["published"]))
                 and bool(_SAFE_VERSION.match(e["current_version"]))
-                and e["current_version"] not in e["versions"] and isinstance(e["removed"], bool))
+                and e["current_version"] not in e["versions"] and not e["current_version"].endswith("-security")
+                and isinstance(e["removed"], bool))
     except (KeyError, TypeError):
         return False
 

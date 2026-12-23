@@ -17,7 +17,9 @@ Two lists, on purpose:
   built to do harm can also publish a later "clean" release, so a person adds it to "reviewed" first.
 
 A reviewed package is dropped from the output, with a printed reason, when it no longer qualifies:
-no advisory naming exact versions, no current release, or a current release the advisory names.
+no advisory naming exact versions, no current release, a current release the advisory names, or a
+current release that is only npm's "-security" placeholder. Ranges in a record are ignored on purpose:
+some merged records carry a blanket "introduced 0" range beside the exact versions.
 """
 from __future__ import annotations
 
@@ -95,6 +97,8 @@ def build_entry(recs: list, reg: dict):
     versions = sorted({v for r in recs for v in r["versions"]}, key=_vkey)
     if not reg.get("current"):
         return None, "no current release on the registry"
+    if str(reg["current"]).endswith("-security"):
+        return None, "the current release is the registry's security placeholder, not a clean release"
     if reg["current"] in versions:
         return None, "the current release is one the advisory names"
     first = min(recs, key=lambda r: (r["published"], r["id"]))

@@ -159,5 +159,6 @@ Routes: /api/servers, /servers/search, /api/scan, /servers/{id}/scoring-consiste
 
 ## 2026-12-23T11:35Z
 GR-23: score_provenance_lineage confirmed live and recorded in promotions.json. threat_ref_indicator_mix moved
-back to staged with a _veto.json: it reads a feed whose kill switch is off, and returned zero rows in prod.
+back to staged with a _veto.json: it ignores the vuln.otx_enabled kill switch
+(off by default) and returned zero rows in prod.
 Routes: /api/threat/indicator-mix (removed)

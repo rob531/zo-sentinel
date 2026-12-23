@@ -471,7 +471,7 @@ def render_page(view: dict) -> str:
 {desc}
 {_also_listed_html(view)}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
-<p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
+<p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}" rel="nofollow">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
 {wag_readiness_line()}
 <p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg">Badge</a></p>
 </main>
@@ -649,8 +649,16 @@ def badge(server_id: str, request: Request):
 @router.get("/robots.txt", include_in_schema=False)
 def robots():
     o = _origin()
-    body = ("User-agent: *\nAllow: /\nAllow: /s/\nDisallow: /api/\nDisallow: /app\n"
-            "Disallow: /admin\nDisallow: /webhooks/\n"
+    # /dispute?server_id=<id> is one crawlable copy of the dispute form per server page
+    # (canonical is bare /dispute). On 2026-12-22 it drew 170k of 444k requests. The rule
+    # keeps bare /dispute crawlable: RFC 9309 prefix matching and urllib.robotparser both
+    # match it on the query variants only. Bare "/dispute?" would not do that, because
+    # robotparser drops the empty query and would then disallow /dispute itself.
+    # Disallow lines come first. RFC 9309 parsers take the longest match, so order does
+    # not matter to them. First-match parsers (urllib.robotparser and many small crawlers)
+    # stopped at a leading "Allow: /", and so ignored every rule below it.
+    body = ("User-agent: *\nDisallow: /api/\nDisallow: /app\nDisallow: /admin\n"
+            "Disallow: /webhooks/\nDisallow: /dispute?server_id=\nAllow: /s/\nAllow: /\n"
             f"Sitemap: {o}/sitemap.xml\n")
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 

@@ -83,6 +83,9 @@ class _FakeQuery:
     def order_by(self, *a, **k):
         return self
 
+    def add_columns(self, *a, **k):  # search reads extra SQL flags with each row (r11-63)
+        return self
+
     def offset(self, *a, **k):
         return self
 

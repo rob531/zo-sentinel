@@ -18,7 +18,7 @@ def read(tmp, names, day, **kw):
     rc = S.main(["--from", str(tmp / "list"), "--log", str(tmp / "log"), "--at", f"2026-12-{day}T00:00:00+00:00"])
     after = (tmp / "log").read_bytes() if (tmp / "log").exists() else b""
     assert after.startswith(before)
-    return rc, [(e["event"], e.get("name")) for e in map(json.loads, after[len(before):].splitlines())]
+    return rc, [(e["event"], e.get("name")) for e in map(json.loads, after[len(before):].strip().splitlines())]
 
 
 def test_history(tmp_path):

@@ -170,3 +170,7 @@ Routes: /scan, /api/scan
 ## 2026-12-23T15:52:00Z
 Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
 Routes: /s/{id}, /mcp
+
+## 2026-12-23T17:05:00Z
+Server pages: each axis row says when it was read and how to fix it; page names the listing that was rated with a SHA-256 fingerprint; GET /evidence/{server_id} download; GET /disputes/log public list of decided disputes with a public_reason field (migration 0020).
+Routes: /s/{id}, /evidence/{id}, /disputes/log, /disputes/{id}, /llms.txt

@@ -109,6 +109,9 @@ class McpScoreDispute(Base):
     explanation: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     admin_note: Mapped[Optional[str]] = mapped_column(Text)
+    # The reason for the decision, written to be read by anyone (migration 0020). admin_note stays
+    # private to reviewers; only this field is shown on the public dispute routes.
+    public_reason: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 

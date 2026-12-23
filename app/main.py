@@ -618,6 +618,29 @@ def static_chrome_css():
     return _serve_static_css(_STATIC_CHROME_CSS)
 
 
+def _combination_warning_on() -> bool:
+    """Scan-page combination check. Off unless COMBINATION_WARNING=1 (switching it on is the owner's call)."""
+    return _os.getenv("COMBINATION_WARNING", "0").strip() == "1"
+
+
+@app.get("/static/combination_warning.js")
+def static_combination_js():
+    """The combination check itself. It runs in the visitor's browser; 404 while switched off."""
+    if not _combination_warning_on():
+        raise HTTPException(status_code=404)
+    return FileResponse(_STATIC / "combination_warning.js", media_type="text/javascript",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/static/combination_roles.json")
+def static_combination_roles():
+    """Public list of what well-known servers' own documentation says they do; 404 while switched off."""
+    if not _combination_warning_on():
+        raise HTTPException(status_code=404)
+    return FileResponse(_STATIC / "combination_roles.json", media_type="application/json",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
 # The Postgres tables the freshness / registry / scoring read routes query.
 _READ_SURFACE_TABLES = ("mcp_server_registry", "mcp_llm_axis_scores", "cadence_job_runs")
 
@@ -724,7 +747,9 @@ def perspectives_page():
 @app.get("/scan", response_class=HTMLResponse)
 def scan_page():
     """Killer feature: paste an mcp.json, get a provenance-cited risk report."""
-    return _render_root("scan_view.html")
+    # Combination check (app/static/combination_warning.js): off unless COMBINATION_WARNING=1.
+    return _render_root("scan_view.html").replace(
+        "__COMBINATION_WARNING__", "1" if _combination_warning_on() else "0")
 
 
 @app.get("/dispute", response_class=HTMLResponse)

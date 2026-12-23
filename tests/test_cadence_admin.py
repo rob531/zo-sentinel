@@ -178,3 +178,111 @@ def test_drift_response_publishes_the_threshold_it_graded_against(monkeypatch):
     _, forced = mod._graded_stats(s, force=True)
     assert forced is True
     s.close()
+
+
+def test_unfinished_reindex_triggers_until_one_completes():
+    """2026-12-23 prod scar: run 304 was OOM-killed partway through a reindex.
+    Its committed chunks made max(indexed_at) fresh, so run 305 recorded a clean
+    no-op while thousands of servers were missing from the index."""
+    import cadence_admin_api as mod
+    from app.models import AskCorpusDoc, CadenceJobRun, McpServerRegistry
+    s = _sessionmaker()()
+    now = datetime.utcnow()
+    for i in range(100):
+        sid = f"u{i:03d}"
+        s.add(McpServerRegistry(server_id=sid, name=sid, registry_source="github",
+                                last_assessed=now - timedelta(hours=2)))
+        if i < 98:  # 2% missing: under the 5% bar, and the index looks fresh
+            s.add(AskCorpusDoc(server_id=sid, snippet=sid, terms={},
+                               content_hash="x", indexed_at=now))
+    killed = CadenceJobRun(job=mod.JOB_DRIFT, status="running", started_at=now)
+    s.add(killed)
+    s.commit()
+
+    # still 'running': may be alive, so do not start a second reindex over it
+    stats, triggered = mod._graded_stats(s)
+    assert triggered is False and stats["unfinished_reindex_run"] is None
+
+    # a clean check recorded after the kill must not mask it once it is reaped
+    mod._record_noop(s, mod.JOB_DRIFT, {"triggered": False, **stats})
+    mod._finish(s, killed, "failed", None, {"error": "zombie: reaped"})
+    stats, triggered = mod._graded_stats(s)
+    assert stats["scores_newer_than_index"] is False and stats["drift_pct"] == 2.0
+    assert stats["unfinished_reindex_run"] == killed.id and triggered is True
+
+    # a completed reindex settles it
+    s.add(CadenceJobRun(job=mod.JOB_DRIFT, status="ok", started_at=now,
+                        finished_at=now, rows_affected=100,
+                        detail={"reindex": {"written": 2}}))
+    s.commit()
+    stats, triggered = mod._graded_stats(s)
+    assert triggered is False and stats["unfinished_reindex_run"] is None
+    s.close()
+
+
+def test_jobs_run_one_after_the_other(monkeypatch):
+    """2026-12-23: snapshots 303 and reindex 304 overlapped on a 1 GB machine
+    and the worker was OOM-killed. A later run waits for earlier ones."""
+    import cadence_admin_api as mod
+    from app.models import CadenceJobRun
+    s = _sessionmaker()()
+    now = datetime.utcnow()
+    first = CadenceJobRun(job=mod.JOB_SNAPSHOTS, status="running", started_at=now)
+    s.add(first)
+    s.commit()
+    second = CadenceJobRun(job=mod.JOB_DRIFT, status="running", started_at=now)
+    s.add(second)
+    s.commit()
+
+    naps = []
+
+    def _nap(seconds):
+        naps.append(seconds)
+        assert len(naps) < 5, "kept waiting after the earlier run finished"
+        if len(naps) == 2:
+            mod._finish(s, first, "ok", 1, {})
+
+    monkeypatch.setattr(mod.time, "sleep", _nap)
+
+    # the earlier run never waits for the later one: no deadlock
+    mod._wait_for_earlier_jobs(s, first.id)
+    assert naps == []
+    # the later run holds until the earlier one is finished
+    mod._wait_for_earlier_jobs(s, second.id)
+    assert len(naps) == 2
+
+    # a killed run still reading 'running' cannot hold others past the cap
+    first.status = "running"
+    s.commit()
+    naps.clear()
+    monkeypatch.setenv("CADENCE_SERIAL_WAIT_S", "0")
+    mod._wait_for_earlier_jobs(s, second.id)
+    assert naps == []
+
+    # nor can one already older than the zombie window
+    monkeypatch.setenv("CADENCE_SERIAL_WAIT_S", "3600")
+    first.started_at = now - timedelta(hours=7)
+    s.commit()
+    mod._wait_for_earlier_jobs(s, second.id)
+    assert naps == []
+    s.close()
+
+
+def test_both_workers_wait_their_turn(monkeypatch):
+    """Both workers must actually call the wait, before touching their lock."""
+    import app.db as app_db
+    import cadence_admin_api as mod
+    TestSession = _sessionmaker()
+    monkeypatch.setattr(app_db, "SessionLocal", TestSession)
+    order = []
+    monkeypatch.setattr(mod, "_wait_for_earlier_jobs",
+                        lambda db, rid: order.append("wait"))
+    monkeypatch.setattr(mod, "_acquire",
+                        lambda db, job: order.append(job) or False)
+    s = TestSession()
+    a = mod._start_run(s, mod.JOB_SNAPSHOTS).id
+    b = mod._start_run(s, mod.JOB_DRIFT).id
+    s.close()
+    mod._run_snapshots(a)
+    mod._run_reindex(b)
+    assert order == ["wait", mod.JOB_SNAPSHOTS, "wait", mod.JOB_DRIFT]

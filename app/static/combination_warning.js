@@ -207,7 +207,8 @@
         if (n + 1 < ws.length) words[w + ws[n + 1]] = 1;
       });
     }
-    addWords(name);
+    // Registry-style names (io.github.owner/server) say where a server is published, not what it is.
+    addWords(str(name).replace(/\b(io|com)\.(github|gitlab)\.[a-z0-9_.-]+\//ig, ''));
     ids.forEach(function (id) { if (!WRAPPERS[id]) addWords(id.replace(/^host:/, '').replace(/^(github\.com|gitlab\.com|bitbucket\.org|ghcr\.io|docker\.io)\//, '')); });
     pathy.forEach(function (p) { addWords(p, 2); });
 

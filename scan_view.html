@@ -156,30 +156,25 @@ function render(d){
 const COMBINATION_WARNING="__COMBINATION_WARNING__"==="1";
 let comboRoles=null;
 function comboHtml(a){
+  // Speaks only when it finds a chain resting on hand-read entries. No result here is ever an all-clear.
   if(!a||a.servers<2) return '';
   const n=a.unrecognised.length;
-  const missed=n
-    ? ' We could not tell what '+n+' of your '+a.servers+' servers do ('+esc(a.unrecognised.slice(0,6).join(', '))+(n>6?', …':'')+'), so they are not part of this check.'
-    : '';
-  const solo=a.solo.length
-    ? '<p class="combo-quiet">On '+(a.solo.length>1?'their':'its')+' own, '+esc(a.solo.map(s=>s.name).join(', '))+' can take in outside text, read private data and send data out. That is part of what '+(a.solo.length>1?'those servers are':'that server is')+' for; a read-only mode, where there is one, narrows it.</p>'
-    : '';
-  if(!a.triggered){
-    if(n) return solo+'<p class="combo-quiet">Combination check not completed.'+missed+'</p>';
-    return solo+'<p class="combo-quiet">Combination check: no chain across servers, going by what each server\'s documentation says it does. This is not an all-clear: we did not test your setup.</p>';
+  const names=esc(a.unrecognised.slice(0,6).join(', '))+(n>6?', …':'');
+  if(a.level!=='warning'){
+    return n?'<p class="combo-quiet">We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so we did not check how your servers combine.</p>':'';
   }
   const s=a.statement;
-  if(a.level==='possible'){
-    return solo+'<p class="combo-quiet">Possible chain across servers, not confirmed. '+esc(s.target)+' '+esc(s.confidence)+missed+'</p>';
-  }
+  const solo=a.kind==='spread'&&a.solo.length
+    ? '<p class="combo-quiet">On '+(a.solo.length>1?'their':'its')+' own, '+esc(a.solo.map(x=>x.name).join(', '))+' can take in outside text, read private data and send data out. That is part of what '+(a.solo.length>1?'those servers are':'that server is')+' for; a read-only mode, where there is one, narrows it.</p>'
+    : '';
   return '<div class="combo" role="note"><h3>These servers are riskier together than apart</h3><dl>'+
     '<dt>Attack</dt><dd>'+esc(s.attack)+'</dd>'+
     '<dt>Target</dt><dd>'+esc(s.target)+'</dd>'+
     '<dt>Protection observed</dt><dd>'+esc(s.protection_observed)+'</dd>'+
     '<dt>Confidence</dt><dd>'+esc(s.confidence)+'</dd></dl>'+
     '<p>'+esc(s.next_step)+'</p>'+
-    '<p>This is about the set, not any one server, and it changes no rating. It was worked out in your browser.'+missed+'</p></div>'+
-    (a.kind==='spread'?solo:'');
+    '<p>This is about the set, not any one server, and it changes no rating. It was worked out in your browser.'+
+    (n?' We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so they are not part of this.':'')+'</p></div>'+solo;
 }
 let comboRun=0;
 async function combination(cfgText){

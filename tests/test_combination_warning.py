@@ -163,6 +163,20 @@ def test_environment_wrappers_local_bridges_registries_and_modes():
 
 
 @needs_node
+def test_a_registry_style_name_is_not_a_github_guess():
+    a = _assess(_cfg(**{"io.github.acme/weather": {"command": "node", "args": ["./w.js"]}, "files": FILES}))
+    assert a["unrecognised"] == ["io.github.acme/weather"]
+
+
+def test_the_page_never_words_an_all_clear():
+    page = (REPO / "scan_view.html").read_text(encoding="utf-8")
+    body = page[page.index("function comboHtml"):page.index("let comboRun")]
+    for phrase in ("no chain", "all-clear", "not completed", "Possible chain", "looks fine", "safe"):
+        assert phrase.lower() not in body.lower().replace("ever an all-clear", "")
+    assert "a.level!=='warning'" in body and "We could not read what" in body
+
+
+@needs_node
 def test_a_folder_called_github_is_not_a_github_server():
     a = _assess(_cfg(weather={"command": "python", "args": ["C:\\Users\\me\\GitHub\\weather\\server.py"]}))
     assert a["unrecognised"] == ["weather"]
@@ -211,7 +225,7 @@ def test_page_runs_the_check_only_when_switched_on_and_still_posts_the_reduced_c
     # the only other request the page makes is a GET of the public role list
     assert html.count("fetch(") == 2 and "fetch('/static/combination_roles.json')" in html
     # silence is never an all-clear: an unrecognised server means "not completed"
-    assert "Combination check not completed." in html and "This is not an all-clear" in html
+    assert "We could not read what" in html
 
 
 def test_off_by_default_and_on_with_the_switch(monkeypatch):

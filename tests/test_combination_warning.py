@@ -250,3 +250,9 @@ def test_the_scan_api_and_its_storage_are_untouched():
     assert "combination" not in api.lower()
     for path in (JS, ROLES):
         assert "mcp_threat_findings" not in path.read_text(encoding="utf-8")
+
+
+def test_no_linked_advisory_is_not_shown_as_a_tick():
+    page = (REPO / "scan_view.html").read_text(encoding="utf-8")
+    assert "✓" not in page and "no known advisories" not in page
+    assert "That is not a finding that it is safe." in page

@@ -263,11 +263,11 @@ def search_servers(
         # of every unassessed row: its place on the page said "this hidden server has a
         # stored verdict". Without ?risk_tier=, a row the pool pattern can match and that
         # shows no verdict is placed in the unassessed read instead; the pool flag comes
-        # back from SQL so the two reads partition the rows exactly (no row is lost or
+        # back with each row (computed in SQL) so the two reads partition the rows exactly (no row is lost or
         # shown twice). With ?risk_tier= a hidden row never matches, so nothing moves.
         # Residuals (documented, not fixed here): a listing whose own text does not match
         # the pool but whose canonical row is hidden still ranks by its own stored tier
-        # (the canonical join is not on this path); and a pool row still stored
+        # (the canonical lookup is not on this path); and a pool row still stored
         # "unassessed" whose released score shows a verdict sits in the unassessed read
         # (an un-synced cache, no hidden tier involved).
         move = fixed is None
@@ -328,7 +328,7 @@ def search_servers(
         exhausted = False
         for rnd in range(_MAX_READ_ROUNDS):
             # Without ?risk_tier= the first round reads limit+1, as before. Placing pool
-            # rows by their shown tier can drop rows from a round (hidden rows in the
+            # rows by their shown tier can drop rows in a round (hidden rows in the
             # verdict read, released ones re-scanned by the unassessed read), so a later
             # round reads a full page: at limit=10 a q=x402 page otherwise came back empty
             # with a cursor after 44 rows (Argon r11-63 v1).

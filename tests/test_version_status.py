@@ -53,6 +53,31 @@ def test_npm_versions_match_only_as_spelled():
     assert VS.check_version("npm", "p", "1.0.0-beta.1", [adv])["answer"] == "not_named"
 
 
+def test_a_lookup_never_reads_a_typo_or_a_missing_version_as_not_named():
+    ever = ["2.4.9", "2.4.10", "2.4.11", "2.4.12", "2.15.0"]
+    assert VS.check_version("npm", PM, "v2.4.11", [HIJACK], ever)["answer"] == "named"      # npm reads v2.4.11 as 2.4.11
+    assert VS.check_version("npm", PM, "=2.4.11", [HIJACK])["version"] == "2.4.11"
+    for junk in ("^2.4.0", "latest", "2.x", "", ">=2", None):
+        assert VS.check_version("npm", PM, junk, [HIJACK], ever)["answer"] == "not_a_version"
+    assert VS.check_version("npm", PM, "9.9.9", [HIJACK], ever)["answer"] == "no_such_version"
+    assert VS.check_version("npm", PM, "2.15.0", [HIJACK], ever)["answer"] == "not_named"
+    # a record's word stands for a version the registry has forgotten (PyPI deletes releases)
+    assert VS.check_version("npm", PM, "2.4.11", [HIJACK], ["2.15.0"])["answer"] == "named"
+    gone = dict(HIJACK, withdrawn="2026-01-01T00:00:00Z")
+    got = VS.check_version("npm", PM, "2.4.11", [gone], ever)
+    assert got["answer"] == "not_named" and got["withdrawn_advisories"] == ["MAL-2025-190909"]
+
+
+def test_a_lookup_after_a_bad_first_release_cannot_tell():
+    adv = mal("MAL-2", "p", ["1.0.0"])
+    got = VS.check_version("npm", "p", "1.0.1", [adv], ["1.0.0", "1.0.1"])
+    assert got["answer"] == "cannot_tell" and got["reason"] == "first_release_named"
+    # PyPI forgets a deleted first release: the record's own versions place it
+    py = mal("MAL-3", "q", ["0.1.0"], eco="PyPI")
+    st = VS.listing_status("pypi", "q", "0.2.0", ["0.2.0"], ["0.2.0"], [py])
+    assert st["state"] == VS.UNKNOWN and st["reason"] == "first_release_named"
+
+
 def test_pinned_bad_version_is_named_and_others_are_not():
     bad = VS.check_version("npm", PM, "2.4.11", [HIJACK])
     assert bad["answer"] == "named" and bad["malicious"] and bad["advisories"][0]["id"] == "MAL-2025-190909"
@@ -122,6 +147,9 @@ def test_floor_ends_only_on_a_clean_read_that_has_stood(on):
     assert VS.tier_floor(after, "CRITICAL", clean_days=3) == "CRITICAL"
     assert VS.tier_floor(after, "CRITICAL", clean_days=None) == "CRITICAL"
     assert VS.tier_floor(after, "CRITICAL", clean_days=VS.COOL_OFF_DAYS) is None
+    # a named version left installable keeps the floor, however long the clean read has stood
+    left = VS.listing_status("npm", PM, "2.4.13", ["2.4.9", "2.4.12", "2.4.13"], None, [HIJACK])
+    assert left["state"] == VS.PAST_ONLY and VS.tier_floor(left, "CRITICAL", clean_days=99) == "CRITICAL"
 
 
 def test_unknown_never_starts_or_ends_a_floor(on):

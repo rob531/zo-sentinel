@@ -45,7 +45,8 @@ HEADLINE = {
     "nothing_found": "Nothing matched in the files we read",
 }
 EXPLAIN = {
-    "stop": "The files contain a pattern that published malicious skills use. A person checked the lines below.",
+    "stop": ("The files contain what is described below. A person checked the lines. "
+             "This describes the files, not the intent of whoever published them."),
     "quotes_attack_examples": ("The files contain attack text, shown as examples of what to look for. "
                                "A person checked that the skill quotes them and does not ask you to run them."),
     "read_first": "These points turn up in ordinary skills too. They are things to read, not a verdict.",
@@ -89,6 +90,9 @@ STOP_PATTERNS = {"hidden_command", "decode_and_run", "archive_with_password", "p
                  "raw_ip_to_shell", "download_and_run+terminal_paste", "published_report",
                  "two_model_reading"}
 
+# A reader's reason is model-written text on a public page: no addresses, no names of sites, no verdict words.
+_REASON_BAD = re.compile(r"://|\bwww\.|\b[\w-]+\.(?:com|net|org|io|ai|app|dev|xyz|co|sh|ru|cn)\b|@|"
+                         r"\b(?:malicious|malware|criminal|scam|fraud)\b", re.I)
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._@/\-]{1,160}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -130,7 +134,8 @@ def valid(sheet: dict) -> bool:
                     readers = f.get("readers")
                     if not (isinstance(readers, list) and len({str(r).strip() for r in readers if str(r).strip()}) >= 2):
                         return False
-                    if not (0 < len(str(f.get("reason") or "").strip()) <= 240):
+                    reason = str(f.get("reason") or "").strip()
+                    if not (0 < len(reason) <= 240) or _REASON_BAD.search(reason):
                         return False
         if sheet["outcome"] == "nothing_found" and (findings or facts["files_read"] != facts["files"]):
             return False

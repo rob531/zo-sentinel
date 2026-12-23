@@ -1,4 +1,4 @@
-"""Past-compromised-versions line: off by default, exact match only, never part of the rating."""
+"""Compromised-versions line: off by default, exact match only, never part of the rating."""
 import json
 from datetime import datetime, timezone
 
@@ -114,3 +114,12 @@ def test_refresh_rules():
     assert R.build_entry(recs, {"current": "1.0.9", "published": ["1.0.9"]})[0] is None
     # npm's placeholder left after a takedown is not a clean release.
     assert R.build_entry(recs, {"current": "0.0.1-security", "published": ["0.0.1-security"]})[0] is None
+
+
+def test_label_does_not_claim_past_or_state_the_report_as_fact(on):
+    assert "past" not in C.LABEL.lower() and "reported" in C.LABEL
+    rolled_back = C.compromised_versions("https://www.npmjs.com/package/@antv/mcp-server-chart")
+    assert rolled_back and "reported as compromised" in C.sentence(rolled_back)
+    one = C.compromised_versions("https://www.npmjs.com/package/@browserbasehq/mcp")
+    assert C.label(one) == C.LABEL_ONE and C.label(rolled_back) == C.LABEL
+    assert "earlier" not in C.sentence(rolled_back) and "past" not in C.sentence(rolled_back).lower()

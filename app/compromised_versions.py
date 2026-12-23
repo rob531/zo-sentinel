@@ -1,4 +1,4 @@
-"""One dated line beside a rating: past versions of this package were compromised and removed.
+"""One dated line beside a rating: some versions of this package were reported as compromised.
 
 Why: a rating is for a listing as a whole. When a genuine project had a few releases hijacked, the
 rating says nothing about it, so someone who pinned one of those releases gets no warning, and the
@@ -27,7 +27,10 @@ from typing import Optional
 from urllib.parse import unquote, urlsplit
 
 DATA = Path(__file__).with_name("compromised_versions.json")
-LABEL = "Past versions were compromised"
+# Not "past" and not a bare "were": some maintainers rolled back, so the reported versions can be
+# higher than the current one, and the claim is the advisory's, not ours.
+LABEL = "Some versions were reported as compromised"
+LABEL_ONE = "One version was reported as compromised"
 NOTE = "This is taken from public advisories and is not part of the rating."
 _NPM = re.compile(r"^/package/((?:@[a-z0-9._~-]+/)?[a-z0-9._~-]+)/?$")
 _PYPI = re.compile(r"^/project/([a-z0-9._-]+)/?$")
@@ -89,6 +92,10 @@ def compromised_versions(url: Optional[str]) -> Optional[dict]:
     registry, name = key.split(":", 1)
     return {**e, "registry": {"npm": "npm", "pypi": "PyPI"}[registry], "package": name,
             "checked": data["checked"], "advisory_url": f"https://osv.dev/vulnerability/{e['advisory']}"}
+
+
+def label(e: dict) -> str:
+    return LABEL if len(e["versions"]) > 1 else LABEL_ONE
 
 
 def sentence(e: dict) -> str:

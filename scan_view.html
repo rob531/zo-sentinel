@@ -99,7 +99,8 @@
     <span id="status" role="status" aria-live="polite"></span>
   </div>
   <div id="summary"></div>
-  <div id="combo"></div>
+  <p id="comboStanding" class="combo-quiet" hidden>We also look for one risky combination across your servers. A notice appears below only if we find it. No notice is not a finding: we cannot read many servers, and we do not test your setup.</p>
+  <div id="combo" aria-live="polite"></div>
   <div id="results"></div>
 </main>
 <script>
@@ -154,6 +155,9 @@ function render(d){
 // Combination check: off unless the server renders COMBINATION_WARNING=1. It runs in this browser on
 // the pasted config and a public role list, and sends nothing. It never changes a rating.
 const COMBINATION_WARNING="__COMBINATION_WARNING__"==="1";
+// The standing line is there before any scan and never changes with the result, so a quiet result
+// cannot be told apart from no result.
+if(COMBINATION_WARNING) $('comboStanding').hidden=false;
 let comboRoles=null;
 function comboHtml(a){
   // Speaks only when it finds a chain resting on hand-read entries. No result here is ever an all-clear.
@@ -161,7 +165,7 @@ function comboHtml(a){
   const n=a.unrecognised.length;
   const names=esc(a.unrecognised.slice(0,6).join(', '))+(n>6?', …':'');
   if(a.level!=='warning'){
-    return n?'<p class="combo-quiet">We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so we did not check how your servers combine.</p>':'';
+    return n?'<p class="combo-quiet">We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so we did not check how your servers combine.</p>':'<p class="combo-quiet">No combination notice for this config. That is not a finding.</p>';
   }
   const s=a.statement;
   const solo=a.kind==='spread'&&a.solo.length

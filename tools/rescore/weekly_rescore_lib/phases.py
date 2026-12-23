@@ -274,7 +274,11 @@ def _github_auth_expiry(pat: str):
     import urllib.error
     import urllib.request
     req = urllib.request.Request(
-        "https://api.github.com/user",
+        # /rate_limit, not /user: it costs no quota and still carries the expiry header
+        # when the shared login is rate-limited. 12-23 13:48Z: /user answered 403 (0
+        # remaining) with NO header -> "unknown" -> wave 20261223-134154 fired blind;
+        # /rate_limit answered 200 with the expiry in the same minute.
+        "https://api.github.com/rate_limit",
         headers={"Authorization": f"token {pat}", "User-Agent": "zo-rescore-preflight"})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:

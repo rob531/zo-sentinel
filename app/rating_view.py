@@ -77,10 +77,55 @@ def stored_unrated(reg) -> bool:
     return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
 
 
+def _held_back_ids(db, ids) -> set:
+    """Server ids in the agent-payments pool (served_tier.held_back on the registry row). Always on:
+    the public page and the MCP tool hide these labels whatever UNRATED_DISPLAY says."""
+    import served_tier as S
+    from sqlalchemy import select
+
+    from .models import McpServerRegistry as Reg
+    out = set()
+    for i in range(0, len(ids), 1000):
+        for sid, name, desc, url in db.execute(select(Reg.server_id, Reg.name, Reg.description, Reg.url)
+                                               .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
+            if S.held_back(name, desc, url):
+                out.add(sid)
+    return out
+
+
+def _released_ids(db, ids) -> set:
+    """Held-back servers the public page shows: served_tier.is_hidden is False for the version
+    the page serves (verdict_breakdown_api._latest_model_version, which honours the
+    SERVING_FULL_MODEL_ALLOWLIST kill switch)."""
+    import served_tier as S
+    from verdict_breakdown_api import _latest_model_version
+
+    return {sid for sid in ids if _latest_model_version(db, sid) in S.HYBRID_MODEL_VERSIONS}
+
+
 def shown_scores(db, rows) -> list:
-    """Axis-score rows without the overall label of any server whose rating is withheld. For routes that
-    return raw scores: the six checked axes stay. No query while the switch is off."""
+    """Axis-score rows as a route that returns raw scores may show them.
+
+    1. A held-back (agent-payments) server shows labels only where its public page does: when the
+       version the page serves is hybrid-released (allowlist-aware). Even then only rows of a
+       hybrid model version show. A row that carries no model_version never shows for this pool.
+    2. With UNRATED_DISPLAY on, a server whose rating is withheld loses its overall label; the six
+       checked axes stay. No query for this step while the switch is off."""
+    import served_tier as S
+
     rows = list(rows)
+    ids = sorted({r.server_id for r in rows})
+    if ids:
+        held_back = _held_back_ids(db, ids)
+        if held_back:
+            released = _released_ids(db, sorted(held_back))
+
+            def _shown(r) -> bool:
+                if r.server_id not in held_back:
+                    return True
+                return (r.server_id in released
+                        and getattr(r, "model_version", None) in S.HYBRID_MODEL_VERSIONS)
+            rows = [r for r in rows if _shown(r)]
     ids = sorted({r.server_id for r in rows if r.axis_name == "overall_risk"}) if R.enabled() else []
     if not ids:
         return rows

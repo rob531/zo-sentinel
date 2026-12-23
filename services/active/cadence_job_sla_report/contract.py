@@ -59,7 +59,7 @@ def get_cadence_job_sla(
     for job_name, runs in jobs_dict.items():
         total = len(runs)
         success = sum(1 for r in runs if r.status == "ok")
-        failure = sum(1 for r in runs if r.status == "failure")
+        failure = sum(1 for r in runs if r.status == "failed")
         sla_pass_rate = success / total if total else 0.0
 
         durations = [

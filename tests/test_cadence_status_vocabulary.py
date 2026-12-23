@@ -32,6 +32,8 @@ READERS = [
     ROOT / "services/active/cadence_job_sla_report/router.py",
     ROOT / "services/active/cadence_job_sla_report/logic.py",
     ROOT / "services/active/cadence_job_runs_health_api/logic.py",
+    ROOT / "services/active/cadence_job_sla_report/contract.py",
+    ROOT / "services/active/cadence_job_runs_health_api/contract.py",
 ]
 
 
@@ -71,14 +73,27 @@ def _reader_status_literals(path: Path) -> set[str]:
         if isinstance(e, ast.Subscript):
             s = e.slice
             return isinstance(s, ast.Constant) and s.value == "status"
+        if isinstance(e, ast.Call) and getattr(e.func, "attr", "") == "get" and e.args:
+            a = e.args[0]  # r.get("status")
+            return isinstance(a, ast.Constant) and a.value == "status"
         return False
+
+    def _strs(e):
+        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+            yield e.value
+        elif isinstance(e, (ast.Tuple, ast.List, ast.Set)):
+            for x in e.elts:
+                yield from _strs(x)
 
     for top in body:
         for node in ast.walk(top):
-            if isinstance(node, ast.Compare) and _is_status(node.left):
-                for c in node.comparators:
-                    if isinstance(c, ast.Constant) and isinstance(c.value, str):
-                        out.add(c.value)
+            if not isinstance(node, ast.Compare):
+                continue
+            sides = [node.left, *node.comparators]
+            # r.status == "x", "x" == r.status, r.status in ("x", "y")
+            if any(_is_status(e) for e in sides):
+                for e in sides:
+                    out.update(_strs(e))
     return out
 
 

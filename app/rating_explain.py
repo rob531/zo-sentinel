@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import timezone
 from typing import Mapping, Optional
 
 FINGERPRINT_FIELDS = ("name", "source", "url", "description")
@@ -103,6 +104,40 @@ def listing_fingerprint(name, source, url, description) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def listing_change(db, server_id: str, current_sha: str, scored_at) -> Optional[dict]:
+    """The newest listing state a harvest saw that differs from the registry row and was seen after
+    the server was scored, or None. None on any error: the table may not exist yet."""
+    from sqlalchemy import select
+
+    from .models import McpListingHistory as H
+    try:
+        with db.begin_nested():
+            row = db.execute(select(H.listing_sha256, H.changed_fields, H.observed_at)
+                             .where(H.server_id == server_id)
+                             .order_by(H.observed_at.desc(), H.id.desc()).limit(1)).first()
+    except Exception:  # noqa: BLE001
+        return None
+    if row is None or row[0] == current_sha or row[2] is None:
+        return None
+    seen = row[2] if row[2].tzinfo else row[2].replace(tzinfo=timezone.utc)
+    if scored_at is not None:
+        scored = scored_at if scored_at.tzinfo else scored_at.replace(tzinfo=timezone.utc)
+        if seen <= scored:
+            return None
+    fields = [f for f in (row[1] or "").split(",") if f in ("name", "url", "description")]
+    return {"seen_on": seen.strftime("%Y-%m-%d"), "fields": fields, "listing_sha256": row[0]}
+
+
+_FIELD_WORDS = {"name": "name", "url": "link", "description": "description"}
+
+
+def changed_line(change: Mapping) -> str:
+    """Plain text; the caller escapes it."""
+    what = " and ".join(_FIELD_WORDS[f] for f in change["fields"]) or "listing"
+    return (f"The listing has changed since this was rated: on {change['seen_on']} we saw a different "
+            f"{what}. This rating was read from the earlier listing and may be out of date.")
+
+
 def rated_line(view: Mapping) -> str:
     """One sentence naming what was rated. Plain text; the caller escapes it."""
     when = view["scored_at"].strftime("%Y-%m-%d") if view.get("scored_at") else "an unrecorded date"
@@ -138,6 +173,7 @@ def bundle(view: Mapping, titles: Mapping, certainty: Mapping, origin: str, disc
                     "description": view["description"]},
         "listing_sha256": view["listing_sha256"],
         "listing_sha256_computed": "when this download was built, not when the server was scored",
+        "listing_changed_since_rated": view.get("listing_changed") if shown else None,
         "method": {"model_version": view["model_version"] if shown else None,
                    "criteria": f"{origin}/scoring/axis-criteria",
                    "inputs": list(FINGERPRINT_FIELDS)},

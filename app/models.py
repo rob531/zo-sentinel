@@ -270,6 +270,26 @@ class McpUnauthAccess(Base):
                                                            server_default=func.now())
 
 
+class McpListingHistory(Base):
+    """A later harvest saw this server's listing differ from the registry row (migration 0021).
+    The registry row is never updated by the importer, so it stays the listing that was scored;
+    a row here is how a page can say "the listing has changed since this was rated". Append-only.
+    Writer: harvest/sprint_import.py. Reader: app/public_pages.load_public_view. Display only."""
+    __tablename__ = "mcp_listing_history"
+    __table_args__ = (UniqueConstraint("server_id", "listing_sha256", name="uq_listing_history_state"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String(128), index=True)
+    listing_sha256: Mapped[str] = mapped_column(String(64))
+    name: Mapped[Optional[str]] = mapped_column(String(512))
+    registry_source: Mapped[Optional[str]] = mapped_column(String(64))
+    url: Mapped[Optional[str]] = mapped_column(Text)
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    changed_fields: Mapped[Optional[str]] = mapped_column(String(64))
+    lane: Mapped[Optional[str]] = mapped_column(String(32))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ServerIdentity(Base):
     """One canonical identity per server across directory listings (0018).
     Written by tools/canonical/identity_sync.py; read by app/identity.py."""

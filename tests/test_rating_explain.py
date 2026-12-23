@@ -198,3 +198,82 @@ def test_migration_0020_follows_0019_and_only_adds_the_column():
     src = (pathlib.Path(__file__).resolve().parents[1] / "migrations/versions/0020_dispute_public_reason.py").read_text()
     assert 'down_revision = "0019_auth_observations"' in src
     assert "add_column" in src and "drop_table" not in src and "nullable=True" in src
+
+
+# ---------------------------------------------------------------- listing changes (migration 0021)
+def test_a_listing_seen_changed_after_scoring_marks_the_rating(db, monkeypatch):
+    from datetime import timedelta
+    from app.models import McpListingHistory
+    _served_version(monkeypatch)
+    app = FastAPI()
+    app.include_router(P.router)
+    c = TestClient(app)
+    assert "The listing has changed since this was rated" not in c.get("/s/srv1").text
+    s = db()
+    # Seen BEFORE the score: not a change since rating. Same state as the registry row: not a change.
+    s.add(McpListingHistory(server_id="srv1", listing_sha256="b" * 64, changed_fields="description",
+                            observed_at=WHEN - timedelta(days=5)))
+    s.commit()
+    monkeypatch.setattr(P, "LIMITER", P._RateLimiter())
+    assert "The listing has changed since this was rated" not in c.get("/s/srv1").text
+    s.add(McpListingHistory(server_id="srv1", listing_sha256="c" * 64, changed_fields="url,description",
+                            observed_at=WHEN + timedelta(days=9)))
+    s.commit()
+    page = c.get("/s/srv1").text
+    assert "The listing has changed since this was rated: on 2026-12-12 we saw a different link and description" in page
+    j = c.get("/evidence/srv1").json()
+    assert j["listing_changed_since_rated"] == {"seen_on": "2026-12-12", "fields": ["url", "description"],
+                                                "listing_sha256": "c" * 64}
+    s.add(McpListingHistory(server_id="srv1", listing_sha256=SHA, changed_fields="description",
+                            observed_at=WHEN + timedelta(days=12)))      # changed back to what we hold
+    s.commit()
+    s.close()
+    assert "The listing has changed since this was rated" not in c.get("/s/srv1").text
+    assert c.get("/evidence/pay1").json()["listing_changed_since_rated"] is None
+
+
+def test_listing_change_reads_none_when_the_table_is_missing():
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    with sessionmaker(bind=eng)() as s:
+        assert X.listing_change(s, "srv1", SHA, WHEN) is None
+
+
+def _importer(names):
+    import ast
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "harvest" / "sprint_import.py").read_text(encoding="utf-8")
+    keep = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in names]
+    ns = {"hashlib": hashlib, "json": json}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "sprint_import_part", "exec"), ns)
+    return ns
+
+
+def test_importer_fingerprint_is_the_pages_fingerprint():
+    ns = _importer({"listing_sha"})
+    for args in (("demo/server", "github", "https://github.com/demo/server", "Reads your files."),
+                 (None, None, None, None), ("ünï", "npm", "https://x/y", "é" * 50)):
+        assert ns["listing_sha"](*args) == X.listing_fingerprint(*args)
+
+
+def test_importer_reports_only_real_changes():
+    ns = _importer({"listing_sha", "changed_listings"})
+    stored = {"a": ("n", "github", "https://u", "old words"), "b": ("n", "github", "https://u", "same"),
+              "c": ("n", "npm", "https://u", "x"), "d": ("n", "github", "https://u", "kept")}
+    got = ns["changed_listings"]([
+        ("a", "n", "github", "https://u", "new words", "sprint_gh"),
+        ("a", "n", "github", "https://u", "new words", "sprint_gh"),       # the same state twice
+        ("b", "n", "github", "https://u", "same", "sprint_gh"),            # unchanged
+        ("c", "n", "github", "https://u", "y", "sprint_gh"),               # another source's row
+        ("d", "n", "github", "https://u2", "", "sprint_gh"),               # link moved, description not fetched
+        ("e", "n", "github", "https://u", "new", "sprint_gh"),             # not in prod
+    ], stored)
+    assert [(r[0], r[6]) for r in got] == [("a", "description"), ("d", "url")]
+    assert got[0][1] == X.listing_fingerprint("n", "github", "https://u", "new words")
+    assert got[1][5] == "kept" and got[1][1] == X.listing_fingerprint("n", "github", "https://u2", "kept")
+
+
+def test_migration_0021_follows_0020_and_only_creates_its_table():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "migrations/versions/0021_listing_history.py").read_text()
+    assert 'down_revision = "0020_dispute_public_reason"' in src
+    assert src.count("create_table") == 1 and "mcp_server_registry" not in src.split("def upgrade")[1]

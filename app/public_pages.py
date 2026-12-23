@@ -279,6 +279,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
+    # A later harvest saw a different listing (mcp_listing_history). Display only.
+    view["listing_changed"] = _explain.listing_change(db, server_id, view["listing_sha256"], ts)
     # Too little behind the rating: show no tier (rating_evidence.py). Off unless UNRATED_DISPLAY=1.
     if not view["held_back"]:
         shown, ev = _rating.published(db, reg, labels, published)
@@ -419,6 +421,8 @@ def render_page(view: dict) -> str:
         rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
                      f'<p class="note">{_esc(_explain.FIX_NOTE)}</p>'
                      if rows else "")
+        if view.get("listing_changed"):
+            rows_html += f'<p class="note"><b>{_esc(_explain.changed_line(view["listing_changed"]))}</b></p>'
         if view.get("listing_sha256"):
             rows_html += (f'<p class="note" style="word-break:break-all">{_esc(_explain.rated_line(view))} '
                           f'<a href="/evidence/{_esc(sid)}" rel="nofollow">Download the evidence '

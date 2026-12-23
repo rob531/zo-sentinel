@@ -221,3 +221,28 @@ def test_candidate_lines():
     got = refresh.parse_candidates("npm:@a/b=MAL-1@aa,bb  # note\njunk\npypi:x=MAL-2@cc\nnpm:y=MAL-3@NOT-HEX\n")
     assert got == {("npm", "@a/b"): {"advisory": "MAL-1", "server_ids": ("aa", "bb")},
                    ("pypi", "x"): {"advisory": "MAL-2", "server_ids": ("cc",)}}
+
+
+def test_npm_holding_releases_are_not_releases_of_the_package(monkeypatch):
+    """What npm leaves behind when it removes malware (seen on proxy-seller-mcp, 2026-12-23)."""
+    _refresh_module()
+    import version_status_report as REP
+    npm = {"name": "npm", "email": "npm@npmjs.com"}
+    doc = {"dist-tags": {"latest": "0.0.1-security"},
+           "versions": {"0.0.0-stage": {"description": "Temporary package for staged publishing", "_npmUser": npm},
+                        "0.0.1-security": {"description": "security holding package", "_npmUser": npm}},
+           "time": {"created": "x", "modified": "y", "0.1.7": "2026-06-10T09:35:32Z", "0.2.3": "2026-08-10T13:32:23Z",
+                    "0.0.0-stage": "2026-12-03T14:53:44Z", "0.0.1-security": "2026-12-03T14:57:53Z"}}
+    adv = {"id": "MAL-2026-10541", "published": "2026-06-11T00:00:00Z",
+           "affected": [{"package": {"name": "proxy-seller-mcp", "ecosystem": "npm"}, "versions": ["0.1.7"]}]}
+    monkeypatch.setattr(REP, "_get", lambda url: doc if "registry.npmjs.org" in url else adv)
+    rel = REP.releases("npm", "proxy-seller-mcp")
+    assert rel["registry_removed"] and rel["installable"] == [] and rel["latest"] is None
+    assert rel["ever_published"] == ["0.1.7", "0.2.3"]
+    st = REP.status_for("npm", "proxy-seller-mcp", ["MAL-2026-10541"], "2026-12-23")
+    assert st["state"] == VS.WITHDRAWN and st["malicious"] and st["registry_removed"]
+    # a publisher's own "-security" release is an ordinary release
+    own = {"dist-tags": {"latest": "0.1.2-security"}, "time": {"0.1.2-security": "2026-01-01T00:00:00Z"},
+           "versions": {"0.1.2-security": {"description": "a secure server", "_npmUser": {"name": "someone"}}}}
+    monkeypatch.setattr(REP, "_get", lambda url: own)
+    assert REP.releases("npm", "mcp-secure-server")["installable"] == ["0.1.2-security"]

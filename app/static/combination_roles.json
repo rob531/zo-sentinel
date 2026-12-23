@@ -1,0 +1,1208 @@
+{
+ "about": "Public role list for the Scan my config combination check. A role is what a server's own documentation says its tools do; it is not a rating and never feeds one. 'strong' means the role holds for anyone or anything (any web page, any address, a whole mailbox); 'weak' means it is limited to one workspace or one vendor's content and does not count towards a warning. A server listed with no roles was read and found to hold none. A read-only setting in the config closes the way out for the servers named in read_only_closes. Name rules are a guess from a server's name and lower the stated confidence. Dispute an entry through the site's dispute form.",
+ "version": "2026-12-23",
+ "read_only_closes": [
+  "@modelcontextprotocol/server-github"
+ ],
+ "servers": {
+  "@21st-dev/magic": {
+   "label": "21st.dev Magic",
+   "roles": {}
+  },
+  "@angular/cli": {
+   "label": "Angular CLI",
+   "roles": {}
+  },
+  "@automatalabs/mcp-server-playwright": {
+   "label": "Playwright (Automata Labs)",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "@azure-devops/mcp": {
+   "label": "Azure DevOps",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns work items written by other people in your organisation"
+    ],
+    "private_data": [
+     "strong",
+     "reads your organisation's repositories and work items"
+    ]
+   }
+  },
+  "@benborla29/mcp-server-mysql": {
+   "label": "MySQL",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "@browserbasehq/mcp": {
+   "label": "Browserbase",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "@browsermcp/mcp": {
+   "label": "Browser MCP",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "strong",
+     "drives your own browser, with the sites you are signed in to"
+    ]
+   }
+  },
+  "@bytebase/dbhub": {
+   "label": "DBHub",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "@chakra-ui/react-mcp": {
+   "label": "Chakra UI",
+   "roles": {}
+  },
+  "@cloudflare/mcp-server-cloudflare": {
+   "label": "Cloudflare",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your account's resources and stored data"
+    ],
+    "way_out": [
+     "strong",
+     "can publish a public endpoint"
+    ]
+   }
+  },
+  "@elastic/mcp-server-elasticsearch": {
+   "label": "Elasticsearch",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "@executeautomation/playwright-mcp-server": {
+   "label": "Playwright (ExecuteAutomation)",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "@gongrzhe/server-gmail-autoauth-mcp": {
+   "label": "Gmail (community)",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns mail from any sender"
+    ],
+    "private_data": [
+     "strong",
+     "reads your mailbox"
+    ],
+    "way_out": [
+     "strong",
+     "sends mail to any address"
+    ]
+   }
+  },
+  "@hyperbrowser/mcp": {
+   "label": "Hyperbrowser",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "@jetbrains/mcp-proxy": {
+   "label": "JetBrains IDE",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and edits the open project's files"
+    ],
+    "way_out": [
+     "strong",
+     "runs terminal commands, which can reach the network"
+    ]
+   }
+  },
+  "@kazuph/mcp-fetch": {
+   "label": "Fetch (community)",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns the content of any web page"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "@kimsungwhee/apple-docs-mcp": {
+   "label": "Apple docs",
+   "roles": {}
+  },
+  "@mastra/mcp-docs-server": {
+   "label": "Mastra docs",
+   "roles": {}
+  },
+  "@mettamatt/code-reasoning": {
+   "label": "Code Reasoning",
+   "roles": {}
+  },
+  "@modelcontextprotocol/server-aws-kb-retrieval": {
+   "label": "AWS knowledge base retrieval",
+   "roles": {
+    "private_data": [
+     "strong",
+     "returns passages from the knowledge base you connect"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-brave-search": {
+   "label": "Brave Search",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns web search results"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-everything": {
+   "label": "Everything (test server)",
+   "roles": {}
+  },
+  "@modelcontextprotocol/server-filesystem": {
+   "label": "Filesystem",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes files in the folders you allow"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-gdrive": {
+   "label": "Google Drive",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the Drive files its account can see"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-github": {
+   "label": "GitHub",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns issues, pull requests and files that anyone can write on public repositories"
+    ],
+    "private_data": [
+     "strong",
+     "reads the private repositories its token can reach"
+    ],
+    "way_out": [
+     "strong",
+     "creates issues, comments and files, including on public repositories"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-gitlab": {
+   "label": "GitLab",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns issues and merge requests that other people write"
+    ],
+    "private_data": [
+     "strong",
+     "reads the private projects its token can reach"
+    ],
+    "way_out": [
+     "strong",
+     "creates issues, comments and files, including on public projects"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-google-maps": {
+   "label": "Google Maps",
+   "roles": {}
+  },
+  "@modelcontextprotocol/server-memory": {
+   "label": "Memory",
+   "roles": {
+    "private_data": [
+     "weak",
+     "stores what the agent was asked to remember"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-postgres": {
+   "label": "PostgreSQL",
+   "roles": {
+    "private_data": [
+     "strong",
+     "runs queries on the database you connect"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-puppeteer": {
+   "label": "Puppeteer",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns the content of any web page"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-redis": {
+   "label": "Redis",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes the keys of the store you connect"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-sequential-thinking": {
+   "label": "Sequential Thinking",
+   "roles": {}
+  },
+  "@modelcontextprotocol/server-slack": {
+   "label": "Slack",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns messages written by other people in the workspace"
+    ],
+    "private_data": [
+     "strong",
+     "reads channel history and messages"
+    ],
+    "way_out": [
+     "weak",
+     "posts messages inside the workspace"
+    ]
+   }
+  },
+  "@modelcontextprotocol/server-sqlite": {
+   "label": "SQLite",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes the database file you give it"
+    ]
+   }
+  },
+  "@perplexity-ai/mcp-server": {
+   "label": "Perplexity",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns answers built from web pages"
+    ],
+    "way_out": [
+     "strong",
+     "fetches pages by address"
+    ]
+   }
+  },
+  "@playwright/mcp": {
+   "label": "Playwright",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "@stripe/mcp": {
+   "label": "Stripe",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads customer and payment records"
+    ]
+   }
+  },
+  "@sveltejs/mcp": {
+   "label": "Svelte",
+   "roles": {}
+  },
+  "@toolbox-sdk/server": {
+   "label": "MCP Toolbox for Databases",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "@upstash/context7-mcp": {
+   "label": "Context7",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns library documentation that anyone can contribute"
+    ]
+   }
+  },
+  "@upstash/mcp-server": {
+   "label": "Upstash",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "@wonderwhy-er/desktop-commander": {
+   "label": "Desktop Commander",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes files on this machine"
+    ],
+    "way_out": [
+     "strong",
+     "runs terminal commands, which can reach the network"
+    ]
+   }
+  },
+  "awslabs.aws-api-mcp-server": {
+   "label": "AWS API",
+   "roles": {
+    "private_data": [
+     "strong",
+     "calls AWS with your credentials"
+    ],
+    "way_out": [
+     "strong",
+     "runs AWS commands, which can copy data elsewhere"
+    ]
+   }
+  },
+  "awslabs.aws-documentation-mcp-server": {
+   "label": "AWS documentation",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns AWS's own documentation"
+    ]
+   }
+  },
+  "chrome-devtools-mcp": {
+   "label": "Chrome DevTools",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "opens any web page and returns what is on it"
+    ],
+    "way_out": [
+     "strong",
+     "visits and submits forms to any address"
+    ],
+    "private_data": [
+     "weak",
+     "can use sessions already signed in within its browser profile"
+    ]
+   }
+  },
+  "duckduckgo-mcp-server": {
+   "label": "DuckDuckGo",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns web search results and page text"
+    ],
+    "way_out": [
+     "strong",
+     "fetches any address it is given"
+    ]
+   }
+  },
+  "exa-mcp-server": {
+   "label": "Exa",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns web search results and page text"
+    ],
+    "way_out": [
+     "strong",
+     "reads any address it is given"
+    ]
+   }
+  },
+  "firebase-tools": {
+   "label": "Firebase",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your Firebase project's data and settings"
+    ]
+   }
+  },
+  "firecrawl-mcp": {
+   "label": "Firecrawl",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns the content of any page it scrapes"
+    ],
+    "way_out": [
+     "strong",
+     "scrapes any address it is given"
+    ]
+   }
+  },
+  "github.com/oraios/serena": {
+   "label": "Serena",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and edits the project's files"
+    ],
+    "way_out": [
+     "strong",
+     "runs shell commands, which can reach the network"
+    ]
+   }
+  },
+  "hashicorp/terraform-mcp-server": {
+   "label": "Terraform",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads HCP Terraform workspaces and variables when given a token"
+    ]
+   }
+  },
+  "host:docs.mcp.cloudflare.com": {
+   "label": "Cloudflare docs",
+   "roles": {}
+  },
+  "host:gcal.mcp.claude.com": {
+   "label": "Google Calendar connector",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns events, including invitations from people outside"
+    ],
+    "private_data": [
+     "strong",
+     "reads your calendar"
+    ]
+   }
+  },
+  "host:gmail.mcp.claude.com": {
+   "label": "Gmail connector",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns mail from any sender"
+    ],
+    "private_data": [
+     "strong",
+     "reads your mailbox"
+    ]
+   }
+  },
+  "host:learn.microsoft.com": {
+   "label": "Microsoft Learn",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns Microsoft's own documentation"
+    ]
+   }
+  },
+  "host:mcp.atlassian.com": {
+   "label": "Atlassian (Jira, Confluence)",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns tickets and pages written by other people in your organisation"
+    ],
+    "private_data": [
+     "strong",
+     "reads the Jira and Confluence content your account can see"
+    ],
+    "way_out": [
+     "weak",
+     "creates tickets and pages inside your site"
+    ]
+   }
+  },
+  "host:mcp.docs.astro.build": {
+   "label": "Astro docs",
+   "roles": {}
+  },
+  "host:mcp.figma.com": {
+   "label": "Figma",
+   "roles": {
+    "private_data": [
+     "weak",
+     "reads the design files its token can open"
+    ]
+   }
+  },
+  "host:mcp.linear.app": {
+   "label": "Linear",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns issues written by other people in the workspace"
+    ],
+    "private_data": [
+     "strong",
+     "reads the workspace's issues and projects"
+    ],
+    "way_out": [
+     "weak",
+     "creates issues and comments inside the workspace"
+    ]
+   }
+  },
+  "host:mcp.notion.com": {
+   "label": "Notion",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns pages written by other people in the workspace"
+    ],
+    "private_data": [
+     "strong",
+     "reads the Notion pages shared with it"
+    ],
+    "way_out": [
+     "weak",
+     "creates and edits pages inside the workspace"
+    ]
+   }
+  },
+  "host:mcp.posthog.com": {
+   "label": "PostHog",
+   "roles": {
+    "private_data": [
+     "weak",
+     "reads your product analytics"
+    ]
+   }
+  },
+  "host:mcp.supabase.com": {
+   "label": "Supabase",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns database rows, which can hold text your users submitted"
+    ],
+    "private_data": [
+     "strong",
+     "runs SQL on your Supabase projects"
+    ],
+    "way_out": [
+     "strong",
+     "can deploy functions that reach the network"
+    ]
+   }
+  },
+  "host:mcp.vercel.com": {
+   "label": "Vercel",
+   "roles": {
+    "private_data": [
+     "weak",
+     "reads your projects, deployments and logs"
+    ]
+   }
+  },
+  "host:microsoft365.mcp.claude.com": {
+   "label": "Microsoft 365 connector",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns mail from any sender"
+    ],
+    "private_data": [
+     "strong",
+     "reads your mail, files and calendar"
+    ]
+   }
+  },
+  "host:nuxt.com": {
+   "label": "Nuxt docs",
+   "roles": {}
+  },
+  "mcp-clickhouse": {
+   "label": "ClickHouse",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "mcp-deepwiki": {
+   "label": "DeepWiki",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns documentation generated from public repositories"
+    ]
+   }
+  },
+  "mcp-obsidian": {
+   "label": "Obsidian",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the notes in your vault"
+    ]
+   }
+  },
+  "mcp-server-fetch": {
+   "label": "Fetch",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns the content of any web page"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "mcp-server-git": {
+   "label": "Git",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the contents and history of local repositories"
+    ]
+   }
+  },
+  "mcp-server-kubernetes": {
+   "label": "Kubernetes",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads cluster resources, which can include secrets"
+    ],
+    "way_out": [
+     "strong",
+     "can start workloads that reach the network"
+    ]
+   }
+  },
+  "mcp-server-sentry": {
+   "label": "Sentry",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns error reports, which can contain text sent by site visitors"
+    ],
+    "private_data": [
+     "weak",
+     "reads your project's error data"
+    ]
+   }
+  },
+  "mcp-server-time": {
+   "label": "Time",
+   "roles": {}
+  },
+  "mongodb-mcp-server": {
+   "label": "MongoDB",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "next-devtools-mcp": {
+   "label": "Next.js DevTools",
+   "roles": {}
+  },
+  "postgres-mcp": {
+   "label": "Postgres MCP",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the data in the store you connect"
+    ]
+   }
+  },
+  "shadcn": {
+   "label": "shadcn/ui",
+   "roles": {}
+  },
+  "task-master-ai": {
+   "label": "Task Master",
+   "roles": {}
+  },
+  "tavily-mcp": {
+   "label": "Tavily",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns web search results and page text"
+    ],
+    "way_out": [
+     "strong",
+     "extracts any address it is given"
+    ]
+   }
+  },
+  "xcodebuildmcp": {
+   "label": "XcodeBuild",
+   "roles": {}
+  }
+ },
+ "aliases": {
+  "@brave/brave-search-mcp-server": "@modelcontextprotocol/server-brave-search",
+  "@browserbasehq/mcp-server-browserbase": "@browserbasehq/mcp",
+  "@jpisnice/shadcn-ui-mcp-server": "shadcn",
+  "@modelcontextprotocol/server-fetch": "mcp-server-fetch",
+  "@modelcontextprotocol/server-git": "mcp-server-git",
+  "@modelcontextprotocol/server-time": "mcp-server-time",
+  "@notionhq/notion-mcp-server": "host:mcp.notion.com",
+  "@sentry/mcp-server": "mcp-server-sentry",
+  "@supabase/mcp-server-supabase": "host:mcp.supabase.com",
+  "@tokenizin/mcp-npx-fetch": "@kazuph/mcp-fetch",
+  "@zereight/mcp-gitlab": "@modelcontextprotocol/server-gitlab",
+  "crystaldba/postgres-mcp": "postgres-mcp",
+  "fetch-mcp": "@kazuph/mcp-fetch",
+  "figma-developer-mcp": "host:mcp.figma.com",
+  "ghcr.io/github/github-mcp-server": "@modelcontextprotocol/server-github",
+  "github.com/github/github-mcp-server": "@modelcontextprotocol/server-github",
+  "host:api.githubcopilot.com": "@modelcontextprotocol/server-github",
+  "host:mcp.context7.com": "@upstash/context7-mcp",
+  "host:mcp.deepwiki.com": "mcp-deepwiki",
+  "host:mcp.dev.azure.com": "@azure-devops/mcp",
+  "host:mcp.exa.ai": "exa-mcp-server",
+  "host:mcp.firecrawl.dev": "firecrawl-mcp",
+  "host:mcp.sentry.dev": "mcp-server-sentry",
+  "host:mcp.slack.com": "@modelcontextprotocol/server-slack",
+  "host:mcp.stripe.com": "@stripe/mcp",
+  "host:mcp.svelte.dev": "@sveltejs/mcp",
+  "host:mcp.tavily.com": "tavily-mcp",
+  "host:ui.nuxt.com": "host:nuxt.com",
+  "hyperbrowser-mcp": "@hyperbrowser/mcp",
+  "kubernetes-mcp-server": "mcp-server-kubernetes",
+  "mcp-atlassian": "host:mcp.atlassian.com",
+  "mcp-fetch-server": "@kazuph/mcp-fetch",
+  "mcp-server-filesystem": "@modelcontextprotocol/server-filesystem",
+  "mcp-server-memory": "@modelcontextprotocol/server-memory",
+  "mcp-server-mysql": "@benborla29/mcp-server-mysql",
+  "mcp-server-sequential-thinking": "@modelcontextprotocol/server-sequential-thinking",
+  "mcp-server-sqlite": "@modelcontextprotocol/server-sqlite",
+  "mcp/brave-search": "@modelcontextprotocol/server-brave-search",
+  "mcp/duckduckgo": "duckduckgo-mcp-server",
+  "mcp/everything": "@modelcontextprotocol/server-everything",
+  "mcp/fetch": "mcp-server-fetch",
+  "mcp/filesystem": "@modelcontextprotocol/server-filesystem",
+  "mcp/gdrive": "@modelcontextprotocol/server-gdrive",
+  "mcp/git": "mcp-server-git",
+  "mcp/github": "@modelcontextprotocol/server-github",
+  "mcp/github-mcp-server": "@modelcontextprotocol/server-github",
+  "mcp/gitlab": "@modelcontextprotocol/server-gitlab",
+  "mcp/google-maps": "@modelcontextprotocol/server-google-maps",
+  "mcp/kubernetes": "mcp-server-kubernetes",
+  "mcp/memory": "@modelcontextprotocol/server-memory",
+  "mcp/mongodb": "mongodb-mcp-server",
+  "mcp/notion": "host:mcp.notion.com",
+  "mcp/perplexity-ask": "@perplexity-ai/mcp-server",
+  "mcp/playwright": "@playwright/mcp",
+  "mcp/postgres": "@modelcontextprotocol/server-postgres",
+  "mcp/puppeteer": "@modelcontextprotocol/server-puppeteer",
+  "mcp/redis": "@modelcontextprotocol/server-redis",
+  "mcp/sequentialthinking": "@modelcontextprotocol/server-sequential-thinking",
+  "mcp/slack": "@modelcontextprotocol/server-slack",
+  "mcp/sqlite": "@modelcontextprotocol/server-sqlite",
+  "mcp/time": "mcp-server-time",
+  "mcr.microsoft.com/playwright/mcp": "@playwright/mcp",
+  "obsidian-mcp": "mcp-obsidian",
+  "puppeteer-mcp-server": "@modelcontextprotocol/server-puppeteer",
+  "serena": "github.com/oraios/serena",
+  "serena-mcp-server": "github.com/oraios/serena",
+  "server-perplexity-ask": "@perplexity-ai/mcp-server",
+  "shadcn-vue": "shadcn",
+  "slack-mcp-server": "@modelcontextprotocol/server-slack"
+ },
+ "name_rules": [
+  {
+   "words": [
+    "playwright",
+    "puppeteer",
+    "selenium",
+    "browser",
+    "chrome",
+    "chromium",
+    "webdriver",
+    "browserbase"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it opens web pages"
+    ],
+    "way_out": [
+     "strong",
+     "its name suggests it can visit any address"
+    ]
+   }
+  },
+  {
+   "words": [
+    "fetch",
+    "webfetch",
+    "scrape",
+    "scraper",
+    "scraping",
+    "crawl",
+    "crawler",
+    "crawl4ai",
+    "firecrawl",
+    "jina"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns web pages"
+    ],
+    "way_out": [
+     "strong",
+     "its name suggests it requests any address"
+    ]
+   }
+  },
+  {
+   "words": [
+    "brave",
+    "tavily",
+    "exa",
+    "duckduckgo",
+    "ddg",
+    "serper",
+    "serpapi",
+    "searxng",
+    "perplexity",
+    "websearch",
+    "googlesearch"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns web search results"
+    ]
+   }
+  },
+  {
+   "words": [
+    "reddit",
+    "twitter",
+    "youtube",
+    "hackernews",
+    "rss",
+    "wikipedia",
+    "tiktok",
+    "instagram",
+    "mastodon",
+    "bluesky"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns posts written by the public"
+    ]
+   }
+  },
+  {
+   "words": [
+    "filesystem"
+   ],
+   "roles": {
+    "private_data": [
+     "strong",
+     "its name suggests it reads local files"
+    ]
+   }
+  },
+  {
+   "words": [
+    "shell",
+    "terminal",
+    "bash",
+    "ssh",
+    "commander",
+    "iterm",
+    "powershell"
+   ],
+   "roles": {
+    "private_data": [
+     "strong",
+     "its name suggests it runs commands on a machine"
+    ],
+    "way_out": [
+     "strong",
+     "its name suggests it runs commands, which can reach the network"
+    ]
+   }
+  },
+  {
+   "words": [
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mariadb",
+    "sqlite",
+    "mssql",
+    "sqlserver",
+    "mongo",
+    "mongodb",
+    "redis",
+    "database",
+    "sql",
+    "clickhouse",
+    "snowflake",
+    "bigquery",
+    "duckdb",
+    "supabase",
+    "neo4j",
+    "elasticsearch",
+    "dynamodb",
+    "firestore",
+    "dbhub",
+    "databricks"
+   ],
+   "roles": {
+    "private_data": [
+     "strong",
+     "its name suggests it reads a database"
+    ]
+   }
+  },
+  {
+   "words": [
+    "gmail",
+    "email",
+    "mail",
+    "outlook",
+    "imap",
+    "smtp"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns mail from any sender"
+    ],
+    "private_data": [
+     "strong",
+     "its name suggests it reads a mailbox"
+    ],
+    "way_out": [
+     "strong",
+     "its name suggests it sends mail"
+    ]
+   }
+  },
+  {
+   "words": [
+    "whatsapp",
+    "telegram",
+    "imessage",
+    "sms",
+    "discord"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns messages from other people"
+    ],
+    "private_data": [
+     "strong",
+     "its name suggests it reads message history"
+    ],
+    "way_out": [
+     "weak",
+     "its name suggests it sends messages"
+    ]
+   }
+  },
+  {
+   "words": [
+    "slack",
+    "teams"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "its name suggests it returns messages from colleagues"
+    ],
+    "private_data": [
+     "strong",
+     "its name suggests it reads message history"
+    ],
+    "way_out": [
+     "weak",
+     "its name suggests it posts inside a workspace"
+    ]
+   }
+  },
+  {
+   "words": [
+    "github",
+    "gitlab",
+    "bitbucket",
+    "gitea"
+   ],
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its name suggests it returns issues other people write"
+    ],
+    "private_data": [
+     "strong",
+     "its name suggests it reads private repositories"
+    ],
+    "way_out": [
+     "strong",
+     "its name suggests it can write to public repositories"
+    ]
+   }
+  },
+  {
+   "words": [
+    "notion",
+    "confluence",
+    "jira",
+    "atlassian",
+    "asana",
+    "trello",
+    "clickup",
+    "airtable",
+    "sharepoint",
+    "onedrive",
+    "gdrive",
+    "googledrive",
+    "dropbox",
+    "obsidian",
+    "evernote",
+    "onenote",
+    "gsheets",
+    "googlesheets",
+    "calendar",
+    "gcal",
+    "hubspot",
+    "salesforce",
+    "zendesk",
+    "stripe",
+    "shopify",
+    "quickbooks",
+    "xero"
+   ],
+   "roles": {
+    "private_data": [
+     "strong",
+     "its name suggests it reads business or personal records"
+    ]
+   }
+  },
+  {
+   "words": [
+    "aws",
+    "azure",
+    "gcp",
+    "gcloud",
+    "kubernetes",
+    "k8s",
+    "kubectl",
+    "cloudflare",
+    "1password",
+    "bitwarden",
+    "keychain",
+    "secrets"
+   ],
+   "roles": {
+    "private_data": [
+     "strong",
+     "its name suggests it reads cloud resources or secrets"
+    ]
+   }
+  }
+ ]
+}

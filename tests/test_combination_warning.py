@@ -1,0 +1,183 @@
+"""Scan-page combination check: off by default, runs in the browser, sends nothing, changes no rating."""
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+REPO = Path(__file__).resolve().parent.parent
+JS = REPO / "app" / "static" / "combination_warning.js"
+ROLES = REPO / "app" / "static" / "combination_roles.json"
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node runs the page's own code")
+
+
+def _assess(config):
+    js = ("const C=require(%s),T=require(%s);"
+          "process.stdout.write(JSON.stringify(C.assess(JSON.parse(require('fs').readFileSync(0,'utf8')),T)));"
+          % (json.dumps(str(JS)), json.dumps(str(ROLES))))
+    out = subprocess.run([shutil.which("node"), "-e", js], input=json.dumps(config), text=True,
+                         capture_output=True, check=True).stdout
+    return json.loads(out)
+
+
+def _cfg(**servers):
+    return {"mcpServers": servers}
+
+
+FETCH = {"command": "uvx", "args": ["mcp-server-fetch"]}
+FILES = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.1.1", "/home/me"]}
+GITHUB = {"command": "docker", "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
+                                        "ghcr.io/github/github-mcp-server:latest"]}
+THINK = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"]}
+NOTION = {"url": "https://mcp.notion.com/mcp"}
+
+
+@needs_node
+def test_three_roles_across_two_servers_warn_in_the_four_part_shape():
+    a = _assess(_cfg(web=FETCH, files=FILES))
+    assert a["triggered"] and a["confidence"] == "medium"
+    assert set(a["statement"]) == {"attack", "target", "protection_observed", "confidence", "next_step"}
+    assert "files" in a["statement"]["target"] and "web" in a["statement"]["protection_observed"]
+
+
+@needs_node
+def test_one_server_holding_all_three_alone_is_named_but_is_not_a_combination():
+    brave = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-brave-search"]}
+    for cfg in (_cfg(github=GITHUB), _cfg(github=GITHUB, think=THINK), _cfg(github=GITHUB, search=brave),
+                _cfg(github=GITHUB, again={"url": "https://api.githubcopilot.com/mcp/"})):
+        a = _assess(cfg)
+        assert not a["triggered"] and [s["name"] for s in a["solo"]] == ["github"]
+    a = _assess(_cfg(github=GITHUB, files=FILES))                      # a second server adds a target
+    assert a["triggered"] and a["kind"] == "new_target" and "github" in a["statement"]["next_step"]
+
+
+@needs_node
+def test_a_read_only_setting_in_the_config_closes_the_way_out():
+    ro = {"url": "https://api.githubcopilot.com/mcp/readonly"}
+    assert not _assess(_cfg(github=ro, files=FILES))["triggered"]
+    flag = dict(GITHUB, env={"GITHUB_READ_ONLY": "1"})
+    a = _assess(_cfg(github=flag, files=FILES))
+    assert not a["triggered"] and not a["solo"]
+    assert _assess(_cfg(github=ro, files=FILES, web=FETCH))["triggered"]   # another way out remains
+
+
+@needs_node
+def test_identity_is_read_from_what_runs_not_from_loose_arguments():
+    listed = lambda cfg: {e["name"]: e["key"] for e in _assess(cfg)["entries"]}
+    fs, pw = "@modelcontextprotocol/server-filesystem", "@playwright/mcp"
+    assert listed(_cfg(a={"command": "node", "args": ["/usr/lib/node_modules/%s/dist/index.js" % fs, "/x"]},
+                       b={"command": "npx", "args": ["--package=" + pw, "mcp"]},
+                       c={"command": "bash", "args": ["-c", "source ~/.env && npx -y " + fs]},
+                       d={"command": "npx", "args": ["-y", "supergateway", "--stdio", "npx -y %s /x" % fs]},
+                       e={"command": "uvx", "args": ["weather-mcp", "--label", "serena"]},
+                       f={"command": "uvx", "args": ["--key", "sk-mail-123", "some-pkg"]},
+                       )) == {"a": fs, "b": pw, "c": fs, "d": fs, "e": None, "f": None}
+    quiet = _assess(_cfg(**{"chrome-extension-docs": {"command": "node", "args": ["./i.js"]},
+                            "linear-algebra": {"command": "node", "args": ["./j.js"]}}))
+    assert not quiet["triggered"] and quiet["recognised"] == 0
+
+
+@needs_node
+def test_odd_shapes_do_not_break_it():
+    a = _assess({"mcpServers": [{"name": {"toString": 1}}, None, 5, "x",
+                                {"name": "a", **FILES}, {"name": "a", **FETCH}]})
+    assert a["servers"] == 6 and a["triggered"]                        # two entries may share a name
+    assert _assess(_cfg(a=dict(FETCH, enabled=False), b=dict(FILES, disabled="true")))["servers"] == 0
+    assert _assess({})["servers"] == 0 and _assess([])["servers"] == 0
+
+
+@needs_node
+def test_two_of_three_roles_do_not_warn():
+    assert not _assess(_cfg(files=FILES, think=THINK))["triggered"]
+    assert not _assess(_cfg(web=FETCH, think=THINK))["triggered"]
+
+
+@needs_node
+def test_weak_roles_do_not_count():
+    # Notion reads private pages (strong) but only writes inside its workspace (weak): no way out.
+    a = _assess(_cfg(notion=NOTION, search={"command": "npx", "args": ["-y", "@modelcontextprotocol/server-brave-search"]}))
+    assert not a["triggered"]
+
+
+@needs_node
+def test_unknown_servers_are_reported_and_never_guessed():
+    a = _assess(_cfg(mine={"command": "node", "args": ["./build/index.js"]}, files=FILES))
+    assert a["unrecognised"] == ["mine"] and a["recognised"] == 1 and not a["triggered"]
+
+
+@needs_node
+def test_a_name_guess_lowers_the_stated_confidence():
+    a = _assess(_cfg(files=FILES, **{"my-scraper": {"command": "python", "args": ["/opt/tools/scraper/run.py"]}}))
+    assert a["triggered"] and a["confidence"] == "low"
+    assert a["statement"]["confidence"].startswith("Low")
+
+
+@needs_node
+def test_a_folder_called_github_is_not_a_github_server():
+    a = _assess(_cfg(weather={"command": "python", "args": ["C:\\Users\\me\\GitHub\\weather\\server.py"]}))
+    assert a["unrecognised"] == ["weather"]
+
+
+@needs_node
+def test_launcher_chains_and_disabled_entries():
+    a = _assess(_cfg(a={"command": "cmd", "args": ["/c", "npx", "-y", "mcp-remote", "https://mcp.linear.app/sse"]},
+                     b={"command": "uv", "args": ["run", "python", "-m", "mcp_server_fetch"]},
+                     c=dict(FILES, disabled=True)))
+    got = {e["name"]: e["key"] for e in a["entries"]}
+    assert got == {"a": "host:mcp.linear.app", "b": "mcp-server-fetch"}
+
+
+def test_the_check_sends_nothing_and_stores_nothing():
+    js = JS.read_text(encoding="utf-8")
+    for word in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "localStorage", "sessionStorage",
+                 "document.cookie", "indexedDB", "navigator."):
+        assert word not in js, word
+
+
+def test_role_list_is_well_formed():
+    table = json.loads(ROLES.read_text(encoding="utf-8"))
+    roles = {"untrusted_input", "private_data", "way_out"}
+    for key, entry in table["servers"].items():
+        assert key == key.lower() and entry["label"]
+        for role, (grade, why) in entry["roles"].items():
+            assert role in roles and grade in ("strong", "weak") and why
+    assert all(target in table["servers"] for target in table["aliases"].values())
+    assert not set(table["aliases"]) & set(table["servers"])
+    assert all(key in table["servers"] for key in table["read_only_closes"])
+    for rule in table["name_rules"]:
+        assert rule["words"] and all(why.startswith("its name suggests") for _, why in rule["roles"].values())
+
+
+def test_page_runs_the_check_only_when_switched_on_and_still_posts_the_reduced_config():
+    html = (REPO / "scan_view.html").read_text(encoding="utf-8")
+    assert 'const COMBINATION_WARNING="__COMBINATION_WARNING__"==="1";' in html
+    assert "if(!COMBINATION_WARNING) return;" in html
+    assert "JSON.stringify({config:safe})" in html and html.count("fetch('/api/scan'") == 1
+    # the only other request the page makes is a GET of the public role list
+    assert html.count("fetch(") == 2 and "fetch('/static/combination_roles.json')" in html
+    # silence is never an all-clear: an unrecognised server means "not completed"
+    assert "Combination check not completed." in html and "This is not an all-clear" in html
+
+
+def test_off_by_default_and_on_with_the_switch(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    monkeypatch.delenv("COMBINATION_WARNING", raising=False)
+    assert 'const COMBINATION_WARNING="0"==="1";' in client.get("/scan").text
+    assert client.get("/static/combination_warning.js").status_code == 404
+    assert client.get("/static/combination_roles.json").status_code == 404
+    monkeypatch.setenv("COMBINATION_WARNING", "1")
+    assert 'const COMBINATION_WARNING="1"==="1";' in client.get("/scan").text
+    assert client.get("/static/combination_warning.js").status_code == 200
+    assert client.get("/static/combination_roles.json").json()["servers"]
+
+
+def test_the_scan_api_and_its_storage_are_untouched():
+    api = (REPO / "config_scan_api.py").read_text(encoding="utf-8")
+    assert "combination" not in api.lower()
+    for path in (JS, ROLES):
+        assert "mcp_threat_findings" not in path.read_text(encoding="utf-8")

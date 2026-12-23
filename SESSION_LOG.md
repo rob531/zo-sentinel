@@ -170,3 +170,7 @@ Routes: /scan, /api/scan
 ## 2026-12-23T15:52:00Z
 Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
 Routes: /s/{id}, /mcp
+
+## 2026-12-23T17:10:00Z
+Scan my config: combination check, built switched off (COMBINATION_WARNING=1 turns it on; the owner decides). Warns when untrusted input, private data and a way out are spread over more than one server, stated as attack, target, protection observed, confidence. Runs in the browser on a public role list; the scan API, ratings and storage are untouched. Measured with tools/combination/measure.js on public configs; an independent review (Claude Opus) found faults that were fixed before this entry. Not a closure claim: a new, unreleased check.
+Routes: /scan, /static/combination_warning.js, /static/combination_roles.json

@@ -65,6 +65,12 @@
   .vuln a{color:var(--acc);text-decoration:none;font-weight:700}
   .vuln .prov{color:var(--dim);font-size:.74rem;margin-top:3px}
   .unknown{color:var(--dim);font-style:italic;font-size:.82rem;margin-top:.4rem}
+  .combo{border:1px solid var(--high);border-radius:12px;padding:1rem;margin-top:.85rem;background:var(--panel)}
+  .combo h3{margin:0 0 .5rem;font-size:.98rem}
+  .combo dl{margin:0;display:grid;grid-template-columns:minmax(8.5rem,auto) 1fr;gap:.35rem .9rem;font-size:.84rem}
+  .combo dt{color:var(--dim)} .combo dd{margin:0}
+  .combo p,.combo-quiet{color:var(--dim);font-size:.8rem;margin:.6rem 0 0}
+  @media(max-width:560px){.combo dl{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -93,6 +99,7 @@
     <span id="status" role="status" aria-live="polite"></span>
   </div>
   <div id="summary"></div>
+  <div id="combo"></div>
   <div id="results"></div>
 </main>
 <script>
@@ -144,6 +151,46 @@ function render(d){
       '<div class="axes">'+axisChips(r.axes)+'</div>'+vulnRows(r)+'</div>';
   }).join('') || '<div class="unknown">No servers found in config.</div>';
 }
+// Combination check: off unless the server renders COMBINATION_WARNING=1. It runs in this browser on
+// the pasted config and a public role list, and sends nothing. It never changes a rating.
+const COMBINATION_WARNING="__COMBINATION_WARNING__"==="1";
+let comboRoles=null;
+function comboHtml(a){
+  if(!a||a.servers<2) return '';
+  const n=a.unrecognised.length;
+  const missed=n
+    ? ' We could not tell what '+n+' of your '+a.servers+' servers do ('+esc(a.unrecognised.slice(0,6).join(', '))+(n>6?', …':'')+'), so they are not part of this check.'
+    : '';
+  const solo=a.solo.length
+    ? '<p class="combo-quiet">On '+(a.solo.length>1?'their':'its')+' own, '+esc(a.solo.map(s=>s.name).join(', '))+' can take in outside text, read private data and send data out. That is part of what '+(a.solo.length>1?'those servers are':'that server is')+' for; a read-only mode, where there is one, narrows it.</p>'
+    : '';
+  if(!a.triggered){
+    if(n) return solo+'<p class="combo-quiet">Combination check not completed.'+missed+'</p>';
+    return solo+'<p class="combo-quiet">Combination check: no chain across servers, going by what each server\'s documentation says it does. This is not an all-clear: we did not test your setup.</p>';
+  }
+  const s=a.statement;
+  return '<div class="combo" role="note"><h3>These servers are riskier together than apart</h3><dl>'+
+    '<dt>Attack</dt><dd>'+esc(s.attack)+'</dd>'+
+    '<dt>Target</dt><dd>'+esc(s.target)+'</dd>'+
+    '<dt>Protection observed</dt><dd>'+esc(s.protection_observed)+'</dd>'+
+    '<dt>Confidence</dt><dd>'+esc(s.confidence)+'</dd></dl>'+
+    '<p>'+esc(s.next_step)+'</p>'+
+    '<p>This is about the set, not any one server, and it changes no rating. It was worked out in your browser.'+missed+'</p></div>'+
+    (a.kind==='spread'?solo:'');
+}
+let comboRun=0;
+async function combination(cfgText){
+  const run=++comboRun;
+  $('combo').innerHTML='';
+  if(!COMBINATION_WARNING) return;
+  try{
+    if(!window.CombinationWarning) await new Promise((ok,no)=>{
+      const sc=document.createElement('script');sc.src='/static/combination_warning.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc);});
+    if(!comboRoles) comboRoles=await (await fetch('/static/combination_roles.json')).json();
+    const html=comboHtml(window.CombinationWarning.assess(JSON.parse(cfgText),comboRoles));
+    if(run===comboRun) $('combo').innerHTML=html;      // a newer scan owns the panel
+  }catch(e){ /* an extra: its failure must not hide the report */ }
+}
 // A config holds API keys (env, headers, args, URL paths and queries). Only each server's name and its
 // public identity leave the browser: owner/repo, npm package, or the bare host of any other address.
 const GIT_RX=/(?:^|[\/@.])(github\.com|gitlab\.com|bitbucket\.org)[\/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i;
@@ -182,7 +229,7 @@ async function scan(){
   try{safe=identitiesOnly(cfg);}
   catch(e){st.classList.add('err');st.textContent='That is not valid JSON, so nothing was sent.';return;}
   $('scanBtn').disabled=true;
-  st.textContent='loading scan…'; $('summary').innerHTML=''; $('results').innerHTML='';
+  st.textContent='loading scan…'; $('summary').innerHTML=''; comboRun++; $('combo').innerHTML=''; $('results').innerHTML='';
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(), SCAN_TIMEOUT_MS);
   try{
@@ -198,7 +245,7 @@ async function scan(){
       st.textContent='error '+r.status+': '+(await r.text()).slice(0,200);
       return;
     }
-    st.textContent=''; render(await r.json());
+    st.textContent=''; render(await r.json()); combination(cfg);
   }catch(e){
     st.classList.add('err');
     st.textContent=(e&&e.name==='AbortError')

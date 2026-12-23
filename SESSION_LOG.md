@@ -188,3 +188,7 @@ Routes: none
 ## 2026-12-23T18:05:00Z
 Version floors: a package listing whose current release a malicious-package record names shows CRITICAL with the dated record, through trust_gate like a reported repository. Off unless VERSION_AWARE_RATING=1 (tools/rescore/version_aware_rating.txt on the tower). One entry today (postmark-mcp on npm). tools/evidence/version_floor_refresh.py re-reads and rewrites the table.
 Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
+
+## 2026-12-23T19:05:00Z
+Crawlers and take-up counts: badge link is nofollow and /badge/ is disallowed in robots.txt (pages that show a badge are unaffected); server pages link the dispute form as /dispute#server_id=<id>, one URL for a crawler; badge embeds count only a browser or GitHub's image proxy; funnel events from declared automation go to funnel_bot; MCP tool calls from our own jobs are counted apart and outside calls are split by source (space, browser, client). Per-network limit for server pages built OFF (PUBLIC_NET_LIMIT_PER_MIN, observe first, PUBLIC_NET_LIMIT_ENFORCE to refuse).
+Routes: /s/{id}, /badge/{id}.svg, /robots.txt, /dispute, /mcp, /api/funnel, /usage/summary

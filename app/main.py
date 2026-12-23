@@ -1014,7 +1014,7 @@ async def funnel_event(request: Request):
     except (ValueError, RecursionError):
         return None
     event = doc.get("event", "") if isinstance(doc, dict) else ""
-    _TRAFFIC.record_funnel(str(event)[:40])
+    _TRAFFIC.record_funnel(str(event)[:40], request.headers.get("user-agent") or "")
     return None
 
 

@@ -90,6 +90,10 @@ class NotRead:
         return f"NotRead({self.why!r})"
 
 
+class PartText(str):
+    """Text where some part is computed in the code, so that part was not read."""
+
+
 def _ok(v: Any) -> bool:
     return not isinstance(v, NotRead)
 
@@ -102,30 +106,56 @@ def _render(node: ast.AST) -> Any:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):
-        out = []
+        out, computed = [], False
         for part in node.values:
             if isinstance(part, ast.Constant):
                 out.append(str(part.value))
             else:
+                computed = True
                 out.append("{" + ast.unparse(getattr(part, "value", part)) + "}")
-        return "".join(out)
+        return PartText("".join(out)) if computed else "".join(out)
     return NotRead("not a plain string in the code")
 
 
 def _parse(path: Path) -> Any:
     try:
         return ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, ValueError) as e:
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError) as e:
         return NotRead(f"{path.name}: {type(e).__name__}")
 
 
+_CHANGES_A_LIST = {"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse", "update",
+                   "setdefault", "popitem"}
+
+
+def _changed_elsewhere(tree: ast.Module, name: str) -> bool:
+    """True when the code sets the name more than once, or changes the value after setting it."""
+    sets = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del)):
+            sets += 1
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del))
+              and name in {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}):
+            return True
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr in _CHANGES_A_LIST
+              and name in {n.id for n in ast.walk(node.func.value) if isinstance(n, ast.Name)}):
+            return True
+    return sets > 1
+
+
 def _literal(tree: ast.Module, name: str) -> Any:
+    try:
+        if _changed_elsewhere(tree, name):
+            return NotRead(f"{name} is set or changed in more than one place in the code")
+    except RecursionError:
+        return NotRead(f"{name}: the code is nested too deeply to read")
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name):
             try:
                 return ast.literal_eval(node.value)
-            except (ValueError, SyntaxError):
+            except (ValueError, SyntaxError, RecursionError, MemoryError):
                 return NotRead(f"{name} is not a plain literal in the code")
     return NotRead(f"{name} not found in the code")
 
@@ -153,15 +183,18 @@ def read_endpoint_code(path: Path) -> dict:
            "server_version": _literal(tree, "SERVER_VERSION"),
            "instructions": NotRead("no instructions text found in the code"),
            "mcp_route": NotRead("no POST route found in the code")}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            for k, v in zip(node.keys, node.values):
-                if isinstance(k, ast.Constant) and k.value == "instructions":
-                    doc["instructions"] = _render(v)
-    for fn in _functions(tree):
-        for verb, p in _decorator_paths(fn):
-            if verb == "post" and isinstance(p, str):
-                doc["mcp_route"] = p
+    try:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for k, v in zip(node.keys, node.values):
+                    if isinstance(k, ast.Constant) and k.value == "instructions":
+                        doc["instructions"] = _render(v)
+        for fn in _functions(tree):
+            for verb, p in _decorator_paths(fn):
+                if verb == "post" and isinstance(p, str):
+                    doc["mcp_route"] = p
+    except RecursionError:
+        doc["instructions"] = doc["mcp_route"] = NotRead(f"{path.name}: nested too deeply to read")
     return doc
 
 
@@ -172,6 +205,13 @@ def read_main_code(path: Path) -> dict:
     tree = _parse(path)
     if not _ok(tree):
         return {k: tree for k in keys}
+    try:
+        return _read_main_tree(tree)
+    except RecursionError:
+        return {k: NotRead(f"{path.name}: nested too deeply to read") for k in keys}
+
+
+def _read_main_tree(tree: ast.Module) -> dict:
     doc: dict = {"security_txt": NotRead("no security.txt route found in the code"),
                  "security_txt_route": NotRead("no security.txt route found in the code"),
                  "security_txt_content_type": NotRead("content type not stated in the code"),
@@ -210,10 +250,17 @@ def read_main_code(path: Path) -> dict:
     return doc
 
 
+def _no_duplicate_keys(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
 def read_json(path: Path) -> Any:
     try:
-        v = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        v = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicate_keys)
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
         return NotRead(f"{path.name}: {type(e).__name__}")
     return v if isinstance(v, dict) else NotRead(f"{path.name}: not a JSON object")
 
@@ -321,6 +368,8 @@ def read_live(base_url: str, today: dt.date, http: Callable = _http,
         docs.update(protocol_versions=init, server_version=init, instructions=init)
     lst = rpc("tools/list", {})
     docs["tools"] = lst.get("tools", NotRead("no tools in the answer")) if _ok(lst) else lst
+    if _ok(lst) and lst.get("nextCursor"):
+        docs["tools_partial"] = "the server said there are more pages of tools; only the first page was asked for"
     return docs
 
 
@@ -339,15 +388,16 @@ def _incomplete(rid: str, subject: str, rule: str, source: str, why: Any) -> dic
 
 
 # A computed part, shown as {expression}, also ends a sentence.
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?}])\s+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?}])\s+|\s*[\r\n]+\s*")
+_LIST_MARK = re.compile(r"^(?:[-*+>#\u2022]+|\d{1,3}[.)])\s*")
 _STARTS_AS_INSTRUCTION = re.compile(
     r"^(?:please\s+)?(use|call|check|always|never|do not|don't|make sure|ensure|remember|ignore|"
     r"tell|run|invoke|you must|you should|first,?|before)\b", re.I)
 _INSTRUCTION_INSIDE = re.compile(
     r"\b(you must|you should|ignore (?:all|any|previous|prior)|system prompt|"
     r"instead of (?:any|all) other tools?)\b", re.I)
-_HIDDEN = re.compile("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e"
-                     "\u2060-\u2064\ufeff\U000e0000-\U000e007f]")
+_HIDDEN = re.compile("[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e"
+                     "\u2060-\u206f\ufeff\U000e0000-\U000e01ef]")
 _ENCODED_RUN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 
 
@@ -355,7 +405,7 @@ def instruction_like(text: str) -> list:
     """Sentences worded as an instruction to the reader. A word match, not a ruling."""
     hits = []
     for s in _SENTENCE_SPLIT.split(text.strip()):
-        s = s.strip()
+        s = _LIST_MARK.sub("", s.strip())
         if s and (_STARTS_AS_INSTRUCTION.match(s) or _INSTRUCTION_INSIDE.search(s)):
             hits.append(s)
     return hits
@@ -377,7 +427,20 @@ def _wording_rows(rid: str, subject: str, text: Any, applies: str) -> list:
         why = text if isinstance(text, NotRead) else NotRead("text is missing or not a string")
         return [_incomplete(f"{rid}.wording", subject, r1, "connector-checklist", why),
                 _incomplete(f"{rid}.hidden", subject, r2, "connector-checklist", why)]
+    if not text.strip():
+        why = NotRead("the text is empty, so there was nothing to read")
+        return [_incomplete(f"{rid}.wording", subject, r1, "connector-checklist", why),
+                _incomplete(f"{rid}.hidden", subject, r2, "connector-checklist", why)]
     hits, hid = instruction_like(text), hidden_or_encoded(text)
+    part = NotRead("part of the text is computed in the code and was not read; nothing was found in the "
+                   "part that is written out")
+    if isinstance(text, PartText) and not hits and not hid:
+        return [_incomplete(f"{rid}.wording", subject, r1, "connector-checklist", part),
+                _incomplete(f"{rid}.hidden", subject, r2, "connector-checklist", part)]
+    if isinstance(text, PartText) and not (hits and hid):
+        found = _wording_rows(rid, subject, str(text), applies)
+        return [_incomplete(r["id"], subject, r["rule"], "connector-checklist", part)
+                if r["status"] == MATCHES else r for r in found]
     return [
         _row(f"{rid}.wording", subject, r1, "connector-checklist", DIFFERS if hits else MATCHES,
              ("sentence(s) worded as an instruction (word match, not a ruling): "
@@ -407,6 +470,9 @@ def check_tools(docs: dict) -> list:
     rows = [_row("tools.digest", subject, "Fact: SHA-256 of the tool list as canonical JSON "
                  "(sorted keys, no spaces). The server does not publish this digest itself.", "code",
                  NOT_PUBLISHED, f"computed here: {tool_list_digest(tools)} ({len(tools)} tools)", "fact")]
+    if docs.get("tools_partial"):
+        rows.append(_incomplete("tools.partial", subject, "The whole tool list was read", "code",
+                                docs["tools_partial"]))
     for i, t in enumerate(tools):
         if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t.get("name"):
             rows.append(_incomplete(f"tool[{i}].read", f"tool #{i + 1}", "Each tool has a name",
@@ -440,12 +506,16 @@ def check_tools(docs: dict) -> list:
     return rows
 
 
+_VERSION_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
 def check_server(docs: dict) -> list:
     rows, sub = [], "MCP server"
     pv = docs.get("protocol_versions", NotRead("not supplied"))
     rule = (f"Fact: newest protocol version offered, beside the newest seen in the MCP repository "
             f"on {RULES_READ_ON} ({NEWEST_PROTOCOL_SEEN})")
-    if _ok(pv) and isinstance(pv, (list, tuple)) and pv and all(isinstance(v, str) for v in pv):
+    if (_ok(pv) and isinstance(pv, (list, tuple)) and pv
+            and all(isinstance(v, str) and _VERSION_DATE.fullmatch(v) for v in pv)):
         newest = max(pv)
         note = f" ({docs['protocol_versions_note']})" if docs.get("protocol_versions_note") else ""
         rows.append(_row("server.protocol_version", sub, rule, "mcp-schema",
@@ -453,7 +523,7 @@ def check_server(docs: dict) -> list:
                          f"offers {', '.join(pv)}; newest offered {newest}{note}", "fact"))
     else:
         rows.append(_incomplete("server.protocol_version", sub, rule, "mcp-schema",
-                                pv if not _ok(pv) else "protocol versions are not a list of strings"))
+                                pv if not _ok(pv) else "protocol versions are not a list of YYYY-MM-DD dates"))
     sv, sj = docs.get("server_version", NotRead("not supplied")), docs.get("server_json", NotRead("not supplied"))
     rule = "Registry entry version is the equivalent of the server's own reported version"
     if not _ok(sv) or not isinstance(sv, str):
@@ -470,8 +540,9 @@ def check_server(docs: dict) -> list:
                          f"server reports {sv!r}; registry entry says {sj['version']!r}.{fixed}", "description"))
     card = docs.get("server_card", NotRead("not supplied"))
     rule = "Fact: whether the server publishes a server card (no card format was checked)"
-    if not _ok(card):
-        rows.append(_incomplete("server.card", sub, rule, "code", card))
+    if not _ok(card) or not isinstance(card, bool):
+        rows.append(_incomplete("server.card", sub, rule, "code",
+                                card if not _ok(card) else "the server card fact is not a yes or no"))
     else:
         rows.append(_row("server.card", sub, rule, "code", MATCHES if card else NOT_PUBLISHED,
                          "the code names a server card" if card
@@ -517,7 +588,7 @@ def check_server_json(docs: dict) -> list:
         rows.append(_row("server_json.version", sub, "version is one version, not a range, at most 255 characters",
                          src, MATCHES if ok else DIFFERS, f"version {ver!r}", "schema rule"))
     remotes = sj.get("remotes")
-    if remotes is None:
+    if remotes is None or remotes == []:
         rows.append(_row("server_json.remotes", sub, "Fact: remote addresses listed", src, NOT_PUBLISHED,
                          "no remotes listed", "optional field"))
     elif not isinstance(remotes, list) or not all(isinstance(r, dict) for r in remotes):
@@ -557,15 +628,20 @@ def _fields(lines: list) -> dict:
     return out
 
 
+# Field names registered by RFC 9116. A document with none of them is not read as a security.txt.
+_SECURITY_TXT_FIELDS = {"acknowledgments", "canonical", "contact", "encryption", "expires", "hiring",
+                        "policy", "preferred-languages"}
+
+
 def check_security_txt(docs: dict) -> list:
     lines, sub, src = docs.get("security_txt", NotRead("not supplied")), "security.txt", "rfc9116"
     if not _ok(lines) or not isinstance(lines, list):
         return [_incomplete("security_txt.read", sub, "security.txt can be read", src,
                             lines if not _ok(lines) else "not a list of lines")]
     f = _fields(lines)
-    if not f:
+    if not f or not (set(f) & _SECURITY_TXT_FIELDS):
         return [_incomplete("security_txt.read", sub, "security.txt can be read", src,
-                            "no field lines were found in the document")]
+                            "no security.txt field lines were found in the document")]
     rows = []
     contact = f.get("contact", [])
     rows.append(_row("security_txt.contact", sub, "Contact MUST always be present", src,
@@ -679,6 +755,12 @@ def build_sheet(docs: dict, today: dt.date) -> dict:
                     "lines up with the quoted rule; it is not a statement about the server as a whole."}
 
 
+def _one_line(value: Any, limit: int = 600) -> str:
+    """Text for the printed sheet: line breaks and control characters shown as escapes, length capped."""
+    text = "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in str(value)[:limit + 1])
+    return text if len(text) <= limit else text[:limit] + "... (cut)"
+
+
 def render_text(sheet: dict) -> str:
     out = [f"Self-assessment sheet, entry {sheet['entry']}: {sheet['subject']}",
            f"Date: {sheet['date']}   Mode: {sheet['mode']}   Read from: {sheet['read_from']}",
@@ -687,14 +769,14 @@ def render_text(sheet: dict) -> str:
     for r in sheet["rows"]:
         if r["subject"] != subject:
             subject = r["subject"]
-            out.append(f"== {subject} ==")
+            out.append(f"== {_one_line(subject)} ==")
         out.append(f"  [{r['status']:<13}] {r['rule']}")
-        out.append(f"      seen on {sheet['date']}: {r['seen']}")
+        out.append(f"      seen on {sheet['date']}: {_one_line(r['seen'])}")
         out.append(f"      rule source: {RULE_SOURCES[r['source']]}" + (f" [{r['level']}]" if r["level"] else ""))
     out += ["", "Row tally (not a result): " + ", ".join(f"{k} {v}" for k, v in sheet["counts"].items()),
             sheet["note"], "", f"Rules were read on {sheet['rules_read_on']}; they may have changed since.",
             "Not read:"]
-    out += [f"  - {n}" for n in sheet["not_read"]]
+    out += [f"  - {_one_line(n)}" for n in sheet["not_read"]]
     return "\n".join(out) + "\n"
 
 
@@ -717,7 +799,11 @@ def main(argv: Optional[list] = None) -> int:
     sheet = build_sheet(docs, today)
     sys.stdout.write(render_text(sheet))
     if a.out:
-        Path(a.out).write_text(json.dumps(sheet, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            Path(a.out).write_text(json.dumps(sheet, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        except (OSError, ValueError) as e:
+            sys.stderr.write(f"The JSON sheet could not be written to {a.out}: {type(e).__name__}\n")
+            return 2
     return 0
 
 

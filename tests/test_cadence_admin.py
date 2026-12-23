@@ -178,3 +178,43 @@ def test_drift_response_publishes_the_threshold_it_graded_against(monkeypatch):
     _, forced = mod._graded_stats(s, force=True)
     assert forced is True
     s.close()
+
+
+def test_unfinished_reindex_triggers_until_one_completes():
+    """2026-12-23 prod scar: run 304 was OOM-killed partway through a reindex.
+    Its committed chunks made max(indexed_at) fresh, so run 305 recorded a clean
+    no-op while thousands of servers were missing from the index."""
+    import cadence_admin_api as mod
+    from app.models import AskCorpusDoc, CadenceJobRun, McpServerRegistry
+    s = _sessionmaker()()
+    now = datetime.utcnow()
+    for i in range(100):
+        sid = f"u{i:03d}"
+        s.add(McpServerRegistry(server_id=sid, name=sid, registry_source="github",
+                                last_assessed=now - timedelta(hours=2)))
+        if i < 98:  # 2% missing: under the 5% bar, and the index looks fresh
+            s.add(AskCorpusDoc(server_id=sid, snippet=sid, terms={},
+                               content_hash="x", indexed_at=now))
+    killed = CadenceJobRun(job=mod.JOB_DRIFT, status="running", started_at=now)
+    s.add(killed)
+    s.commit()
+
+    # still 'running': may be alive, so do not start a second reindex over it
+    stats, triggered = mod._graded_stats(s)
+    assert triggered is False and stats["unfinished_reindex_run"] is None
+
+    # a clean check recorded after the kill must not mask it once it is reaped
+    mod._record_noop(s, mod.JOB_DRIFT, {"triggered": False, **stats})
+    mod._finish(s, killed, "failed", None, {"error": "zombie: reaped"})
+    stats, triggered = mod._graded_stats(s)
+    assert stats["scores_newer_than_index"] is False and stats["drift_pct"] == 2.0
+    assert stats["unfinished_reindex_run"] == killed.id and triggered is True
+
+    # a completed reindex settles it
+    s.add(CadenceJobRun(job=mod.JOB_DRIFT, status="ok", started_at=now,
+                        finished_at=now, rows_affected=100,
+                        detail={"reindex": {"written": 2}}))
+    s.commit()
+    stats, triggered = mod._graded_stats(s)
+    assert triggered is False and stats["unfinished_reindex_run"] is None
+    s.close()

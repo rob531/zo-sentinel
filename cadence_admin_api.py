@@ -263,6 +263,27 @@ def _drift_stats(db: Session) -> dict:
             "scores_newer_than_index": newer}
 
 
+def _unfinished_reindex(db: Session) -> Optional[int]:
+    """Run id of the latest reindex attempt if it FAILED, else None.
+
+    reindex() commits per chunk, so a worker killed partway (Fly OOM,
+    2026-12-23 run 304) leaves max(indexed_at) fresh while thousands of rows
+    are still missing. scores_newer_than_index then reads False and every
+    later check is a no-op (run 305). Clean-check rows carry triggered=False
+    and are not attempts, so they never mask a failed one. A killed run reads
+    'running' until _reap_zombies marks it failed; until then it is left
+    alone, because it may still be working.
+    """
+    for run in db.execute(
+            select(CadenceJobRun)
+            .where(CadenceJobRun.job == JOB_DRIFT)
+            .order_by(CadenceJobRun.id.desc())).scalars():
+        if (run.detail or {}).get("triggered") is False:
+            continue
+        return run.id if run.status == "failed" else None
+    return None
+
+
 def _run_reindex(run_id: int) -> None:
     db = _worker_session()
     got_lock = False
@@ -344,8 +365,10 @@ def _graded_stats(db: Session, force: bool = False) -> tuple[dict, bool]:
     """
     stats = _drift_stats(db)
     stats["threshold_pct"] = _env_float("CADENCE_DRIFT_PCT", 5.0)
+    stats["unfinished_reindex_run"] = _unfinished_reindex(db)
     triggered = bool(force or stats["drift_pct"] > stats["threshold_pct"]
-                     or stats["scores_newer_than_index"])
+                     or stats["scores_newer_than_index"]
+                     or stats["unfinished_reindex_run"] is not None)
     return stats, triggered
 
 
@@ -528,5 +551,18 @@ if __name__ == "__main__":
     h3 = client.get("/api/admin/cadence/health", headers=H).json()
     assert h3["zombie_running"] == 0, h3
     assert h3["alert"] is False, h3
+
+    # 7) the check that reaped the zombie also resumed its unfinished reindex
+    # (2026-12-23 scar: run 304 died partway, 305 called the index complete).
+    s = TestSession()
+    resumed = s.execute(
+        select(CadenceJobRun).where(CadenceJobRun.job == JOB_DRIFT)
+        .order_by(CadenceJobRun.id.desc()).limit(1)).scalars().first()
+    assert resumed.id > zid and "reindex" in (resumed.detail or {}), resumed.detail
+    s.close()
+    # a completed reindex settles it: the next check is a clean no-op
+    r7 = client.post("/api/admin/cadence/ask/drift-check", headers=H).json()
+    assert r7["triggered"] is False, r7
+    assert r7["drift"]["unfinished_reindex_run"] is None, r7
 
     print("PASS")

@@ -145,3 +145,13 @@ def test_two_model_reading_renders_as_opinion_and_defanged():
     html = S.render_sheet("a/b", _sheet(findings=[_two()], outcome="stop", reviewed_by="R", reviewed_on="2026-12-23"))
     assert "two different models" in html and "an opinion about the files" in html
     assert "http://203" not in html and "| bash" not in html
+
+
+def test_two_model_reason_carries_no_address_or_verdict_word():
+    ok = dict(outcome="stop", reviewed_by="R", reviewed_on="2026-12-23")
+    for bad in ("See evil.com for details.", "It is malicious.", "Fetches from https://x", "Mail a@b about it"):
+        assert not S.valid(_sheet(findings=[_two(reason=bad)], **ok)), bad
+
+
+def test_stop_explanation_does_not_call_anyone_malicious():
+    assert "malicious" not in S.EXPLAIN["stop"].lower()

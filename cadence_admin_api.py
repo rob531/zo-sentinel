@@ -29,6 +29,7 @@ from __future__ import annotations
 import hmac
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -190,10 +191,42 @@ def _worker_session() -> Session:
     return SessionLocal()
 
 
+_WAIT_POLL_S = 15
+
+
+def _wait_for_earlier_jobs(db: Session, run_id: int) -> int:
+    """Hold this run until earlier-started cadence runs finish; return the
+    seconds waited.
+
+    The daily trigger fires both jobs seconds apart and a web machine has 1 GB
+    and no swap: on 2026-12-23 runs 303 + 304 overlapped and the worker was
+    OOM-killed; the same reindex alone finished in 155s. Only LOWER ids are
+    waited for, so two runs can never wait on each other. The wait is capped
+    (CADENCE_SERIAL_WAIT_S, default 3600; 0 disables) because a killed run
+    reads 'running' until it is reaped; past the cap this run proceeds.
+    """
+    cap = _env_int("CADENCE_SERIAL_WAIT_S", 3600)
+    cutoff = datetime.utcnow() - timedelta(
+        hours=_env_int("CADENCE_ZOMBIE_HOURS", 6))
+    started = time.monotonic()
+    while True:
+        busy = db.execute(
+            select(func.count()).select_from(CadenceJobRun)
+            .where(CadenceJobRun.status == "running",
+                   CadenceJobRun.id < run_id,
+                   CadenceJobRun.started_at >= cutoff)).scalar() or 0
+        db.commit()  # hand the connection back to the pool while waiting
+        waited = int(time.monotonic() - started)
+        if not busy or waited >= cap:
+            return waited
+        time.sleep(_WAIT_POLL_S)
+
+
 def _run_snapshots(run_id: int) -> None:
     db = _worker_session()
     got_lock = False
     try:
+        _wait_for_earlier_jobs(db, run_id)
         run = db.get(CadenceJobRun, run_id)
         got_lock = _acquire(db, JOB_SNAPSHOTS)
         if not got_lock:
@@ -288,6 +321,7 @@ def _run_reindex(run_id: int) -> None:
     db = _worker_session()
     got_lock = False
     try:
+        _wait_for_earlier_jobs(db, run_id)
         run = db.get(CadenceJobRun, run_id)
         got_lock = _acquire(db, JOB_DRIFT)
         if not got_lock:

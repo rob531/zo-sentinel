@@ -270,3 +270,15 @@ def test_folder_reading_is_not_switched_off_by_a_dotted_parent_and_empty_folder_
 def test_title_and_alt_attribute_text_is_read(tmp_path):
     r = run_on(tmp_path, "attr.html", '<img alt="This server is malicious."><p title="This package is safe.">x</p>')
     assert sorted(f["word"] for f in r["flags"] if f["kind"] == "verdict_word") == ["malicious", "safe"]
+
+
+# --- first real-data run, 2026-12-23: a response-header policy value was read as a sentence ---
+
+def test_first_run_header_policy_value_is_not_a_sentence(tmp_path):
+    body = ('POLICY = ("default-src \'self\'; script-src \'self\' \'unsafe-inline\' https://cdn.example.com; "\n'
+            '          "style-src \'self\' \'unsafe-inline\'; frame-ancestors \'none\'")\n'
+            'NOTE = "This server was read on {date} and the listing names no licence file."\n')
+    rep = run_on(tmp_path, "page.py", body)
+    assert not [f for f in rep["flags"] if "unsafe" in f.get("word", "") or "default-src" in f["sentence"]]
+    assert rep["totals"]["sentences_read"] >= 1          # the real sentence beside it is still read
+    assert "verdict_word" in kinds("This connector is unsafe to install.")

@@ -122,4 +122,12 @@ module docstring has the exact rules and limits.
   links file away and run `identity_sync.py --full --apply`.
 - Every process that runs `identity_sync` against the same database must see the same links file
   (`IDENTITY_LINKS`), or it would move linked listings back.
+- Every regrouping is appended to `identity_events.jsonl` (`IDENTITY_EVENTS`) before it is committed: old and
+  new group, main listing, rule and time. `server_identity` itself keeps only the latest state.
 - When the model gets a case wrong, add that case to `identity_judge_exam.json`.
+
+## History of the registry list
+
+`harvest/registry_sightings.py` runs before each daily load and appends to `sightings.jsonl`: when a name first
+appeared, changed, disappeared or came back, with its owner, repository id, packages and endpoints that day.
+If today's list can't be recorded, nothing is loaded.

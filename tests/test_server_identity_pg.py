@@ -14,7 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _run(tmp, *args):
-    env = {**os.environ, "IDENTITY_NO_PROXY": "1", "IDENTITY_SYNC_OFF": str(tmp / "off")}
+    env = {**os.environ, "IDENTITY_NO_PROXY": "1", "IDENTITY_SYNC_OFF": str(tmp / "off"),
+           "IDENTITY_EVENTS": str(tmp / "events.jsonl")}
     p = subprocess.run([sys.executable, str(ROOT / "tools/canonical/identity_sync.py"), "--dsn-file", DSN,
                         "--flag", str(tmp / "flag.json"), *args], capture_output=True, text=True, env=env)
     lines = [ln for ln in p.stdout.splitlines() if ln.startswith("{")]
@@ -85,6 +86,9 @@ def test_proven_link_joins_and_undo_restores(con, tmp_path):
         rc, out = _run(tmp_path, "--apply", "--check")                    # the hourly pass picks it up
         assert rc == 0 and out[0]["changed"] == 1 and canon() == {**before, "p": before["gh"]}
         assert _run(tmp_path, "--apply")[1][0]["changed"] == 0            # and settles
+        ev = [json.loads(ln) for ln in (tmp_path / "events.jsonl").read_text().splitlines()]
+        assert ev[-1] == {"event": "committed", "run": ev[-2]["run"]}
+        assert (ev[-2]["server_id"], ev[-2]["from"]["main"], ev[-2]["to"]["main"]) == ("p", "p", before["gh"])
         assert _run(tmp_path, "--full", "--dry-run")[0] == 0 and _run(tmp_path, "--full", "--apply")[1][0]["changed"] == 0
         with links.open("a") as f:
             f.write('{"server_id": "p", "repo": null}\n')

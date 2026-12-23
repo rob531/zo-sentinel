@@ -56,6 +56,10 @@ KILL_FILE = os.environ.get("IDENTITY_SYNC_OFF",
                            r"D:\zo\runs\identity\IDENTITY_SYNC_OFF" if os.name == "nt"
                            else "/tmp/IDENTITY_SYNC_OFF")
 
+# Append-only history of every regrouping: server_identity itself keeps only the latest state.
+EVENTS_FILE = os.environ.get("IDENTITY_EVENTS", r"D:\zo\runs\identity\identity_events.jsonl" if os.name == "nt"
+                             else "/tmp/identity_events.jsonl")
+
 _ROW_SQL = ("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier "
             "FROM mcp_server_registry r ")
 
@@ -171,7 +175,31 @@ def current_canonicals(con, identity_keys=None):
     return dict(cur.fetchall())
 
 
+def _record(cur, run) -> bool:
+    """Append the regroupings this write is about to make: a listing that changes group or main listing,
+    or a new one that joins another. Before the commit, so no merge can happen without its history."""
+    cur.execute("SELECT DISTINCT ON (n.server_id) n.server_id, s.identity_key, s.canonical_server_id, s.rule, "
+                "n.identity_key, n.canonical_server_id, n.rule FROM _si_new n LEFT JOIN server_identity s USING (server_id) "
+                "WHERE CASE WHEN s.server_id IS NULL THEN n.canonical_server_id <> n.server_id ELSE "
+                "(s.identity_key, s.canonical_server_id) IS DISTINCT FROM (n.identity_key, n.canonical_server_id) END "
+                "ORDER BY n.server_id")
+    rows = cur.fetchall()
+    if rows:
+        _append([{"event": "regrouped", "run": run, "server_id": i, "from": k0 and {"group": k0, "main": c0, "rule": r0},
+                  "to": {"group": k1, "main": c1, "rule": r1}, "rules": RULES_VERSION} for i, k0, c0, r0, k1, c1, r1 in rows])
+    return bool(rows)
+
+
+def _append(events):
+    os.makedirs(os.path.dirname(EVENTS_FILE) or ".", exist_ok=True)
+    with open(EVENTS_FILE, "a", encoding="utf-8") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def write(con, assignments) -> int:
+    run = datetime.now(timezone.utc).isoformat()
     cur = con.cursor()
     cur.execute("CREATE TEMP TABLE IF NOT EXISTS _si_new (server_id varchar(128), base_key varchar(700), "
                 "identity_key varchar(900), identity_class varchar(32), "
@@ -184,6 +212,7 @@ def write(con, assignments) -> int:
     buf.seek(0)
     if assignments:
         cur.copy_expert("COPY _si_new FROM STDIN WITH (FORMAT csv)", buf)
+    recorded = _record(cur, run)
     cur.execute(
         "INSERT INTO server_identity AS s (server_id, base_key, identity_key, identity_class, "
         "canonical_server_id, rule) SELECT DISTINCT ON (server_id) server_id, base_key, identity_key, "
@@ -200,6 +229,8 @@ def write(con, assignments) -> int:
                 "(SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.server_id)")
     n += cur.rowcount
     con.commit()
+    if recorded:
+        _append([{"event": "committed", "run": run}])        # a run without this line did not take effect
     return n
 
 

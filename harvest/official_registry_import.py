@@ -129,7 +129,7 @@ def to_row(entry):
                  "version": p.get("version") or ""}
                 for p in s.get("packages") or [] if isinstance(p, dict)]
     meta = {"harvest_lane": LANE, "title": s.get("title") or "", "version": s.get("version") or "",
-            "repository": {k: repo[k] for k in ("url", "source", "subfolder") if repo.get(k)} or None,
+            "repository": {k: repo[k] for k in ("url", "id", "source", "subfolder") if repo.get(k)} or None,
             "packages": packages, "remotes": remotes, "website_url": s.get("websiteUrl") or "",
             "registry_published_at": o.get("publishedAt") or "",
             "registry_updated_at": o.get("updatedAt") or ""}

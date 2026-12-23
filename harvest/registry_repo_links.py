@@ -178,7 +178,8 @@ def read_repos(keys, ask=_gh, sleep=time.sleep, tries=4):
     not be read is missing from the result."""
     keys = [k for k in keys if all(_SAFE.match(p) for p in k.split("/")[1:3])]
     blob = " ".join(f'{a}: object(expression: "HEAD:{f}") {{ ... on Blob {{ text }} }}' for a, f in FILES.items())
-    parts = [f'x{i}: repository(owner: "{k.split("/")[1]}", name: "{k.split("/")[2]}") {{ homepageUrl {blob} }}'
+    who = " ".join(f"... on {t} {{ databaseId }}" for t in ("User", "Organization"))      # ids survive a rename
+    parts = [f'x{i}: repository(owner: "{k.split("/")[1]}", name: "{k.split("/")[2]}") {{ databaseId owner {{ {who} }} homepageUrl {blob} }}'
              for i, k in enumerate(keys)]
     q = "{ " + " ".join(parts) + " rateLimit { remaining } }"
     for a in range(tries):
@@ -193,7 +194,8 @@ def read_repos(keys, ask=_gh, sleep=time.sleep, tries=4):
             for i, k in enumerate(keys):
                 r = d.get(f"x{i}")
                 if r:
-                    out[k] = {"homepage": r.get("homepageUrl") or "", **{f: (r.get(f) or {}).get("text") or "" for f in FILES}}
+                    out[k] = {"homepage": r.get("homepageUrl") or "", "id": r.get("databaseId"),
+                              "owner_id": (r.get("owner") or {}).get("databaseId"), **{f: (r.get(f) or {}).get("text") or "" for f in FILES}}
                 elif f"x{i}" in gone:
                     out[k] = {}
             return out, (d.get("rateLimit") or {}).get("remaining")

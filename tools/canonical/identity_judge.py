@@ -370,6 +370,11 @@ def load_groups(con, keys):
     return groups, current
 
 
+def ids(repo):
+    """GitHub's numbers for the repository and its owner: they survive a rename or show a handover."""
+    return {"repo_id": repo.get("id"), "owner_id": repo.get("owner_id")} if repo else {}
+
+
 def run(a):
     from identity_sync import pg_conn
     os.makedirs(HOME, exist_ok=True)
@@ -442,10 +447,12 @@ def run(a):
         n["outcome: " + x[2]] += 1
     at = now().isoformat(timespec="seconds")
     append(os.path.join(HOME, f"dry_{rid}.jsonl") if a.dry_run else decisions,
-           [{"server_id": i, "repo": k, "outcome": o, "why": w, "shown": s, "by": by.get(i), "at": at, "run": rid}
+           [{"server_id": i, "repo": k, "outcome": o, "why": w, "shown": s, "by": by.get(i), "at": at, "run": rid,
+             **ids(repos.get(k))}
             for i, k, o, w, s in log])
     if not a.dry_run and links:
-        append(identity_links.LINKS_FILE, [{"server_id": i, "repo": k, "why": why[i], "at": at, "run": rid} for i, k in links])
+        append(identity_links.LINKS_FILE, [{"server_id": i, "repo": k, "why": why[i], "at": at, "run": rid, **ids(repos.get(k))}
+                                             for i, k in links])
     bad = batches > 0 and failed * 2 > batches
     print(json.dumps({"run": rid, "at": at, "ok": not bad, "dry_run": a.dry_run, "looked_at": len(rows),
                       "not_readable": len(rows) - len(found), "model_batches": batches, "model_batches_failed": failed,

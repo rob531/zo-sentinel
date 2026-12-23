@@ -298,3 +298,32 @@ def test_ph_fire_waits_before_choosing_an_offer(wr, monkeypatch):
     with pytest.raises(_Boom):
         wr.ph_fire(_Run(), None)
     assert calls == ["wait", "vast"]
+
+
+# ----------------------- expiry is read from a quota-free endpoint (rate-limit proof)
+def test_expiry_read_uses_quota_free_rate_limit_endpoint(wr, monkeypatch):
+    """12-23 13:48Z: /user said 403 with no expiry header (quota 0) and the wave fired
+    blind; /rate_limit said 200 WITH the header. The read must target /rate_limit."""
+    seen = []
+
+    def fake(req, timeout):
+        seen.append(req.full_url)
+        if req.full_url.endswith("/rate_limit"):
+            return _Resp({"github-authentication-token-expiration": "2026-12-23 16:30:50 UTC"})
+        raise urllib.error.HTTPError(req.full_url, 403, "rate limit", {}, io.BytesIO())
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    assert wr._github_auth_expiry("k") == (
+        "expiring", datetime(2026, 12, 23, 16, 30, 50, tzinfo=timezone.utc))
+    assert seen == ["https://api.github.com/rate_limit"]
+
+
+def test_rate_limited_blip_now_refuses_short_headroom(wr, monkeypatch, quiet):
+    """End to end on the 13:48Z shape: 162m left < 215m need -> refuse, not fire blind."""
+    def fake(req, timeout):
+        if req.full_url.endswith("/rate_limit"):
+            return _Resp({"github-authentication-token-expiration": "2026-12-23 16:30:50 UTC"})
+        raise urllib.error.HTTPError(req.full_url, 403, "rate limit", {}, io.BytesIO())
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    with pytest.raises(SystemExit):
+        wr._auth_headroom_guard(_Run(), None, "k",
+                                now=datetime(2026, 12, 23, 13, 48, tzinfo=timezone.utc))

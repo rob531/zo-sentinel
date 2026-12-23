@@ -300,44 +300,30 @@ def test_ph_fire_waits_before_choosing_an_offer(wr, monkeypatch):
     assert calls == ["wait", "vast"]
 
 
-# ------------------------------------- local gh expiry when GitHub won't answer
-GH_STATUS = ("github.com\n  - Token: gho_***\n  - Expiring token that gh refreshes automatically\n"
-             "  - Token expires: 2026-12-23T16:30:52Z (in about 3 hours)\n"
-             "  - Refresh token expires: 2027-06-23T08:30:52Z (in about 6 months)\n")
+# ----------------------- expiry is read from a quota-free endpoint (rate-limit proof)
+def test_expiry_read_uses_quota_free_rate_limit_endpoint(wr, monkeypatch):
+    """12-23 13:48Z: /user said 403 with no expiry header (quota 0) and the wave fired
+    blind; /rate_limit said 200 WITH the header. The read must target /rate_limit."""
+    seen = []
 
-
-def _gh_rig(monkeypatch, wr, token, status_out):
-    def fake_run(cmd, **kw):
-        out = token if cmd[:3] == ["gh", "auth", "token"] else status_out
-        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
-    monkeypatch.setattr(wr.subprocess, "run", fake_run)
-
-    def f(req, timeout):
-        raise urllib.error.HTTPError("u", 403, "rate limit", {}, io.BytesIO())
-    monkeypatch.setattr("urllib.request.urlopen", f)
-
-
-def test_rate_limited_reads_gh_local_expiry(wr, monkeypatch):
-    """POLE A: 403 rate limit + pat IS gh's credential -> expiry read locally."""
-    _gh_rig(monkeypatch, wr, "k", GH_STATUS)
+    def fake(req, timeout):
+        seen.append(req.full_url)
+        if req.full_url.endswith("/rate_limit"):
+            return _Resp({"github-authentication-token-expiration": "2026-12-23 16:30:50 UTC"})
+        raise urllib.error.HTTPError(req.full_url, 403, "rate limit", {}, io.BytesIO())
+    monkeypatch.setattr("urllib.request.urlopen", fake)
     assert wr._github_auth_expiry("k") == (
-        "expiring", datetime(2026, 12, 23, 16, 30, 52, tzinfo=timezone.utc))
+        "expiring", datetime(2026, 12, 23, 16, 30, 50, tzinfo=timezone.utc))
+    assert seen == ["https://api.github.com/rate_limit"]
 
 
-def test_rate_limited_other_credential_stays_unknown(wr, monkeypatch):
-    """POLE B: a pat that is NOT gh's credential must not borrow gh's expiry."""
-    _gh_rig(monkeypatch, wr, "other", GH_STATUS)
-    assert wr._github_auth_expiry("k") == ("unknown", None)
-
-
-def test_rate_limited_unparseable_status_stays_unknown(wr, monkeypatch):
-    _gh_rig(monkeypatch, wr, "k", "github.com\n  - Token: gho_***\n")
-    assert wr._github_auth_expiry("k") == ("unknown", None)
-
-
-def test_rate_limited_short_headroom_now_refuses(wr, monkeypatch, quiet):
-    """End to end: the 13:40Z blip shape must refuse, not fire blind."""
-    _gh_rig(monkeypatch, wr, "k", GH_STATUS)
-    now = datetime(2026, 12, 23, 13, 40, tzinfo=timezone.utc)
+def test_rate_limited_blip_now_refuses_short_headroom(wr, monkeypatch, quiet):
+    """End to end on the 13:48Z shape: 162m left < 215m need -> refuse, not fire blind."""
+    def fake(req, timeout):
+        if req.full_url.endswith("/rate_limit"):
+            return _Resp({"github-authentication-token-expiration": "2026-12-23 16:30:50 UTC"})
+        raise urllib.error.HTTPError(req.full_url, 403, "rate limit", {}, io.BytesIO())
+    monkeypatch.setattr("urllib.request.urlopen", fake)
     with pytest.raises(SystemExit):
-        wr._auth_headroom_guard(_Run(), None, "k", now=now)
+        wr._auth_headroom_guard(_Run(), None, "k",
+                                now=datetime(2026, 12, 23, 13, 48, tzinfo=timezone.utc))

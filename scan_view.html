@@ -169,6 +169,9 @@ function comboHtml(a){
     return solo+'<p class="combo-quiet">Combination check: no chain across servers, going by what each server\'s documentation says it does. This is not an all-clear: we did not test your setup.</p>';
   }
   const s=a.statement;
+  if(a.level==='possible'){
+    return solo+'<p class="combo-quiet">Possible chain across servers, not confirmed. '+esc(s.target)+' '+esc(s.confidence)+missed+'</p>';
+  }
   return '<div class="combo" role="note"><h3>These servers are riskier together than apart</h3><dl>'+
     '<dt>Attack</dt><dd>'+esc(s.attack)+'</dd>'+
     '<dt>Target</dt><dd>'+esc(s.target)+'</dd>'+

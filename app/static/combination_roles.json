@@ -1,5 +1,5 @@
 {
- "about": "Public role list for the Scan my config combination check. A role is what a server's own documentation says its tools do; it is not a rating and never feeds one. 'strong' means the role holds for anyone or anything (any web page, any address, a whole mailbox); 'weak' means it is limited to one workspace or one vendor's content and does not count towards a warning. A server listed with no roles was read and found to hold none. A read-only setting in the config closes the way out for the servers named in read_only_closes. Name rules are a guess from a server's name and lower the stated confidence. Dispute an entry through the site's dispute form.",
+ "about": "Public role list for the Scan my config combination check. A role is what a server's own documentation says its tools do; it is not a rating and never feeds one. 'strong' means the role holds for anyone or anything (any web page, any address, a whole mailbox); 'weak' means it is limited to one workspace or one vendor's content and does not count towards a warning. A server listed with no roles was read and found to hold none. A read-only setting in the config closes the way out for the servers named in read_only_closes. 'derived' holds roles read automatically from a package's own published description by tools/combination/derive_roles.py, each kept with the sentence that states it; they carry lower confidence than hand-read entries. Name rules are a guess from a server's name and lower the stated confidence. Dispute an entry through the site's dispute form.",
  "version": "2026-12-23",
  "read_only_closes": [
   "@modelcontextprotocol/server-github"
@@ -1204,5 +1204,2946 @@
     ]
    }
   }
+ ],
+ "derived": {
+  "@1ly/mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@302ai/web-search-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "302AI Web Search MCP Server"
+    ]
+   }
+  },
+  "@aashari/mcp-server-atlassian-confluence": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Check the GitHub Issues for similar problems"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Node.js/TypeScript MCP server for Atlassian Confluence. Provides tools enabling AI systems (LLMs) to list/get spaces & pages (content formatted as Markdown) and search via CQL"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "The CLI mirrors the MCP tools for direct terminal access:"
+    ]
+   }
+  },
+  "@aashari/mcp-server-atlassian-jira": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Check the GitHub Issues for similar problems"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Node.js/TypeScript MCP server for Atlassian Jira. Equips AI systems (LLMs) with tools to list/get projects, search/get issues (using JQL/ID), and view dev info (commits, PRs)"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "The CLI mirrors the MCP tools for direct terminal access:"
+    ]
+   }
+  },
+  "@agent-format/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@agentdeskai/browser-tools-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@agentmemory/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@ai-sdlc/mcp-advisor": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@aibtc/mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@allpepper/memory-bank-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@angiejones/mcp-selenium": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "A Model Context Protocol (MCP) server for Selenium WebDriver — browser automation for AI agents."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "A Model Context Protocol (MCP) server for Selenium WebDriver — browser automation for AI agents."
+    ]
+   }
+  },
+  "@antv/mcp-server-chart": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@apier-no/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@apify/actors-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@arizeai/phoenix-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@armoryworks/drive-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "The threat model is **agent misbehavior or accidental misuse**, not a malicious actor — if someone has filesystem access to your machine, they already have your tokens."
+    ]
+   }
+  },
+  "@assistant-ui/mcp-docs-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@auth0/auth0-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Please do not report security vulnerabilities on the public GitHub issue tracker"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "`auth0_create_resource_server` | Create a new Auth0 resource server (API) | - `Create a new API called 'Inventory API' with read and write scopes` - `Set up a resource server for our customer data API` - `Create an API w"
+    ]
+   }
+  },
+  "@ayaka209/assets-gen-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@azure/mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns mail or messages from other people",
+     "\"Send an SMS message to +1234567890\""
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Run PromQL queries against Azure Monitor managed service for Prometheus workspaces"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it sends mail or posts publicly",
+     "\"Send an email from 'sender@example.com' to 'recipient@example.com' with subject 'Hello' and message 'Welcome!'\""
+    ]
+   }
+  },
+  "@barnburner121/plugin-hub-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "`mongo-optimizer` | Analyze MongoDB queries, indexes, schema"
+    ]
+   }
+  },
+  "@betterdb/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@bluelibs/runner-dev": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@cablate/mcp-google-map": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@cejel/cejel": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Offline trust certificate for your codebase — scores tests, secrets, isolation, claim-vs-reality, and CI discipline; especially useful for AI-written code"
+    ]
+   }
+  },
+  "@cgize/mcp-think-tool": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@chatmcp/server-perplexity-ask": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@cloudbase/cloudbase-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "简体中文** · English · Toolkit 总览 · [文档][docs] · [更新日志][changelog] · [Issues][github-issues-link]"
+    ]
+   }
+  },
+  "@cloudbase/npm-launcher": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@cocal/google-calendar-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Google Calendar MCP Server with extensive support for calendar management"
+    ]
+   }
+  },
+  "@code3-team/aptos-chain-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "User: Create a bounty for issue #42 in github.com/code3/core"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it writes to a code host",
+     "User: Create a bounty for issue #42 in github.com/code3/core"
+    ]
+   }
+  },
+  "@code3-team/spec-kit-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@coding-solo/godot-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@coeiro-operator/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@colbymchenry/codegraph": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@composio/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@cyanheads/git-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@decodo/mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "`search` | Searches the web and returns ranked results"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Server lets you scrape websites, search engines, eCommerce platforms, and social media directly from"
+    ]
+   }
+  },
+  "@drawio/mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "These tools work on local files only"
+    ]
+   }
+  },
+  "@edjl/github-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@eslint/mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "to get your logo on our READMEs and website."
+    ]
+   }
+  },
+  "@extension.dev/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@eyewallmarkets/storm-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@falkordb/mcpserver": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Model Context Protocol server for FalkorDB graph databases - enables AI assistants to query and manage graph data using natural language"
+    ]
+   }
+  },
+  "@fnrhombus/winforms-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@gas-lab/pds-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@glifxyz/glif-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@hannesrudolph/mcp-ragdocs": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "Extract and analyze all URLs from a given web page"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Extract and analyze all URLs from a given web page"
+    ]
+   }
+  },
+  "@heilgar/shadcn-ui-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@henkey/postgres-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "postgresql postgres mcp database model-context-protocol ai claude database-management sql ai-assistant"
+    ]
+   }
+  },
+  "@heroui/react-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Add to `.vscode/mcp.json` in your workspace:"
+    ]
+   }
+  },
+  "@hisma/server-puppeteer": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "Fork and update (v0.6.5) of the original @modelcontextprotocol/server-puppeteer MCP server for browser automation using Puppeteer."
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "This server can access local files and local/internal IP addresses since it runs a browser on your machine"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "Fork and update (v0.6.5) of the original @modelcontextprotocol/server-puppeteer MCP server for browser automation using Puppeteer."
+    ]
+   }
+  },
+  "@hpp-io/x402-mcp-bridge": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@hundredeuk2/kipu-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@hypothesi/tauri-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "GitHub Repository"
+    ]
+   }
+  },
+  "@kevinwatt/yt-dlp-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@knorq/docx-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@knorq/xlsx-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@line/line-bot-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@llmindset/mcp-hfspace": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@localmcp_serv/localmcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "mcp browser headless ai agent playwright claude cursor automation markdown local private security model-context-protocol mcp-server web-scraping sampling firefox webkit safari edge"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "Five MCP tools, or three shell commands"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "Five MCP tools, or three shell commands"
+    ]
+   }
+  },
+  "@magicuidesign/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@magneticwatermelon/mcp-toolkit": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@masonator/coolify-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Answers from your own stuff.** AI that answers from your documents and data, with the receipts, instead of guessing"
+    ]
+   }
+  },
+  "@mcpdotdirect/evm-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@mehmetoguzderin/ud-agent-skill-mcp-plugin": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@meta-quest/metavr": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "`metavr shell` | Run shell commands on the device"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "`metavr shell` | Run shell commands on the device"
+    ]
+   }
+  },
+  "@microsoft/postgres-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "queries and run analytics, design database schemas, diagnose performance of the"
+    ]
+   }
+  },
+  "@microsoft/powerbi-modeling-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "More details on how to use and configure this MCP are available in the GitHub repository: powerbi-modeling-mcp."
+    ]
+   }
+  },
+  "@mobilenext/mobile-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@modelcontextprotocol/sdk": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@modelcontextprotocol/server-pdf": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Supports local files and remote URLs from academic sources (arxiv, biorxiv, zenodo, etc)."
+    ]
+   }
+  },
+  "@motiffcom/motiff-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@negokaz/excel-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@neverinfamous/postgres-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Deterministic Error Handling** | No more cryptic database errors causing AI hallucinations. We intercept and translate raw SQL exceptions into clear, actionable advice so your agent knows exactly how to recover without g"
+    ]
+   }
+  },
+  "@next-ai-drawio/mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@nirholas/x402-providers": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "Scales by snapshot.** Requests read a cached snapshot (KV, URL or memo), never a facilitator"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Zero dependencies in `src/core`: only web-standard APIs (`fetch`, `URL`, `AbortController`)"
+    ]
+   }
+  },
+  "@o3r/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@ohah/react-native-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@ondinc/listen-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@opdstar/nhi-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "File a GitHub issue using our templates:"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Is my patient data sent anywhere?"
+    ]
+   }
+  },
+  "@openbnb/mcp-server-airbnb": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@opentofu/opentofu-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@peng-shawn/mermaid-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "Uses Puppeteer for high-quality headless browser rendering"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "Note: You need to set up the `NPM_TOKEN` secret in your GitHub repository settings"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "Uses Puppeteer for high-quality headless browser rendering"
+    ]
+   }
+  },
+  "@pimzino/spec-workflow-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@pinecone-database/mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "\"Upsert these documents into my index: [paste your documents]\""
+    ]
+   }
+  },
+  "@piotr-agier/google-drive-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@primeng/mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "PrimeNG GitHub Repository"
+    ]
+   }
+  },
+  "@primevue/mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "GitHub Repository"
+    ]
+   }
+  },
+  "@pulumi/mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "`pulumi-cli-stack-output` | Retrieve deployment outputs like URLs and resource IDs from your infrastructure stacks"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "These can run arbitrary code when the CLI installs them"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "`pulumi-cli-stack-output` | Retrieve deployment outputs like URLs and resource IDs from your infrastructure stacks"
+    ]
+   }
+  },
+  "@pv-bhat/vibe-check-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "These initiatives are tracked as community-facing GitHub issues so contributors can grab them and see progress in the open."
+    ]
+   }
+  },
+  "@pydantic/mcp-run-python": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@qianrenni/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@railsblueprint/blueprint-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "MCP server for browser automation across Chrome, Firefox, and Safari using real browser profiles"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "MCP server for browser automation across Chrome, Firefox, and Safari using real browser profiles"
+    ]
+   }
+  },
+  "@railway/mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@rashidazarang/airtable-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@razorpay/blade-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@robertn702/playwright-mcp-electron": {
+   "source": "npm",
+   "roles": {
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "Title: Navigate to a URL"
+    ]
+   }
+  },
+  "@roomi-fields/notebooklm-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "This tool automates browser interactions with NotebookLM"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "This tool automates browser interactions with NotebookLM"
+    ]
+   }
+  },
+  "@salesforce/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@shopify/dev-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@shortcut/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@skills-hub-ai/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@sophtron/sophtron-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@spartan-ng/mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@sshanzel/plex": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Grounded.** A blast-radius map of your codebase (git co-change, imports, and precise TypeScript edges) shows what else a change can break, not just the lines in the diff."
+    ]
+   }
+  },
+  "@suekou/mcp-notion-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "AI-friendly MCP server for the Notion API. It helps agents find, read, query, and update Notion workspaces while keeping responses compact enough for day-to-day AI workflows."
+    ]
+   }
+  },
+  "@surajadsul02/mcp-server-salesforce": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@swmansion/argent": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@sylphlab/pdf-reader-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@sylphx/pdf-reader-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@testsprite/testsprite-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@tosspayments/integration-guide-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@usabledev/mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@usestring/mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Official String Web Access MCP server — search the web, fetch or send requests to any URL, and map a site's URLs as clean, LLM-ready Markdown."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Official String Web Access MCP server — search the web, fetch or send requests to any URL, and map a site's URLs as clean, LLM-ready Markdown."
+    ]
+   }
+  },
+  "@vtex/developer-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@waldzellai/clear-thought": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@xano/developer-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "@xeroapi/xero-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Invoice creation and management"
+    ]
+   }
+  },
+  "a11y-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ableton-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "abp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "abp-io-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Subscription management"
+    ]
+   }
+  },
+  "acs": {
+   "source": "npm",
+   "roles": {}
+  },
+  "adb-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "🔧 Shell Command Execution - Run custom commands on the device"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "🔧 Shell Command Execution - Run custom commands on the device"
+    ]
+   }
+  },
+  "ae-mcp-jkdg": {
+   "source": "npm",
+   "roles": {}
+  },
+  "agent-browser": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "Browser automation CLI for AI agents"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "Browser automation CLI for AI agents"
+    ]
+   }
+  },
+  "agentation-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "agentic-flow": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Bootstrap intelligence from your codebase"
+    ]
+   }
+  },
+  "agentic-payments": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Subscriptions**: Autonomous renewal management with spending caps"
+    ]
+   }
+  },
+  "agentic-qe": {
+   "source": "npm",
+   "roles": {}
+  },
+  "agentsmesh": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "`agentsmesh init --lessons` wires the loop once: an always-on rule in `_root.md`, a `lessons` skill where supported, recall and capture hooks on hook-capable tools, and matching MCP tools (`lessons_query`, `lessons_add`)"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "`agentsmesh init --lessons` wires the loop once: an always-on rule in `_root.md`, a `lessons` skill where supported, recall and capture hooks on hook-capable tools, and matching MCP tools (`lessons_query`, `lessons_add`)"
+    ]
+   }
+  },
+  "ai-code-review": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "It detects issues in GitHub pull requests or local changes—instantly, reliably, and without vendor lock-in."
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "It detects issues in GitHub pull requests or local codebase changes—instantly, reliably, and without vendor lock-in."
+    ]
+   }
+  },
+  "airthings-consumer-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "alpaca-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns posts written by the public",
+     "`news` | News articles for stocks and crypto"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Order Management** — Place market, limit, stop, stop-limit, and trailing-stop orders for stocks, crypto, and options"
+    ]
+   }
+  },
+  "android-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "androjack-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ansible-know-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "`fetch_doc(url, max_tokens?)` | Fetch a docs.ansible.com, docs.redhat.com, or CoP raw GitHub README.adoc URL (from search_docs) as clean Markdown"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Add to `.vscode/mcp.json` in your workspace:"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "`fetch_doc(url, max_tokens?)` | Fetch a docs.ansible.com, docs.redhat.com, or CoP raw GitHub README.adoc URL (from search_docs) as clean Markdown"
+    ]
+   }
+  },
+  "anti-default": {
+   "source": "npm",
+   "roles": {}
+  },
+  "apay": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "AI Engineers (Claude/Cursor)** | Agents cannot purchase web search results, private datasets, or pay for third-party tools"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "Instant Reverse Proxy**: Protect ANY existing REST API, FastAPI backend, or web server with a single terminal command:"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "Instant Reverse Proxy**: Protect ANY existing REST API, FastAPI backend, or web server with a single terminal command:"
+    ]
+   }
+  },
+  "aperture": {
+   "source": "npm",
+   "roles": {}
+  },
+  "apidog-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "arc-1": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "SAPQuery** | Read saved SAPscript long texts or execute ABAP SQL; each path requires its own opt-in"
+    ]
+   }
+  },
+  "argent": {
+   "source": "npm",
+   "roles": {}
+  },
+  "article-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "arxiv-latex-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "assay-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "aurelius": {
+   "source": "npm",
+   "roles": {}
+  },
+  "aws-athena-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Execute SQL queries, discover schemas, and manage query executions through a standardized interface."
+    ]
+   }
+  },
+  "awslabs.aws-pricing-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "awslabs.aws-serverless-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "By default, the server runs in read-only mode, which restricts operations to only perform read actions, preventing any changes to AWS resources or the local file system."
+    ]
+   }
+  },
+  "awslabs.bedrock-kb-retrieval-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "awslabs.core-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "awslabs.document-loader-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "awslabs.dynamodb-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "`dynamodb_data_model_validation` - Validates your DynamoDB data model by loading dynamodb_data_model.json, setting up DynamoDB Local, creating tables with test data, and executing all defined access patterns"
+    ]
+   }
+  },
+  "awslabs.eks-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "Provides the ability to deploy containerized applications by applying existing Kubernetes YAML files or by generating new deployment and service manifests based on user-provided parameters."
+    ]
+   }
+  },
+  "awslabs.frontend-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "awslabs.terraform-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "AWS Provider Documentation** - Search for AWS and AWSCC provider resources"
+    ]
+   }
+  },
+  "awwwards-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "Probes live sites; optional Playwright supplies structure, motion and screenshot evidence, and missing browser evidence is recorded as unknown or partial evidence"
+    ]
+   }
+  },
+  "basic-memory": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "keeps everything consistent, and the source of truth is always your files."
+    ]
+   }
+  },
+  "beads-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "Note:** For environments with shell access (Claude Code, Cursor, Windsurf), the **CLI + hooks approach is recommended** over MCP"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "Note:** For environments with shell access (Claude Code, Cursor, Windsurf), the **CLI + hooks approach is recommended** over MCP"
+    ]
+   }
+  },
+  "better-code-review-graph": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "blender-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Source, issues, and documentation: **https://github.com/ahujasid/mcp-for-blender"
+    ]
+   }
+  },
+  "brok": {
+   "source": "npm",
+   "roles": {}
+  },
+  "browser-use-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "[x] **Browser Automation**: Control browsers through AI agents"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "[x] **Browser Automation**: Control browsers through AI agents"
+    ]
+   }
+  },
+  "buddy": {
+   "source": "npm",
+   "roles": {}
+  },
+  "byline": {
+   "source": "npm",
+   "roles": {}
+  },
+  "cargo-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "ccxt-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "chatgpt-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "citekit": {
+   "source": "npm",
+   "roles": {}
+  },
+  "claude": {
+   "source": "npm",
+   "roles": {}
+  },
+  "claude-flow": {
+   "source": "npm",
+   "roles": {}
+  },
+  "claude-mem": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Database** - SQLite schema & FTS5 search"
+    ]
+   }
+  },
+  "clutchwork": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "GitHub repository"
+    ]
+   }
+  },
+  "code-review-graph": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Inputs, risk levels, caching and the setup for pull requests from forks are in the GitHub Action guide."
+    ]
+   }
+  },
+  "codegraph": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "codeseeker": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Open an issue: GitHub Issues"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "BM25 + vector embeddings + RAPTOR directory summaries + graph expansion — fused into a single MCP tool that gives Claude, Copilot, and Cursor a real understanding of your codebase."
+    ]
+   }
+  },
+  "codex-as-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "comparer-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "concord-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "context-mode": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns posts written by the public",
+     "44K GitHub stars · 1.3M npm downloads** (read 2026-12-22, stats.json) · on the Hacker News front page and GitHub Trending: charts and sources"
+    ]
+   }
+  },
+  "continuum": {
+   "source": "npm",
+   "roles": {}
+  },
+  "convex": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "defining a Convex backend functions, defining a database schema, etc."
+    ]
+   }
+  },
+  "copernicus-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "crawl4ai-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "It allows AI assistants to autonomously crawl websites, extract content, and save information as Markdown files."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "It allows AI assistants to autonomously crawl websites, extract content, and save information as Markdown files."
+    ]
+   }
+  },
+  "create-better-t-stack": {
+   "source": "npm",
+   "roles": {}
+  },
+  "csa": {
+   "source": "npm",
+   "roles": {}
+  },
+  "curl": {
+   "source": "npm",
+   "roles": {}
+  },
+  "cursor-talk-to-figma-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "cursor10x-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "DevContext is a cutting-edge Model Context Protocol (MCP) server providing developers with continuous, project-centric context awareness that understands your codebase at a deeper level"
+    ]
+   }
+  },
+  "dataforseo-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "dbt-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "`execute_sql`: Executes SQL on dbt Platform infrastructure with Semantic Layer support."
+    ]
+   }
+  },
+  "defang": {
+   "source": "npm",
+   "roles": {}
+  },
+  "demo-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "dependency-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "devkit-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "devkit-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "47 tools** covering: Project Scaffolding, File Import, Git Management, Docker Compose, Azure Deployment, Crypto/Credential Management, and Profile Management."
+    ]
+   }
+  },
+  "dnx": {
+   "source": "npm",
+   "roles": {}
+  },
+  "docgen-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "docker-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "dreamd-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Source, docs and issues: **github.com/botzrDev/dreamd"
+    ]
+   }
+  },
+  "dspygen": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns posts written by the public",
+     "YouTube Comment Generation**:"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "They should always send payments or share revenues from new creations derived from these meta-bricks to the original creators"
+    ]
+   }
+  },
+  "echo": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "element-ui-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ember-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Unintended modifications to your codebase"
+    ]
+   }
+  },
+  "enola": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "[github-repository-url]: https://github.com/mgthomas99/enola"
+    ]
+   }
+  },
+  "epic": {
+   "source": "npm",
+   "roles": {}
+  },
+  "exa": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "example": {
+   "source": "npm",
+   "roles": {}
+  },
+  "excalidraw-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "farrier": {
+   "source": "npm",
+   "roles": {}
+  },
+  "fetchira": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Quota-aware MCP server and CLI for web search, page reading and deep research across many providers"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "with `fetchira remote set URL --key KEY` and use the host's subscriptions and quota."
+    ]
+   }
+  },
+  "figma-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "filarr-gate": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "fingerprint), limited to databases, views, queries or the file slot, with a rate, allowed addresses and an expiry."
+    ]
+   }
+  },
+  "firebase-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "13 Firestore read operations** — list/browse collections and documents, query (including collection groups), aggregates, counts, schema sampling, composite indexes, distinct value counts, and **`list_paths`** for configu"
+    ]
+   }
+  },
+  "flow-nexus": {
+   "source": "npm",
+   "roles": {}
+  },
+  "fluentui-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "flyctl": {
+   "source": "npm",
+   "roles": {}
+  },
+  "foundry": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "See https://github.com/twolfson/foundry/issues/16 for more information."
+    ]
+   }
+  },
+  "freecad-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "gemini-mcp-tool": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Use the `@` syntax to include file or directory references (e.g., `@src/main.js explain this code`) or ask general questions (e.g., `Please use a web search to find the latest news stories`)."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "`test this code safely: Create a script that makes HTTP requests to an API`"
+    ]
+   }
+  },
+  "genrelay-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "gigi-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Claude will discover bundles via `gigi_list_bundles`, examine schemas via `gigi_get_schema`, run filtered queries via `gigi_query_bundle`, construct expressive queries with `gigi_gql`, and export to DHOOM when round-trip"
+    ]
+   }
+  },
+  "gimp-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "github.com/antoinebou12/uml-mcp": {
+   "source": "github",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "workflow and sequence diagrams, 2D/3D LLM visualisations, database schemas, dependency graphs,"
+    ]
+   }
+  },
+  "github.com/arielnya/shit-i-vibecoded-while-bored": {
+   "source": "github",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "`sillytavern-lorebuilder/` | SillyTavern extension that gives the AI function-calling tools to build a Lorebook while you brainstorm (list / read / write / delete entries with strategy, position, depth and order; create "
+    ]
+   }
+  },
+  "github.com/ast-grep/ast-grep-mcp": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/chameleonn4/lab-study": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/deepannkargupta0/eventalogy": {
+   "source": "github",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "`FIREBASE_SERVICE_ACCOUNT` | GCP IAM | Service account JSON string"
+    ]
+   }
+  },
+  "github.com/dschuler36/reaper-mcp-server": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/emsi/mcp-server-shell": {
+   "source": "github",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "A Model Context Protocol server that provides shell command execution capabilities"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "A Model Context Protocol server that provides shell command execution capabilities"
+    ]
+   }
+  },
+  "github.com/flotrpy/contextmux": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/ipospelov/mcp-memory-bank": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/kentaro/aivis-speech-mcp": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/laxmimerit/mcp-server-sqlite": {
+   "source": "github",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "A Model Context Protocol (MCP) server implementation that provides database interaction and business intelligence capabilities through SQLite. This server enables running SQL queries, analyzing business data, and automat"
+    ]
+   }
+  },
+  "github.com/syedazharmbnr1/claude-outlook-mcp": {
+   "source": "github",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns mail or messages from other people",
+     "Read unread and regular emails"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "You can attach files to your emails by providing the file paths in the `attachments` parameter:"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it sends mail or posts publicly",
+     "Send emails with to, cc, and bcc recipients"
+    ]
+   }
+  },
+  "github.com/u9401066/zotero-keeper": {
+   "source": "github",
+   "roles": {}
+  },
+  "github.com/uysalserkan/openlibrary-mcp": {
+   "source": "github",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "If you encounter any issues, please create an issue on the GitHub repository with:"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "If you encounter any issues, please create an issue on the GitHub repository with:"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it writes to a code host",
+     "If you encounter any issues, please create an issue on the GitHub repository with:"
+    ]
+   }
+  },
+  "godot-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "gogcli-mcp-docs": {
+   "source": "npm",
+   "roles": {}
+  },
+  "grafeo-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "With `GRAFEO_READ_ONLY=1` the mutation tools stay visible but return an error, and `execute_gql` refuses queries with `INSERT`, `CREATE`, `MERGE`, `SET`, `REMOVE`, `DELETE`, `DROP` or `ALTER` and runs the rest in a trans"
+    ]
+   }
+  },
+  "graphlit-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Web crawling and web search are built-in as MCP tools, with no need to integrate other tools like Firecrawl, Exa, etc"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Ingest anything from Slack, Discord, websites, Google Drive, email, Jira, Linear or GitHub into a Graphlit project - and then search and retrieve relevant knowledge within an MCP client like Cursor, Windsurf, Goose or Cl"
+    ]
+   }
+  },
+  "hack": {
+   "source": "npm",
+   "roles": {}
+  },
+  "headroom-ai": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Source and issues: https://github.com/headroomlabs-ai/headroom"
+    ]
+   }
+  },
+  "helius-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "homeassistant-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "hook-harness": {
+   "source": "npm",
+   "roles": {}
+  },
+  "idea-reality-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "ideos": {
+   "source": "npm",
+   "roles": {}
+  },
+  "in-memoria": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "You fire up Claude, Copilot, or Cursor to help with your codebase"
+    ]
+   }
+  },
+  "ios-simulator-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "isabelle-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "jbang": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "jira-legacy-mcp-cli": {
+   "source": "npm",
+   "roles": {}
+  },
+  "julia": {
+   "source": "npm",
+   "roles": {}
+  },
+  "k8s-explorer-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "Intelligent MCP server for Kubernetes resource exploration, relationship mapping, and debugging with AI-powered insights"
+    ]
+   }
+  },
+  "kb-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Automatic Graph Construction**: Build knowledge graphs from your documents automatically"
+    ]
+   }
+  },
+  "keeper-manifest-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "kuzu-memory": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "Pattern Extraction**: Built-in extractors for emails, URLs, dates, code snippets, and more"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Pattern Extraction**: Built-in extractors for emails, URLs, dates, code snippets, and more"
+    ]
+   }
+  },
+  "larpcop": {
+   "source": "npm",
+   "roles": {}
+  },
+  "lean-lsp-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "legatolabs": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "linear-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "way_out": [
+     "strong",
+     "its documentation says it writes to a code host",
+     "\"Based on what I've told you about this bug already, make a bug report for the authentication system\" → use `create_issue` to create a new high-priority issue with appropriate details and status tracking"
+    ]
+   }
+  },
+  "local-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns mail or messages from other people",
+     "Let ChatGPT, Claude, Cursor & any MCP client actually use your Mac or Windows PC — read & reply to email, manage your calendar, text over iMessage, find files, work with Teams, Slack, Notion & Office"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Let ChatGPT, Claude, Cursor & any MCP client actually use your Mac or Windows PC — read & reply to email, manage your calendar, text over iMessage, find files, work with Teams, Slack, Notion & Office"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it sends mail or posts publicly",
+     "Microsoft 365** | Read/send email, manage calendar, search org directory — device code login, works with Outlook.com and work accounts"
+    ]
+   }
+  },
+  "longport-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "maestro": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "Configure your AWS account number and region with (`maestro config`)"
+    ]
+   }
+  },
+  "marketdata-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "markitdown-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-abap-adt": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-adr-analysis-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-agensgraph-cypher": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "This server enables running Cypher graph queries, analyzing complex domain data, and automatically generating business insights that can be enhanced with Claude's analysis."
+    ]
+   }
+  },
+  "mcp-agensgraph-data-modeling": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "This server enables you to define nodes, relationships, and properties to design graph database schemas that can be visualized interactively."
+    ]
+   }
+  },
+  "mcp-agensgraph-memory": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-aktools": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-arduino-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-ccxt": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-client": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-etf-holdings": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Create `.vscode/mcp.json` in your workspace"
+    ]
+   }
+  },
+  "mcp-for-blender": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-fs": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-gateway": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-gemini-app": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Give **Claude Code**, **Cursor**, **Codex**, **OpenCode**, **Antigravity**, or any MCP-compatible client direct access to your Google Gemini subscription (**AI Pro**, **AI Ultra**, **AI Plus**, or **Free**) for 256k seco"
+    ]
+   }
+  },
+  "mcp-google-sheets": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Avoids file system access."
+    ]
+   }
+  },
+  "mcp-gsc": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Google Search Console MCP server — query search analytics, inspect URLs, manage sitemaps & more via natural language"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Fill in app name + your email, add scope `https://www.googleapis.com/auth/webmasters`"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "`request_indexing` | Ask Google to crawl a URL via the Indexing API"
+    ]
+   }
+  },
+  "mcp-http": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-knowledge-graph": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-leash": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Web search isn't always enough**: Generic search results don't always provide realtime data"
+    ]
+   }
+  },
+  "mcp-neo4j-cypher": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "A Model Context Protocol (MCP) server implementation that provides database interaction and allows graph exploration capabilities through Neo4j. This server enables running Cypher graph queries, analyzing complex domain "
+    ]
+   }
+  },
+  "mcp-notify": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-openapi": {
+   "source": "pypi",
+   "roles": {
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "When a client requests a tool, the MCP server makes a HTTP request to the API and returns the response."
+    ]
+   }
+  },
+  "mcp-openapi-proxy": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "notion | 4–5 (whitelist `/v1/users,/v1/search` or `/v1/pages`) | page create + title read-back | `SERVER_URL_OVERRIDE` + `EXTRA_HEADERS` (`Notion-Version`) + `API_KEY`"
+    ]
+   }
+  },
+  "mcp-package-version": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-portal-transparencia-brasil": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-proxy-for-aws": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "The proxy supports per-call AWS profile switching, allowing agents to work across multiple accounts without restarting."
+    ]
+   }
+  },
+  "mcp-ripgrep": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "It enables Claude AI and other MCP-compatible clients to perform high-performance text searches across files on your system."
+    ]
+   }
+  },
+  "mcp-searxng": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Privacy-respecting web search for AI assistants — use an operator-controlled or trusted SearXNG instance with Claude, Cursor, and more."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "fetches the selected website directly"
+    ]
+   }
+  },
+  "mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-server-appwrite": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-server-calculator": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-server-commands": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "An MCP server to run arbitrary commands"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "An MCP server to run arbitrary commands"
+    ]
+   }
+  },
+  "mcp-server-docker": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-server-linkedin": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcp-server-logseq": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "custom_query** — run a named query from the config (`name`, `inputs?`)."
+    ]
+   }
+  },
+  "mcp-server-shell": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "A Model Context Protocol server providing shell command execution capabilities for LLMs"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "A Model Context Protocol server providing shell command execution capabilities for LLMs"
+    ]
+   }
+  },
+  "mcp-shell-server": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "Model-provided text, fetched web pages, issue text, and repository contents are untrusted input even when the client itself is trusted, and an LLM can be induced to construct a request from that content."
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Allowing a command is authority delegation: the allowed program runs with the server process's existing OS identity, filesystem access, network access, and credentials"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Model-provided text, fetched web pages, issue text, and repository contents are untrusted input even when the client itself is trusted, and an LLM can be induced to construct a request from that content."
+    ]
+   }
+  },
+  "mcp-threatintel-server": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "GitHub Repository"
+    ]
+   }
+  },
+  "mcp-use": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp-whoop": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns mail or messages from other people",
+     "`get_profile`, `get_body_measurements` | Name and email; height, weight, max HR"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "The pages in `docs/` also make up a website, , which goes live once GitHub Pages is turned on for this repository."
+    ]
+   }
+  },
+  "mcp-workflowy": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mcp_server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "mcpdoc": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "Here, we create an open source MCP server to provide MCP host applications (e.g., Cursor, Windsurf, Claude Code/Desktop) with (1) a user-defined list of `llms.txt` files and (2) a simple `fetch_docs` tool read URLs withi"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Here, we create an open source MCP server to provide MCP host applications (e.g., Cursor, Windsurf, Claude Code/Desktop) with (1) a user-defined list of `llms.txt` files and (2) a simple `fetch_docs` tool read URLs withi"
+    ]
+   }
+  },
+  "mcpm": {
+   "source": "npm",
+   "roles": {}
+  },
+  "memos-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "metavr": {
+   "source": "npm",
+   "roles": {}
+  },
+  "midnight-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mnemosyne": {
+   "source": "npm",
+   "roles": {}
+  },
+  "motion-ai": {
+   "source": "npm",
+   "roles": {}
+  },
+  "mutual-review-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "n8n-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "Reference**: GitHub Issue #327"
+    ]
+   }
+  },
+  "nandi-proxmox-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "nano-agent": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "Input**: A GitHub repository containing a bug with a known ground truth solution"
+    ]
+   }
+  },
+  "needle": {
+   "source": "npm",
+   "roles": {
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "This makes Needle an ideal alternative for performing quick HTTP requests in Node, either for API interaction, downloading or uploading streams of data, and so on"
+    ]
+   }
+  },
+  "netlify-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "nix": {
+   "source": "npm",
+   "roles": {}
+  },
+  "nodehub": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns mail or messages from other people",
+     "get your info from GitHub (email, web page)"
+    ]
+   }
+  },
+  "notebooklm-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "notion-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "`NOTION_UPLOAD_URL_TIMEOUT_MS` | — | `30000` | Time limit for fetching a `url` source, redirects and body included"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "Notion MCP server with token auth: connect Claude Code, Claude Desktop, Cursor, VS Code, Codex and any MCP client to Notion. Search, create and edit pages, query databases, comment and upload files"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "`NOTION_UPLOAD_URL_TIMEOUT_MS` | — | `30000` | Time limit for fetching a `url` source, redirects and body included"
+    ]
+   }
+  },
+  "nx": {
+   "source": "npm",
+   "roles": {}
+  },
+  "nx-mcp": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads a mailbox, calendar or documents",
+     "This is possible because Nx already understands the higher-level architecture of your workspace, and monorepos bring all relevant projects into one place."
+    ]
+   }
+  },
+  "odoo-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "office-powerpoint-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "ollama": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "web search"
+    ]
+   }
+  },
+  "openreadout": {
+   "source": "npm",
+   "roles": {}
+  },
+  "openreelio-cli": {
+   "source": "npm",
+   "roles": {}
+  },
+  "osm-mcp-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "palantir-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "periphery": {
+   "source": "npm",
+   "roles": {}
+  },
+  "perplexity-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "MCP integration for Perplexity AI web searches"
+    ]
+   }
+  },
+  "pigeongraph": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "The in-memory Graphology graph and Substrate SQLite WAL support concurrent read queries without locking."
+    ]
+   }
+  },
+  "pipenv": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns issues or pull requests",
+     "GitHub issues."
+    ]
+   }
+  },
+  "playwright": {
+   "source": "npm",
+   "roles": {}
+  },
+  "playwright-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "`execute-code` → Run custom Playwright JavaScript code against the page"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "`init-browser` → Initialize browser and navigate to a URL"
+    ]
+   }
+  },
+  "plex": {
+   "source": "npm",
+   "roles": {}
+  },
+  "prisma": {
+   "source": "npm",
+   "roles": {}
+  },
+  "prompt-discovery-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "prompt-new-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "prova-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "psx-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "put": {
+   "source": "npm",
+   "roles": {}
+  },
+  "rag-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads private repositories",
+     "GitHub Repository"
+    ]
+   }
+  },
+  "ras-commander-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "rea-agents": {
+   "source": "npm",
+   "roles": {}
+  },
+  "react-native-mcp-kit": {
+   "source": "npm",
+   "roles": {}
+  },
+  "reddit-no-auth-mcp-server": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns posts written by the public",
+     "🔍 **Search** — Search all of Reddit or within a specific subreddit"
+    ]
+   }
+  },
+  "reeval": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "To read past runs without calling a model, run `npx reeval query failing_trials --json`, or `npx reeval explain --context` for a run's digest"
+    ]
+   }
+  },
+  "ref-tools-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "This helps Ref avoid a big problem with standard `fetch()` web scraping which is when it hits a large documentation page you can easily end up pull in 20k+ tokens into context, most of which are irrelevant"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "A tool that fetches content from a URL and converts it to markdown for easy reading with Ref"
+    ]
+   }
+  },
+  "registry_mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "remote-signer-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "repomix": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Pack your codebase into AI-friendly formats"
+    ]
+   }
+  },
+  "repowise": {
+   "source": "npm",
+   "roles": {}
+  },
+  "rive-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ruleblast": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ruv-swarm": {
+   "source": "npm",
+   "roles": {}
+  },
+  "scrapeless-mcp-server": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Web search, browser automation, scraping, crawling and CAPTCHA solving for AI agents."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Crawl** entire websites by following links and capture each page in multiple formats"
+    ]
+   }
+  },
+  "scrapeunblocker-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Claude (and any other MCP client) **web search and content extraction**: Google"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "Model Context Protocol (MCP) server for ScrapeUnblocker - lets Claude fetch any web page's HTML (or AI-parsed JSON) and run 100+ site plugins that return structured JSON, through the ScrapeUnblocker API, using your own A"
+    ]
+   }
+  },
+  "semgrep-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "senior-design-director-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "seo-tools-mcp-ga4": {
+   "source": "npm",
+   "roles": {}
+  },
+  "serena-agent": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "`execute_shell_command`** – run shell commands (e.g"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "`execute_shell_command`** – run shell commands (e.g"
+    ]
+   }
+  },
+  "shadcn-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "slop-detect": {
+   "source": "npm",
+   "roles": {}
+  },
+  "sn1per-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it returns web pages",
+     "You, the operator, are responsible for every action your agent takes, including actions triggered by content the agent reads (for example prompt injection in a web page or in scan output)."
+    ]
+   }
+  },
+  "sonar": {
+   "source": "npm",
+   "roles": {}
+  },
+  "specbook": {
+   "source": "npm",
+   "roles": {}
+  },
+  "spicelib-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "srmp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "ssh": {
+   "source": "npm",
+   "roles": {}
+  },
+  "stripe-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "suganthan-gsc-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Google Search Console MCP server for Claude"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "It only ever fetches the URLs you give it"
+    ]
+   }
+  },
+  "summer-engine": {
+   "source": "npm",
+   "roles": {
+    "way_out": [
+     "strong",
+     "its documentation says it sends mail or posts publicly",
+     "Contact people | off: asks | Send invites and other emails to real people"
+    ]
+   }
+  },
+  "surge-xt-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "tactus-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "telegram-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "the-notebook-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "threenative-asset-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "threenative-sculpt-mcp": {
+   "source": "npm",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it drives a browser",
+     "Python, uv, Playwright, browser automation, source generation, or runtime game code."
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it drives a browser to any site",
+     "Python, uv, Playwright, browser automation, source generation, or runtime game code."
+    ]
+   }
+  },
+  "tiendanube-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "tokenshield-contextplus": {
+   "source": "npm",
+   "roles": {}
+  },
+  "toolbox-server": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "torsor": {
+   "source": "npm",
+   "roles": {}
+  },
+  "tradingview-mcp-server": {
+   "source": "npm",
+   "roles": {}
+  },
+  "trigger.dev": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ts-node": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ts-refactor-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "tsx": {
+   "source": "npm",
+   "roles": {}
+  },
+  "tuist": {
+   "source": "npm",
+   "roles": {}
+  },
+  "twelvetake-reaper-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "twse-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "ubuntu": {
+   "source": "npm",
+   "roles": {}
+  },
+  "umbryn-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "undoom-douyin-data-analysis": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "unity": {
+   "source": "npm",
+   "roles": {}
+  },
+  "usbguard-mcp": {
+   "source": "pypi",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it runs commands on a machine",
+     "asked to \"audit my USB policy\" would otherwise have to run raw shell commands"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it runs commands, which can reach the network",
+     "asked to \"audit my USB policy\" would otherwise have to run raw shell commands"
+    ]
+   }
+  },
+  "varlock": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads cloud resources",
+     "varlock secrets secret-management env .env dotenv environment variables env vars config 1password bitwarden infisical aws azure google-cloud secrets-manager"
+    ]
+   }
+  },
+  "vayu-ui-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "vercel-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "vexp-cli": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it reads local files",
+     "Pre-indexes your codebase into a dependency graph and feeds any MCP agent only the code that matters, so it stops rediscovering your repo before every change"
+    ]
+   }
+  },
+  "vibe-kanban": {
+   "source": "npm",
+   "roles": {}
+  },
+  "voicelayer-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "vouch": {
+   "source": "npm",
+   "roles": {}
+  },
+  "warm-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "weather-mcp": {
+   "source": "pypi",
+   "roles": {}
+  },
+  "web-debug-mcp": {
+   "source": "npm",
+   "roles": {}
+  },
+  "web-search-plus-mcp": {
+   "source": "pypi",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "its documentation says it searches the web",
+     "Source-only multi-provider web search, extraction, evidence receipts, and onboarding for MCP clients"
+    ],
+    "private_data": [
+     "strong",
+     "its documentation says it reads business records",
+     "Review the TinyFish Search API reference and TinyFish Terms before use: the published Terms grant broad rights over Customer Data, including queries, for analysis, training, fine-tuning, evaluation, and model improvement"
+    ],
+    "way_out": [
+     "strong",
+     "its documentation says it requests any address",
+     "The public endpoint sends queries and fetched URLs to a shared unauthenticated service and remains near the tail of the public default fallback order unless the operator configures a different extraction priority."
+    ]
+   }
+  },
+  "webstudio": {
+   "source": "npm",
+   "roles": {}
+  },
+  "x": {
+   "source": "npm",
+   "roles": {}
+  },
+  "xavier": {
+   "source": "npm",
+   "roles": {
+    "private_data": [
+     "strong",
+     "its documentation says it queries a database",
+     "Pick your database with one variable. Nothing else in your code changes, and tables create themselves on first use."
+    ]
+   }
+  },
+  "xxxx": {
+   "source": "npm",
+   "roles": {}
+  }
+ },
+ "browser_tools": [
+  "@automatalabs/mcp-server-playwright",
+  "@browserbasehq/mcp",
+  "@browsermcp/mcp",
+  "@executeautomation/playwright-mcp-server",
+  "@hyperbrowser/mcp",
+  "@modelcontextprotocol/server-puppeteer",
+  "@playwright/mcp",
+  "chrome-devtools-mcp"
  ]
 }

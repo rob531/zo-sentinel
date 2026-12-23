@@ -228,6 +228,13 @@
       key = lookup(ident.ids[i]) || lookup(ident.ids[i].replace(/_/g, '-'));
       if (key) return { basis: 'listed', key: key, label: servers[key].label || key, roles: servers[key].roles || {} };
     }
+    // Next, roles read automatically from the package's own published description (kept with the quote).
+    var derived = table.derived || {};
+    for (i = 0; i < ident.ids.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(derived, ident.ids[i])) {
+        return { basis: 'derived', key: 'derived:' + ident.ids[i], label: null, roles: derived[ident.ids[i]].roles || {} };
+      }
+    }
     var roles = {}, matched = [], has = {};
     ident.words.forEach(function (w) { has[w] = 1; });
     if (!ident.words.some(function (w) { return ABOUT[w]; })) {
@@ -256,59 +263,68 @@
       if (readOnly) roles.way_out = ['weak', 'set to read-only in this config'];
       return { n: n, name: it[0], kind: ident.kind, basis: r.basis, label: r.label, key: r.key, roles: roles, matched: r.matched || [], readOnly: !!readOnly };
     });
-    function family(e) {
-      return e.basis === 'listed' ? String(e.label).toLowerCase().split(/[^a-z0-9]+/)[0] : e.matched.slice().sort()[0];
-    }
     function strong(e, role) { return !!(e.roles[role] && e.roles[role][0] === 'strong'); }
     function holders(list, role) { return list.filter(function (e) { return strong(e, role); }); }
-    // Two entries for the same product are one server here.
-    var seenKey = {}, products = entries.filter(function (e) {
-      var id = e.key + (e.readOnly ? '|ro' : '');
-      if (!e.key || seenKey[id]) return false;
-      seenKey[id] = 1; return true;
-    });
-    var solo = products.filter(function (e) { return ROLES.every(function (r) { return strong(e, r); }); });
-    var others = products.filter(function (e) { return solo.indexOf(e) < 0; });
-    var chainSet = null, why = null;
-    if (ROLES.every(function (r) { return holders(others, r).length; })) { chainSet = others; why = 'spread'; }
-    else if (solo.length) {
-      // A second entry for the same product (GitHub listed twice, hosted and local Supabase) is not a new target.
-      var soloFamilies = {};
-      solo.forEach(function (e) { soloFamilies[family(e)] = 1; });
-      var added = holders(products, 'private_data').filter(function (e) { return solo.indexOf(e) < 0 && !soloFamilies[family(e)]; });
-      var otherSolo = Object.keys(soloFamilies).length > 1;
-      if (added.length || otherSolo) {
-        chainSet = products.filter(function (e) { return solo.indexOf(e) >= 0 || !soloFamilies[family(e)]; });
-        why = 'new_target';
-      }
+    function family(e) {
+      return e.basis === 'listed' ? String(e.label).toLowerCase().split(/[^a-z0-9]+/)[0] : (e.matched.slice().sort()[0] || e.key);
     }
+    function find(pool) {
+      // Two entries for the same product are one server here.
+      var seenKey = {}, products = pool.filter(function (e) {
+        var id = e.key + (e.readOnly ? '|ro' : '');
+        if (!e.key || seenKey[id]) return false;
+        seenKey[id] = 1; return true;
+      });
+      var solo = products.filter(function (e) { return ROLES.every(function (r) { return strong(e, r); }); });
+      var others = products.filter(function (e) { return solo.indexOf(e) < 0; });
+      if (ROLES.every(function (r) { return holders(others, r).length; })) return { set: others, why: 'spread', solo: solo };
+      if (solo.length) {
+        // A second entry for the same product (GitHub listed twice, hosted and local Supabase) is not a new target.
+        var soloFamilies = {};
+        solo.forEach(function (e) { soloFamilies[family(e)] = 1; });
+        var added = holders(products, 'private_data').filter(function (e) { return solo.indexOf(e) < 0 && !soloFamilies[family(e)]; });
+        if (added.length || Object.keys(soloFamilies).length > 1) {
+          return { set: products.filter(function (e) { return solo.indexOf(e) >= 0 || !soloFamilies[family(e)]; }), why: 'new_target', solo: solo };
+        }
+      }
+      return { set: null, why: null, solo: solo };
+    }
+    // A warning rests only on entries a person read. A chain that needs an automatically read
+    // description or a guess from a name is a weaker finding, reported apart as "possible".
+    var documented = find(entries.filter(function (e) { return e.basis === 'listed'; }));
+    var found = documented.set ? documented : find(entries);
+    var level = documented.set ? 'warning' : (found.set ? 'possible' : null);
+    var chainSet = found.set, why = found.why, solo = find(entries).solo;
     var out = {
       servers: entries.length,
       recognised: entries.filter(function (e) { return e.basis; }).length,
       unrecognised: entries.filter(function (e) { return !e.basis; }).map(function (e) { return e.name; }),
       entries: entries,
       solo: solo.map(function (e) { return { name: e.name, label: e.label, basis: e.basis }; }),
-      triggered: !!chainSet, kind: why, chain: null, confidence: null, statement: null
+      triggered: !!chainSet, level: level, kind: why, chain: null, confidence: null, statement: null
     };
     if (!chainSet) return out;
-    var guessed = false, chain = {};
+    var guessed = level === 'possible', chain = {};
     ROLES.forEach(function (role) {
       chain[role] = holders(chainSet, role).map(function (e) {
-        if (e.basis === 'name') guessed = true;
         return { name: e.name, label: e.label, basis: e.basis, why: e.roles[role][1] };
       });
     });
     function list(role) { return chain[role].map(function (c) { return c.name + ' (' + c.why + ')'; }).join('; '); }
     out.chain = chain;
+    var browsers = table.browser_tools || [];
+    var onlyBrowser = chain.untrusted_input.length > 0 && holders(chainSet, 'untrusted_input').every(function (e) { return browsers.indexOf(e.key) >= 0; });
+    out.browser_only = onlyBrowser;
     out.confidence = guessed ? 'low' : 'medium';
     out.statement = {
       attack: 'Text written by someone else could tell the agent to read private data and send it out.',
       target: 'What this agent can read: ' + list('private_data') + '.',
       protection_observed: 'We looked for a read-only setting on these servers in your config and found none. Outside text can come in through ' +
         list('untrusted_input') + '. Data can leave through ' + list('way_out') +
-        '. Approval prompts in your client may still stop this; a config file does not show them.',
+        '. Approval prompts in your client may still stop this; a config file does not show them.' +
+        (onlyBrowser ? ' This applies when the browser is pointed at pages you do not control. If it only ever opens your own app, outside text has no way in here.' : ''),
       confidence: guessed
-        ? 'Low: at least one of these servers was recognised only by its name.'
+        ? 'Very low: for at least one of these servers we only have a guess from its name or an automatic reading of its description.'
         : 'Medium: taken from what each server\'s own documentation says it does. We did not test your setup.',
       next_step: why === 'spread'
         ? 'Any one of these breaks the chain: run the outside-text servers and the private-data servers in separate agents, limit where data can be sent, or keep approval on for the sending tools.'

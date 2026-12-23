@@ -75,7 +75,7 @@ def test_identity_is_read_from_what_runs_not_from_loose_arguments():
                        b={"command": "npx", "args": ["--package=" + pw, "mcp"]},
                        c={"command": "bash", "args": ["-c", "source ~/.env && npx -y " + fs]},
                        d={"command": "npx", "args": ["-y", "supergateway", "--stdio", "npx -y %s /x" % fs]},
-                       e={"command": "uvx", "args": ["weather-mcp", "--label", "serena"]},
+                       e={"command": "uvx", "args": ["zz-unlisted-weather", "--label", "serena"]},
                        f={"command": "uvx", "args": ["--key", "sk-mail-123", "some-pkg"]},
                        )) == {"a": fs, "b": pw, "c": fs, "d": fs, "e": None, "f": None}
     quiet = _assess(_cfg(**{"chrome-extension-docs": {"command": "node", "args": ["./i.js"]},
@@ -112,10 +112,31 @@ def test_unknown_servers_are_reported_and_never_guessed():
 
 
 @needs_node
-def test_a_name_guess_lowers_the_stated_confidence():
+def test_a_chain_that_needs_a_name_guess_is_only_a_possible_chain():
     a = _assess(_cfg(files=FILES, **{"my-scraper": {"command": "python", "args": ["/opt/tools/scraper/run.py"]}}))
-    assert a["triggered"] and a["confidence"] == "low"
-    assert a["statement"]["confidence"].startswith("Low")
+    assert a["triggered"] and a["level"] == "possible" and a["confidence"] == "low"
+    assert a["statement"]["confidence"].startswith("Very low")
+
+
+@needs_node
+def test_a_full_warning_rests_only_on_hand_read_entries():
+    table = json.loads(ROLES.read_text(encoding="utf-8"))
+    auto = next(k for k, v in table["derived"].items()
+                if not k.startswith(("host:", "github.com/")) and "/" not in k
+                and v["roles"].get("private_data", [""])[0] == "strong" and len(v["roles"]) == 1)
+    a = _assess(_cfg(fetch=FETCH, other={"command": "npx", "args": ["-y", auto]}))
+    assert a["unrecognised"] == [] and a["level"] == "possible"
+    b = _assess(_cfg(fetch=FETCH, files=FILES, other={"command": "npx", "args": ["-y", auto]}))
+    assert b["level"] == "warning" and b["confidence"] == "medium"
+    assert all(item["basis"] == "listed" for holders in b["chain"].values() for item in holders)
+
+
+@needs_node
+def test_a_chain_whose_only_way_in_is_a_browser_says_so():
+    browser = {"command": "npx", "args": ["-y", "@playwright/mcp@latest"]}
+    a = _assess(_cfg(browser=browser, files=FILES))
+    assert a["level"] == "warning" and a["browser_only"] and "pages you do not control" in a["statement"]["protection_observed"]
+    assert "pages you do not control" not in _assess(_cfg(fetch=FETCH, files=FILES))["statement"]["protection_observed"]
 
 
 @needs_node
@@ -150,6 +171,11 @@ def test_role_list_is_well_formed():
     assert all(target in table["servers"] for target in table["aliases"].values())
     assert not set(table["aliases"]) & set(table["servers"])
     assert all(key in table["servers"] for key in table["read_only_closes"])
+    assert all(key in table["servers"] for key in table["browser_tools"])
+    for key, entry in table["derived"].items():
+        assert key not in table["servers"] and key not in table["aliases"] and entry["source"]
+        for role, (grade, why, quote) in entry["roles"].items():
+            assert role in roles and grade == "strong" and why.startswith("its documentation says") and quote
     for rule in table["name_rules"]:
         assert rule["words"] and all(why.startswith("its name suggests") for _, why in rule["roles"].values())
 

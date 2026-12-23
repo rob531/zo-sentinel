@@ -174,3 +174,7 @@ Routes: /s/{id}, /mcp
 ## 2026-12-23T17:10:00Z
 Scan my config: combination check, built switched off (COMBINATION_WARNING=1 turns it on; the owner decides). Warns when untrusted input, private data and a way out are spread over more than one server, stated as attack, target, protection observed, confidence. Runs in the browser on a public role list; the scan API, ratings and storage are untouched. Measured with tools/combination/measure.js on public configs; an independent review (Claude Opus) found faults that were fixed before this entry. Not a closure claim: a new, unreleased check.
 Routes: /scan, /static/combination_warning.js, /static/combination_roles.json
+
+## 2026-12-23T19:20:00Z
+Combination check (still off): full warnings now rest only on hand-read role entries; chains that need a name guess or an automatically read package description show as a quieter 'possible chain' note. Added tools/combination/derive_roles.py (reads package descriptions, keeps the sentence behind each role) and a browser-only condition in the wording. measure.js prints both coverage figures.
+Routes: /scan, /static/combination_warning.js, /static/combination_roles.json

@@ -377,6 +377,7 @@ def log_registry_composition(cur):
 
 def sid_github(full_name): return hashlib.md5(("github|%s" % full_name).encode()).hexdigest()[:16]
 def sid_npm(name): return hashlib.md5(("npm|%s" % name).encode()).hexdigest()
+def sid_mcp_registry(name): return hashlib.md5(("mcp_registry|%s" % name).encode("utf-8")).hexdigest()
 def sid_pypi(name): return hashlib.blake2s(("pypi:%s" % name).encode("utf-8"), digest_size=8).hexdigest()
 
 def rows_from_file(path):
@@ -409,6 +410,16 @@ def rows_from_file(path):
             meta = {k: j.get(k) for k in ("repository","license","author","latest_release","keywords")}
             meta["harvested_at"] = j.get("fetched_at"); meta["harvest_lane"] = "sprint_pypi"
             out.append((sid_pypi(name), name, "pypi", url, j.get("description") or "", now, meta, None))
+        elif src == "mcp_registry":
+            # Official MCP Registry rows from registry_refresh.py. The id is minted here, never
+            # read from the file, with the registry lane's own recipe so the two lanes merge.
+            name = j.get("name"); url = j.get("url")
+            if (not isinstance(name, str) or not name or len(name) > 512 or not isinstance(url, str)
+                    or not url.startswith(("https://", "http://"))): bad += 1; continue
+            meta = dict(j.get("meta") or {}) if isinstance(j.get("meta"), dict) else {}
+            meta["harvested_at"] = j.get("fetched_at"); meta["harvest_lane"] = "registry_refresh"
+            out.append((sid_mcp_registry(name), name, "mcp_registry", url,
+                        (j.get("description") or "")[:1000], now, meta, None))
     return out, bad
 
 def main():

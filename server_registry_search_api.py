@@ -54,6 +54,32 @@ def _canonical_tier(value: Optional[str]) -> Optional[str]:
     return value
 
 
+def _folded_text(value) -> Optional[str]:
+    """A typed ?q= / ?name= with its surrounding whitespace removed; None if blank.
+
+    The name filter is a substring match, so padding is part of the needle: on prod
+    (2026-12-23) q=slack returned 100 rows, "slack " 77 and " slack" 9 -- a pasted
+    name with a trailing space silently lost most of its matches (r11-56). No stored
+    name is padded (0 of 665k), so trimming the needle loses no match. Interior
+    spaces are kept ("real estate" still means that phrase)."""
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _canonical_source(value) -> Optional[str]:
+    """Spell a ?registry_source= value the way the registry stores it.
+
+    The filter is an exact match, and every stored source is lowercase and unpadded
+    (prod census 2026-12-23: 12 sources, 0 non-canonical rows of 665k). On prod
+    registry_source=github returned rows while "GitHub" and " github" returned 200
+    with 0 results (r11-56), the same silent-empty class as ?risk_tier= (r11-41).
+    Folding the typed value keeps plain SQL equality; blank means no filter."""
+    if not isinstance(value, str):
+        return None
+    return value.strip().lower() or None
+
+
 class ServerSearchResult(BaseModel):
     # Mirrors McpServerRegistry: every column but the key is nullable, and
     # last_assessed is a datetime. Declaring them str made the response fail
@@ -165,7 +191,8 @@ def search_servers(
     after: Optional[str] = Query(None, description="next_cursor from the previous page"),
 ):
     # Direct (non-HTTP) callers that omit q get the Query default object, not None.
-    name = name or (q if isinstance(q, str) else None)
+    name = _folded_text(name) or _folded_text(q)
+    registry_source = _canonical_source(registry_source)
     cursor = _parse_cursor(after if isinstance(after, str) else None)
     limit = max(1, min(limit, MAX_LIMIT))
     risk_tier = _canonical_tier(risk_tier if isinstance(risk_tier, str) else None)

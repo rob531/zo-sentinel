@@ -173,6 +173,11 @@ _BODY_CAPS = {
     "/auth/register": 16384,
     "/auth/login": 16384,
     "/auth/refresh": 16384,
+    # Raw bytes read before svix verify (r11-83). Clerk user events are a few KB
+    # (user metadata is capped at 8 KB combined) and 1 MiB is Svixs own payload
+    # ceiling, so a real delivery is never refused, while a 400 MB unsigned POST is no longer
+    # buffered whole into a <1 GB worker just to fail its signature.
+    "/webhooks/clerk": 1048576,
 }
 _BODY_CAP_PREFIXES = (("/auth/oauth/", 16384),)  # /auth/oauth/{provider}/callback
 _BODY_CAP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -188,7 +193,7 @@ def _body_cap_for(path: str):
 
 
 class BodyCapMiddleware:
-    """Refuse an oversized body on the unauthenticated routes in _BODY_CAPS (r11-82).
+    """Refuse an oversized body on the unauthenticated routes in _BODY_CAPS (r11-82, r11-83).
 
     POST /mcp read `await request.body()` with no limit, and the /auth/* routes
     take pydantic bodies, which the framework reads and parses whole before the

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -41,6 +42,17 @@ def _get(url: str):
 NPM_PLACEHOLDER = "security holding package"
 
 
+_HOLDER_VERSION = re.compile(r"^0\.0\.[01]-(security|stage)(\.\d+)?$")
+
+
+def _npm_holder(version: str, meta: dict) -> bool:
+    """A release npm itself published to hold a removed package's name."""
+    if NPM_PLACEHOLDER in str(meta.get("description") or "").lower():
+        return True
+    user = meta.get("_npmUser")
+    return bool(_HOLDER_VERSION.match(version)) and isinstance(user, dict) and user.get("name") == "npm"
+
+
 def releases(ecosystem: str, package: str) -> dict:
     """{latest, installable, ever_published, also_current, registry_removed, repository}, or {} if absent."""
     if ecosystem == "npm":
@@ -48,9 +60,9 @@ def releases(ecosystem: str, package: str) -> dict:
         if not doc:
             return {}
         versions = doc.get("versions") or {}
-        # npm replaces removed malware with a placeholder release: not a release of the package
-        holders = {v for v, meta in versions.items()
-                   if NPM_PLACEHOLDER in str((meta or {}).get("description") or "").lower()}
+        # npm replaces removed malware with holding releases of its own ("0.0.1-security", and a
+        # "0.0.0-stage" step before it): they are not releases of the package
+        holders = {v for v, meta in versions.items() if _npm_holder(v, meta or {})}
         tags = {k: v for k, v in (doc.get("dist-tags") or {}).items() if v not in holders}
         ever = [k for k in (doc.get("time") or {})
                 if k not in ("created", "modified", "unpublished") and k not in holders]

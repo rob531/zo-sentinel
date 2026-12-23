@@ -98,3 +98,21 @@ def test_scorecard_route_unregistered_and_twin_vetoed():
     assert v.get("by") and v.get("reason")
     # No other live spine module may be pointed at the vetoed root module.
     assert all(m["import_path"] != "server_scorecard_api" for m in _spine_generated.SPINE_MOUNTS)
+
+
+def test_scoring_delta_takes_a_text_server_id():
+    # 2026-12-23: GET /api/scoring/delta typed server_id as int, so Postgres compared the
+    # varchar mcp_llm_axis_scores.server_id with an integer and every call answered 500.
+    # SQLite coerces the two silently, so the type is asserted on the route itself.
+    import inspect
+    from services.active.axis_score_delta_consumer import router as delta
+
+    fn = next(r.endpoint for r in delta.router.routes if r.path == "/api/scoring/delta")
+    assert inspect.signature(fn).parameters["server_id"].annotation in (str, "str")
+
+    c = _client()
+    c.app.include_router(delta.router)
+    r = c.get("/api/scoring/delta", params={"server_id": "61f9b957cf64a3d2009a14dbe8ca5280"})
+    assert r.status_code == 200 and r.json() == {"server_id": "61f9b957cf64a3d2009a14dbe8ca5280", "axes": []}
+    assert c.get("/api/scoring/delta", params={"server_id": "x" * 129}).status_code == 422
+    assert c.get("/api/scoring/delta").status_code == 422

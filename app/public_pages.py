@@ -447,7 +447,7 @@ def _compromised_versions_html(view: dict) -> str:
     e = _compromised.compromised_versions(view.get("url"))
     if not e:
         return ""
-    return (f'<p class="note"><b>{_esc(_compromised.LABEL)}.</b> {_esc(_compromised.sentence(e))} '
+    return (f'<p class="note"><b>{_esc(_compromised.label(e))}.</b> {_esc(_compromised.sentence(e))} '
             f'<a href="{_esc(e["advisory_url"])}" rel="nofollow noopener">Advisory {_esc(e["advisory"])}</a>. '
             f'{_esc(_compromised.NOTE)}</p>')
 

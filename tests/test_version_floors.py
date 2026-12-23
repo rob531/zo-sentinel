@@ -235,7 +235,8 @@ def test_npm_holding_releases_are_not_releases_of_the_package(monkeypatch):
                     "0.0.0-stage": "2026-12-03T14:53:44Z", "0.0.1-security": "2026-12-03T14:57:53Z"}}
     adv = {"id": "MAL-2026-10541", "published": "2026-06-11T00:00:00Z",
            "affected": [{"package": {"name": "proxy-seller-mcp", "ecosystem": "npm"}, "versions": ["0.1.7"]}]}
-    monkeypatch.setattr(REP, "_get", lambda url: doc if "registry.npmjs.org" in url else adv)
+    from urllib.parse import urlsplit
+    monkeypatch.setattr(REP, "_get", lambda url: doc if urlsplit(url).hostname == "registry.npmjs.org" else adv)
     rel = REP.releases("npm", "proxy-seller-mcp")
     assert rel["registry_removed"] and rel["installable"] == [] and rel["latest"] is None
     assert rel["ever_published"] == ["0.1.7", "0.2.3"]

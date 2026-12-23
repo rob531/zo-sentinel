@@ -345,7 +345,8 @@ def call_source(request: Request) -> str:
     if is_own(h.get("user-agent")):
         return "own"
     origin = h.get("origin") or ""
-    if PUBLIC_MCP_ORIGIN_RE.fullmatch(origin):
+    # Our lookup page on Hugging Face calls from its own server and names itself.
+    if PUBLIC_MCP_ORIGIN_RE.fullmatch(origin) or "assaymark-space" in (h.get("user-agent") or "").lower():
         return "space"
     return "browser" if origin else "client"
 

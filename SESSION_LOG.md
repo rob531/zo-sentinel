@@ -192,3 +192,7 @@ Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
 ## 2026-12-23T19:05:00Z
 Crawlers and take-up counts: badge link is nofollow and /badge/ is disallowed in robots.txt (pages that show a badge are unaffected); server pages link the dispute form as /dispute#server_id=<id>, one URL for a crawler; badge embeds count only a browser or GitHub's image proxy; funnel events from declared automation go to funnel_bot; MCP tool calls from our own jobs are counted apart and outside calls are split by source (space, browser, client). Per-network limit for server pages built OFF (PUBLIC_NET_LIMIT_PER_MIN, observe first, PUBLIC_NET_LIMIT_ENFORCE to refuse).
 Routes: /s/{id}, /badge/{id}.svg, /robots.txt, /dispute, /mcp, /api/funnel, /usage/summary
+
+## 2026-12-23T19:20:00Z
+GET /api/scoring/delta takes the registry's text server id (typed as a number it answered 500 on every call). Per-network page limit set to counting only at 120 a minute in fly.toml; it refuses nothing. Lookups from our Hugging Face page are recognised by its own client name.
+Routes: /api/scoring/delta, /s/{id}, /mcp

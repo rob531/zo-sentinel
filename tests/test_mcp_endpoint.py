@@ -107,6 +107,7 @@ def test_call_source_and_own_calls_counted_apart(monkeypatch):
     assert M.call_source(R(**{"user-agent": "Mozilla/5.0", "origin": "https://x-y.static.hf.space"})) == "space"
     assert M.call_source(R(**{"user-agent": "Mozilla/5.0", "origin": "https://example.org"})) == "browser"
     assert M.call_source(R(**{"user-agent": "claude-code/2.0"})) == "client"
+    assert M.call_source(R(**{"user-agent": "assaymark-space/1 python-requests/2.32"})) == "space"
 
     seen = []
     monkeypatch.setattr(T.COUNTER, "record_mcp", lambda k, n: seen.append((k, n)) or True)

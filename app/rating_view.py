@@ -77,10 +77,65 @@ def stored_unrated(reg) -> bool:
     return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
 
 
+def _held_back_ids(db, ids) -> set:
+    """Server ids in the agent-payments pool (served_tier.held_back on the registry row). Always on:
+    the public page and the MCP tool hide these labels whatever UNRATED_DISPLAY says."""
+    import served_tier as S
+    from sqlalchemy import select
+
+    from .models import McpServerRegistry as Reg
+    out = set()
+    for i in range(0, len(ids), 1000):
+        for sid, name, desc, url in db.execute(select(Reg.server_id, Reg.name, Reg.description, Reg.url)
+                                               .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
+            if S.held_back(name, desc, url):
+                out.add(sid)
+    return out
+
+
+_NO_MV = object()
+
+
+def _released_ids(db, ids) -> set:
+    """Held-back servers the hybrid model has re-scored (any row of a hybrid model version). Used
+    only for rows that carry no model_version of their own."""
+    import served_tier as S
+    from sqlalchemy import select
+
+    from .models import McpLlmAxisScore as Ax
+    out = set()
+    for i in range(0, len(ids), 1000):
+        out |= set(db.execute(select(Ax.server_id).where(
+            Ax.server_id.in_(ids[i:i + 1000]),
+            Ax.model_version.in_(sorted(S.HYBRID_MODEL_VERSIONS))).distinct()).scalars())
+    return out
+
+
 def shown_scores(db, rows) -> list:
-    """Axis-score rows without the overall label of any server whose rating is withheld. For routes that
-    return raw scores: the six checked axes stay. No query while the switch is off."""
+    """Axis-score rows as a route that returns raw scores may show them.
+
+    1. A held-back (agent-payments) server shows no label on any axis, as on its page (axes={}), unless
+       the row comes from a hybrid-released model version. A row whose route selected no
+       model_version column is shown only if the hybrid model has re-scored that server.
+    2. With UNRATED_DISPLAY on, a server whose rating is withheld loses its overall label; the six
+       checked axes stay. No query for this step while the switch is off."""
+    import served_tier as S
+
     rows = list(rows)
+    ids = sorted({r.server_id for r in rows})
+    if ids:
+        held_back = _held_back_ids(db, ids)
+        if held_back:
+            released = _released_ids(db, sorted(held_back))
+
+            def _shown(r) -> bool:
+                if r.server_id not in held_back:
+                    return True
+                mv = getattr(r, "model_version", _NO_MV)
+                if mv is _NO_MV:  # the route selected no version column: use the server's release
+                    return r.server_id in released
+                return mv in S.HYBRID_MODEL_VERSIONS
+            rows = [r for r in rows if _shown(r)]
     ids = sorted({r.server_id for r in rows if r.axis_name == "overall_risk"}) if R.enabled() else []
     if not ids:
         return rows

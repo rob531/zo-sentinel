@@ -17,12 +17,14 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from . import answer_envelope
 from . import public_pages as P
 from .brand import brand
 
@@ -127,6 +129,11 @@ def assessment_payload(view: dict) -> dict:
             base.update(note=P.report_note(view), report=dict(view["report"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
+    if base["status"] in ("assessed", "unrated"):
+        # Dated pair beside assessed_at/stale (which stay for clients that read them). valid_until is the
+        # day the page's own staleness rule starts to apply; it adds no new promise.
+        base.update(answer_envelope.dated(view["scored_at"], lifetime_days=P.STALE_DAYS,
+                                          now=datetime.now(timezone.utc)))
     purpose = P._stated_purpose(sid, view["name"], view.get("description"))
     if purpose:
         base["stated_purpose"] = purpose
@@ -150,6 +157,8 @@ def _assessment_text(p: dict) -> str:
     if p.get("stated_purpose"):
         sp = p["stated_purpose"]
         lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")
+    if p.get("in_date") and p.get("valid_until"):
+        lines.append(f"Treat as out of date after {p['valid_until'][:10]}.")
     lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
     return "\n".join(lines)
 

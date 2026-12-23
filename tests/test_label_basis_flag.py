@@ -9,7 +9,7 @@ def _view(**kw):
          "status": "scored", "tier": "HIGH", "evidence": 0.61,
          "axes": {"overall_risk": "HIGH", "auth_strength": "STRONG", "capability_breadth": "UNKNOWN",
                   "maintainer_trust": "UNKNOWN_AUTHOR"},
-         "axis_evidence": {"auth_strength": "Observed 2026-12-20: the server asks for OAuth sign-in."},
+         "axis_evidence": {"auth_strength": "Observed on 2026-12-20: the endpoint asks for OAuth sign-in (passive check, no login attempted)"},
          "scored_at": datetime.now(timezone.utc) - timedelta(days=3), "model_version": "v5",
          "trusted_cap": False, "held_back": False}
     v.update(kw)
@@ -42,10 +42,27 @@ def test_on_adds_lines_and_changes_no_label(monkeypatch):
     # every existing answer field is identical; only axis_basis is new
     assert {k: x for k, x in ans.items() if k != "axis_basis"} == before
     assert ans["tier"] == before["tier"] and ans["axes"] == before["axes"]
-    # the page differs only by added help lines
+    # the new line carries the read date; the older "Observed on ...: read from the public listing"
+    # line is gone from the six rated rows while the switch is on, and back when it is off
+    day = v["scored_at"].strftime("%Y-%m-%d")
+    assert "No answer held: " in page and f" Read {day}.</div>" in page
+    old_line = f"Observed on {day}: read from the public listing."
+    assert before_page.count(old_line) == 3 and page.count(old_line) == 1    # only the Overall row keeps it
     import re
-    strip = lambda h: re.sub(r'<div class="help">(Rests on|No answer held):[^<]*</div>', "", h)
-    assert strip(page) == strip(before_page) == before_page
+    strip = lambda h: re.sub(r'<div class="help">(Rests on|No answer held|Observed on)[^<]*</div>', "", h)
+    assert strip(page) == strip(before_page)
+
+
+def test_older_line_never_sits_beside_our_own_check_or_a_registry_proof():
+    from datetime import datetime, timezone
+    from app import rating_explain as X
+    ts = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    assert X.observed_line(ts, "Observed: the endpoint asks for sign-in (passive check, no login attempted)") == ""
+    assert X.observed_line(ts, "Observed on 2026-12-19: the endpoint asks for sign-in") == ""
+    assert X.observed_line(ts, "Publisher proved control of example.com to list in the official MCP Registry") == ""
+    # controls: listing-derived labels keep their dated line
+    assert X.observed_line(ts, "From the listing's stated sign-in method: oauth") == "Observed on 2026-12-20: read from the public listing."
+    assert X.observed_line(ts, None) == "Observed on 2026-12-20: read from the public listing."
 
 
 def test_on_but_nothing_to_say_for_hidden_or_unassessed(monkeypatch):

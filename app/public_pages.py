@@ -398,10 +398,14 @@ def axis_basis(view: dict) -> dict:
     for a, r in (rec.get("axes") or {}).items():
         if a not in (view.get("axes") or {}):
             continue
+        # The line carries the read date itself, so the older "Observed on ..." line is dropped
+        # while this is on (render_page) and the page cannot say two things about one label.
+        own = r.get("basis") in (_basis.OBSERVED, _basis.VERIFIED)    # the evidence line has its own date
+        when = "" if own else (f" Read {ts:%Y-%m-%d}." if ts else " The read date was not recorded.")
         if r.get("state") == _basis.ANSWERED:
-            line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}."
+            line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}.{when}"
         else:
-            line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}."
+            line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}.{when}"
         out[a] = {"basis": r.get("basis"), "unknown_reason": r.get("unknown_reason"), "line": line}
     return out
 
@@ -532,7 +536,7 @@ def render_page(view: dict) -> str:
             src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
             if a in basis:
                 src_html += f'<div class="help">{_esc(basis[a]["line"])}</div>'
-            seen = _explain.observed_line(view["scored_at"], src)
+            seen = "" if a in basis else _explain.observed_line(view["scored_at"], src)
             fix = _explain.fix_for(a, view["axes"][a])
             src_html += (f'<div class="help">{_esc(seen)}</div>' if seen else "")
             src_html += (f'<div class="help">How to fix: {_esc(fix)}</div>' if fix else "")

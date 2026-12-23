@@ -59,6 +59,7 @@ import served_tier as _served  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
 from . import rating_view as _rating  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
+from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
 
 # The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
 # called it "evidence", which it is not: it says nothing about how much there was to read.
@@ -350,6 +351,16 @@ def _evidence_html(view: dict) -> str:
             + f'<details class="note"><summary>What "Unrated" means</summary><p>{_esc(_rating.KEY)}</p></details>')
 
 
+def _stated_purpose_html(view: dict) -> str:
+    """The listing's own words that it is security testing tooling, for reviewed listings only."""
+    sp = _stated_purpose(view["server_id"], view["name"], view["description"])
+    if not sp:
+        return ""
+    return (f'<p class="note"><b>{_esc(sp["label"])}.</b> Its {_esc(sp["quoted_from"])} says: '
+            f'&ldquo;{_esc(sp["quote"])}&rdquo;. {_esc(sp["note"])} '
+            f'<a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">Dispute this line</a>.</p>')
+
+
 def render_page(view: dict) -> str:
     b = brand()
     sid = view["server_id"]
@@ -467,6 +478,7 @@ def render_page(view: dict) -> str:
 <div class="meta">{_esc(view['source'] or '')} · {_esc(sid)}</div>
 <div class="meta">{link}</div>
 {tier_html}
+{_stated_purpose_html(view)}
 {rows_html}
 {desc}
 {_also_listed_html(view)}

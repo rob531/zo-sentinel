@@ -50,6 +50,7 @@ if str(_ROOT) not in sys.path:
 
 import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
+from trust_gating_override import REPORTED_SERVER_IDS, reported_repo  # noqa: E402
 
 CHUNKS = 48
 # Same bound as the drift guard. 120s was too tight when the live app's own count(*) scans hold the DB
@@ -235,7 +236,7 @@ def withheld(cur, rows: Iterable[tuple]) -> frozenset:
     if not unrated_on():
         return frozenset()
     from app import axis_evidence as AE, rating_view as RV
-    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS}
+    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS and reported_repo(r[3]) is None}
     ids, out = sorted(rated), set()
     axes, blanks = list(R.RATED_AXES), ["", *sorted(set(R.NO_ANSWER.values()))]
     for i in range(0, len(ids), _BATCH):
@@ -374,7 +375,8 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     if since_hours is not None:
         since = _dt.datetime.utcnow() - _dt.timedelta(hours=since_hours)
         cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s", (since,))
-        ids = {r[0] for r in cur.fetchall()}
+        # Listings named in a published report change tier without a new score.
+        ids = {r[0] for r in cur.fetchall()} | REPORTED_SERVER_IDS
         if unrated_on():
             ids |= _new_evidence_ids(cur, since)
         ids = sorted(ids)

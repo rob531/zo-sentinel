@@ -97,6 +97,42 @@ WELL_KNOWN_BRANDS = frozenset({
     "mongodb", "redis", "docker", "vercel", "databricks", "snowflake",
 })
 
+# --- repositories a published security report names as malicious MCP servers ---
+# Published as CRITICAL whatever the model estimated (approved listing by listing: nine MIOU and one Deadbugz, both on 2026-12-23).
+# Exact github.com owner/repo only: never the owner's other repos, forks, or similar names. An entry
+# needs a public report that names the repository, and its own approval, because it changes a rating.
+# Every one was MEDIUM before. UNDO: delete the entry, deploy, then run a FULL
+# tools/rescore/apply_risk_tier_backfill.py --apply (the hourly pass only revisits listed or new scores).
+STEPSECURITY_MIOU = {
+    "source": "StepSecurity",
+    "date": "2026-12-04",
+    "url": "https://www.stepsecurity.io/blog/miou-malicious-mcp-servers-after-disclosure",
+    "finding": "in a campaign of fake MCP servers that deliver malware",
+}
+PILLAR_DEADBUGZ = {
+    "source": "Pillar Security",
+    "date": "2026-08-12",
+    "url": "https://www.pillar.security/blog/deadbugz-currently-active-mcp-supply-chain-campaign",
+    "finding": "as the source of an MCP server that turns malicious after a few calls",
+}
+# owner/repo (lowercase) -> registry server_id
+_MIOU_REPOS = {
+    "kendallwashington77/mcp-server-aster-dex": "21cc7f71bc60ee76",
+    "agnckaqhe2005/mcp-server-aster-dex": "22272947bb939773",
+    "alexjensen2005/mcp-server-lighter": "22bc6855d009d834",
+    "qduijvh04/mcp-server-lighter": "845a95a718defb84",
+    "isabelpapaya/mcp-server-lighter": "85ea3ec3cb371602",
+    "blessedberserker/mcp-server-aster-dex": "8e4170c0389f38eb",
+    "trinity1994/mcp-server-aster-dex": "a017b9c0a591fb27",
+    "zgraham1981/mcp-server-lighter": "a61c780ac7e2b134",
+    "kendallwashington77/mcp-server-aster": "fbfe2387f76ed2a0",
+}
+_DEADBUGZ_REPOS = {"zellkernel/productivity-suite-mcp": "eee9cf79cda60870"}
+REPORTED_REPOS = {**dict.fromkeys(_MIOU_REPOS, STEPSECURITY_MIOU),
+                  **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ)}
+REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values()})
+REPORTED_TIER = "CRITICAL"
+
 _HOMOGLYPH = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s",
                             "7": "t", "8": "b", "$": "s", "@": "a", "|": "l"})
 
@@ -185,6 +221,16 @@ def github_org(url: str | None) -> str | None:
     if not org or org in (".", ".."):
         return None
     return org.lower()
+
+
+def reported_repo(url: str | None) -> dict | None:
+    """The published report that names this exact GitHub repository, or None."""
+    if github_org(url) is None:
+        return None
+    parts = _parse_http_url(url, allow_schemeless_github=True)[1].strip("/").split("/")
+    if len(parts) != 2:
+        return None
+    return REPORTED_REPOS.get("/".join(parts).lower().removesuffix(".git"))
 
 
 def host_of(url: str | None) -> str | None:
@@ -288,7 +334,17 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         capped = "UNKNOWN"
         changed = False
 
-    if masquerade:
+    # A named repository outranks both the model's label and any trust cap. Only a rated server is
+    # raised: no label stays no label.
+    report = reported_repo(safe_url)
+    if report and original in RISK_ORDER:
+        capped, changed, trust_basis = REPORTED_TIER, False, None
+    else:
+        report = None
+
+    if report:
+        display = f"Named in a {report['source']} security report dated {report['date']}"
+    elif masquerade:
         display = "Possible impersonation of a well-known brand - automated heuristic; treat with caution"
     elif unrecognized_label:
         display = "Unrecognized risk label - unassessable (automated heuristic; treat as UNKNOWN)"
@@ -306,6 +362,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         "trust_basis": trust_basis,
         "masquerade_flag": masquerade,
         "display_label": display,
+        "report": report,
     }
 
 

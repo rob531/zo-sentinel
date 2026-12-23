@@ -281,6 +281,10 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     })
     # A later harvest saw a different listing (mcp_listing_history). Display only.
     view["listing_changed"] = _explain.listing_change(db, server_id, view["listing_sha256"], ts)
+    if gate.get("report"):
+        # The tier comes from the report, so the model's own overall label and certainty move to the note.
+        view.update(report=gate["report"], model_tier=gate["original_overall_risk"], evidence=None)
+        view["axes"].pop("overall_risk", None)
     # Too little behind the rating: show no tier (rating_evidence.py). Off unless UNRATED_DISPLAY=1.
     if not view["held_back"]:
         shown, ev = _rating.published(db, reg, labels, published)
@@ -296,6 +300,21 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         view["axes"], view["axis_evidence"] = _axis_evidence.overlay(
             view["axes"], reg.registry_source, reg.name, reg.meta, obs)
     return view
+
+
+def tier_phrase(view: dict) -> str:
+    if view.get("report"):
+        return "Named in a public security report"
+    return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
+
+
+def report_note(view: dict) -> str:
+    """Why the tier is what it is, for a repository a published report names. Plain text."""
+    r = view["report"]
+    day = datetime.strptime(r["date"], "%Y-%m-%d")
+    return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
+            f"{r['finding']}. This rating comes from that report. Our model's own "
+            f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
 
 
 def indexable(view: dict) -> bool:
@@ -388,11 +407,14 @@ def render_page(view: dict) -> str:
         t = view["tier"]
         ev = f" · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else ""
         color = TIER_CSS.get(t, "var(--risk-unknown)")
-        phrase = TIER_PHRASES.get(t, b.get("unknown_word", "Unassayed"))
+        phrase = tier_phrase(view)
         tier_html = (f'<div class="tier"><span class="dot" style="background:{color}"></span>'
                      f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
         if ev:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
+        if view.get("report"):
+            tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
+                          f'rel="nofollow noopener">Read the {_esc(view["report"]["source"])} report</a>.</p>')
         if view["status"] == "unrated":
             tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
                          f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '

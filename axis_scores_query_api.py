@@ -242,7 +242,9 @@ def get_server_axis_summary(
         db.query(
             base_sq.c.server_id, base_sq.c.axis_name, base_sq.c.label, base_sq.c.label_index,
             base_sq.c.p_top, base_sq.c.p_critical, base_sq.c.p_danger,
-            base_sq.c.escalated, base_sq.c.scored_at, rn,
+            base_sq.c.escalated, base_sq.c.scored_at,
+            base_sq.c.model_version,  # read by shown_scores (held-back pool), not returned
+            rn,
         )
         .subquery()
     )

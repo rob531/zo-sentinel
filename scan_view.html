@@ -82,6 +82,8 @@
   <p class="sub">Paste your <code>mcp.json</code> (Claude Desktop / any MCP client). Every server
      gets a risk report — verdict tier, the seven axes, and any known vulnerabilities — each with
      provenance. Where we haven't scored a server, you get an honest <b>UNKNOWN</b>, never a guess.</p>
+  <p class="sub">Your keys stay in this browser: we only send each server's name and its public
+     repository, package or host.</p>
   <label for="cfg" class="sr-only">MCP client config JSON</label>
   <textarea id="cfg" aria-label="MCP client config JSON" spellcheck="false" placeholder='{ "mcpServers": { "inspector": { "command": "npx", "args": ["-y", "github.com/anthropics/mcp-inspector"] } } }'></textarea>
   <div class="bar">
@@ -142,11 +144,43 @@ function render(d){
       '<div class="axes">'+axisChips(r.axes)+'</div>'+vulnRows(r)+'</div>';
   }).join('') || '<div class="unknown">No servers found in config.</div>';
 }
+// A config holds API keys (env, headers, args, URL paths and queries). Only each server's name and its
+// public identity leave the browser: owner/repo, npm package, or the bare host of any other address.
+const GIT_RX=/(?:^|[\/@.])(github\.com|gitlab\.com|bitbucket\.org)[\/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i;
+const NPM_RX=/^@[a-z0-9_.~-]+\/[a-z0-9_.~-]+/i;
+function identityOf(spec){
+  const parts=[spec.url,spec.serverUrl,spec.command].concat(Array.isArray(spec.args)?spec.args:[])
+    .filter(x=>typeof x==='string');
+  let host='';
+  for(const p of parts){
+    const g=GIT_RX.exec(p.split(/[?#]/)[0]);
+    if(g) return 'https://'+g[1].toLowerCase()+'/'+g[2]+'/'+g[3].replace(/\.git$/i,'');
+    const n=NPM_RX.exec(p);
+    if(n) return n[0];
+    if(!host&&/^https?:\/\//i.test(p)){
+      try{const u=new URL(p);host=u.protocol+'//'+u.host;}catch(e){}
+    }
+  }
+  return host;
+}
+function identitiesOnly(text){
+  const data=JSON.parse(text)||{};
+  const blocks=data.mcpServers||data.servers||{};
+  const items=Array.isArray(blocks)?blocks.map((b,i)=>[(b&&b.name)||'server_'+i,b])
+    :(blocks&&typeof blocks==='object'?Object.entries(blocks):[]);
+  return JSON.stringify({mcpServers:items.map(([name,spec])=>{
+    const id=identityOf(spec&&typeof spec==='object'?spec:{});
+    return id?{name:String(name),url:id}:{name:String(name)};
+  })});
+}
 async function scan(){
   const cfg=$('cfg').value.trim();
   const st=$('status');
   st.classList.remove('err');
   if(!cfg){st.textContent='paste a config first';return;}
+  let safe;
+  try{safe=identitiesOnly(cfg);}
+  catch(e){st.classList.add('err');st.textContent='That is not valid JSON, so nothing was sent.';return;}
   $('scanBtn').disabled=true;
   st.textContent='loading scan…'; $('summary').innerHTML=''; $('results').innerHTML='';
   const ctrl=new AbortController();
@@ -157,7 +191,7 @@ async function scan(){
       method:'POST',
       signal:ctrl.signal,
       headers:Object.assign({'Content-Type':'application/json'},t?{Authorization:'Bearer '+t}:{}),
-      body:JSON.stringify({config:cfg})
+      body:JSON.stringify({config:safe})
     });
     if(!r.ok){
       st.classList.add('err');

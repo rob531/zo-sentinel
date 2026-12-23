@@ -127,6 +127,9 @@ def assessment_payload(view: dict) -> dict:
             base.update(note=P.report_note(view), report=dict(view["report"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
+    purpose = P._stated_purpose(sid, view["name"], view.get("description"))
+    if purpose:
+        base["stated_purpose"] = purpose
     return base
 
 
@@ -144,6 +147,9 @@ def _assessment_text(p: dict) -> str:
         lines.append(p.get("note", ""))
         for k, why in (p.get("rating_evidence") or {}).get("not_checked", {}).items():
             lines.append(f"- {k} not checked: {why}")
+    if p.get("stated_purpose"):
+        sp = p["stated_purpose"]
+        lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")
     lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
     return "\n".join(lines)
 

@@ -166,3 +166,11 @@ Routes: /api/threat/indicator-mix (removed)
 ## 2026-12-23T15:49:28Z
 Nine listings that StepSecurity names as fake MCP servers (2026-12-04 report) publish as CRITICAL with a dated link; list in trust_gating_override.py, tests/test_reported_repos.py.
 Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
+
+## 2026-12-23T15:40:00Z
+Scan my config: the page posted the whole pasted config, API keys included. It now sends only each server's name and public repository, npm package or host; invalid JSON is caught in the browser and nothing is sent. The API no longer reads an identity out of env or headers.
+Routes: /scan, /api/scan
+
+## 2026-12-23T15:52:00Z
+Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
+Routes: /s/{id}, /mcp

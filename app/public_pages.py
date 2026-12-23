@@ -56,6 +56,7 @@ SHARDS = "0123456789abcdef"
 # derivation shared with the registry writer (tools/rescore/apply_risk_tier_backfill.py). REGISTRY-TIER-RESYNC.
 from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
 import served_tier as _served  # noqa: E402
+from . import answer_envelope as _answer_envelope  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
 from . import rating_view as _rating  # noqa: E402
 from . import rating_explain as _explain  # noqa: E402
@@ -518,6 +519,10 @@ def render_page(view: dict) -> str:
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
              if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
+    if view["status"] in ("scored", "unrated") and not stale:
+        _d = _answer_envelope.dated(view["scored_at"], lifetime_days=STALE_DAYS, now=datetime.now(timezone.utc))
+        if _d.get("in_date"):
+            stale = f' Treat as out of date after {_esc(_d["valid_until"][:10])}.'
     desc = (f'<p class="note">The estimates are based on the server\'s public listing, including '
             f'this description:</p><div class="desc">{_esc((view["description"] or "")[:1200])}</div>'
             if view["description"] else "")

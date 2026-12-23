@@ -1,4 +1,8 @@
-"""Wrap one lookup answer in a dated, fixed-vocabulary envelope. Report-only; nothing imports this file.
+"""Wrap one lookup answer in a dated, fixed-vocabulary envelope.
+
+Since 2026-12-23 one helper here is in use: dated() gives the lookup answer (app/mcp_endpoint.py) and the
+server page (app/public_pages.py) their as_of / valid_until pair. envelope() itself is still not called
+by anything.
 
 What it does
     envelope(answer, ...) is a pure function. It takes an answer the caller already built and returns
@@ -144,6 +148,26 @@ def _iso(ts: Optional[datetime]) -> Optional[str]:
     if not ts:
         return None
     return f"{ts.year:04d}-{ts.month:02d}-{ts.day:02d}T{ts.hour:02d}:{ts.minute:02d}:{ts.second:02d}Z"
+
+
+def dated(as_of: Any, *, lifetime_days: Any, now: Any) -> dict:
+    """The dated pair for an answer: {"as_of", "valid_until", "in_date"}, or {} when it cannot be built.
+
+    valid_until is as_of plus lifetime_days: the day after which the answer should be treated as out of
+    date. It says when we stop standing behind the reading, nothing about the subject. A date without a
+    zone is read as UTC, as the page's own staleness rule does. No clock is read: pass now.
+    """
+    if isinstance(as_of, datetime) and as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+    ts, bad = _instant(as_of)
+    now_ts, bad_now = _instant(now)
+    if bad or bad_now or isinstance(lifetime_days, bool) or not isinstance(lifetime_days, int) or lifetime_days <= 0:
+        return {}
+    try:
+        until = ts + timedelta(days=lifetime_days)
+    except OverflowError:
+        return {}
+    return {"as_of": _iso(ts), "valid_until": _iso(until), "in_date": now_ts <= until}
 
 
 def usable_dispute_url(url: Any) -> bool:

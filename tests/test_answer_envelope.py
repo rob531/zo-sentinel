@@ -238,7 +238,7 @@ def test_status_is_always_from_the_closed_list():
 
 # ---- the file keeps to itself ---------------------------------------------------------------------
 
-def test_module_imports_only_the_standard_library_and_nothing_imports_it():
+def test_module_imports_only_the_standard_library_and_only_dated_is_in_use():
     root = Path(__file__).resolve().parents[1]
     tree = ast.parse((root / "app" / "answer_envelope.py").read_text(encoding="utf-8"))
     mods = set()
@@ -249,9 +249,15 @@ def test_module_imports_only_the_standard_library_and_nothing_imports_it():
             assert node.level == 0
             mods.add((node.module or "").split(".")[0])
     assert mods <= {"__future__", "copy", "re", "datetime", "typing", "urllib"}
+    # Since 2026-12-23 two files use dated() and nothing else. envelope() is still called by nobody.
+    users = set()
     for path in (root / "app").rglob("*.py"):
         if path.name != "answer_envelope.py":
-            assert "answer_envelope" not in path.read_text(encoding="utf-8", errors="replace"), path
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if "answer_envelope" in text:
+                users.add(path.name)
+                assert "answer_envelope.envelope(" not in text, path
+    assert users == {"mcp_endpoint.py", "public_pages.py"}
 
 
 # ---- review additions: inputs that used to raise, or to pass when they should not ---------------
@@ -321,3 +327,53 @@ def test_early_years_keep_four_digits():
     e = _env(as_of="0001-01-01T00:00:00+00:00")
     assert e["status"] == "EXPIRED" and e["as_of"] == "0001-01-01T00:00:00Z"
     assert e["valid_until"] == "0001-01-31T00:00:00Z" and "last checked 0001-01-01" in e["sentence"]
+
+
+# --- dated(): the as_of / valid_until pair now used by the lookup answer and the server page ---
+
+def test_dated_pair_and_its_edges():
+    from datetime import datetime, timedelta, timezone
+    from app import answer_envelope as E
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    d = E.dated(now - timedelta(days=10), lifetime_days=90, now=now)
+    assert d == {"as_of": "2026-12-13T12:00:00Z", "valid_until": "2027-03-13T12:00:00Z", "in_date": True}
+    assert E.dated(now - timedelta(days=91), lifetime_days=90, now=now)["in_date"] is False
+    assert E.dated(datetime(2026, 12, 13, 12, 0), lifetime_days=90, now=now)["as_of"] == "2026-12-13T12:00:00Z"  # naive = UTC
+    # nothing usable: no pair at all, never a made-up date
+    for bad in (None, "not a date", 5):
+        assert E.dated(bad, lifetime_days=90, now=now) == {}
+    for life in (0, -1, True, 1.5, None):
+        assert E.dated(now, lifetime_days=life, now=now) == {}
+    assert E.dated(now, lifetime_days=90, now=None) == {}
+    assert E.dated(datetime(9999, 12, 1, tzinfo=timezone.utc), lifetime_days=90, now=now) == {}
+
+
+def test_lookup_answer_and_page_carry_the_dated_pair_and_nothing_else_moves():
+    from datetime import datetime, timedelta, timezone
+    from app import mcp_endpoint as M, public_pages as P
+    def view(**kw):
+        v = {"server_id": "abc", "name": "demo", "url": None, "source": "github", "description": "",
+             "status": "scored", "tier": "HIGH", "evidence": 0.61,
+             "axes": {"overall_risk": "HIGH", "maintainer_trust": "UNKNOWN_AUTHOR"},
+             "scored_at": datetime.now(timezone.utc) - timedelta(days=3), "model_version": "v5",
+             "trusted_cap": False, "held_back": False}
+        v.update(kw)
+        return v
+    p = M.assessment_payload(view())
+    assert p["status"] == "assessed" and p["tier"] == "HIGH" and p["stale"] is False      # unchanged fields
+    assert p["as_of"][:10] == p["assessed_at"][:10] and p["in_date"] is True
+    want = (view()["scored_at"] + timedelta(days=P.STALE_DAYS)).strftime("%Y-%m-%d")
+    assert p["valid_until"][:10] == want
+    assert f"Treat as out of date after {want}." in M._assessment_text(p)
+    # old reading: the pair says so, the existing stale flag still does, no "treat as" line
+    old = M.assessment_payload(view(scored_at=datetime.now(timezone.utc) - timedelta(days=P.STALE_DAYS + 5)))
+    assert old["stale"] is True and old["in_date"] is False and old["tier"] == "HIGH"
+    assert "Treat as out of date after" not in M._assessment_text(old)
+    # no date, hidden or unassessed: no pair
+    for v in (view(scored_at=None), view(held_back=True), view(status="pending")):
+        q = M.assessment_payload(v)
+        assert "valid_until" not in q and "as_of" not in q
+        M._assessment_text(q)
+    # with and without the pair the rest of the answer is identical
+    base = {k: v for k, v in p.items() if k not in ("as_of", "valid_until", "in_date")}
+    assert set(p) - set(base) == {"as_of", "valid_until", "in_date"}

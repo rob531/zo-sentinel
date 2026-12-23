@@ -1,0 +1,4 @@
+{
+  "by": "r11-99b unmount review 2026-12-23",
+  "reason": "GET /servers/{server_id}/cves was taken back to staged in r11-99b: router.py wraps `from .logic import get_server_cves` in try/except and falls back to a hardcoded self-test payload, and no logic.py was ever shipped, so prod answered every integer server_id with the same three fabricated entries (CVE-2023-0001 'Example vulnerability 1' HIGH, CVE-2023-0002 MEDIUM, CVE-2023-0003 LOW). It also types server_id as int while registry ids are strings, so it could never name a real server. Real per-server vulnerabilities are served by /api/servers/{server_id}/vulns. Remove this veto only for a version with a real logic.py, no fallback payload, the registry's string server_id, and no duplicate of /api/servers/{server_id}/vulns."
+}

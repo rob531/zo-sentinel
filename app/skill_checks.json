@@ -1,0 +1,4 @@
+{
+  "_about": "Skill file check sheets a person has read. Served only while SKILL_CHECK=1. See app/skill_check.py.",
+  "skills": {}
+}

@@ -5,7 +5,7 @@
     "app/db.py"
   ],
   "app_models": {
-    "count": 17,
+    "count": 18,
     "classes": [
       "Org",
       "User",
@@ -23,6 +23,7 @@
       "CadenceJobRun",
       "FreshnessStat",
       "McpUnauthAccess",
+      "McpListingHistory",
       "ServerIdentity"
     ],
     "detail": [
@@ -135,6 +136,7 @@
           "explanation",
           "status",
           "admin_note",
+          "public_reason",
           "created_at",
           "resolved_at"
         ]
@@ -301,6 +303,25 @@
         ]
       },
       {
+        "class": "McpListingHistory",
+        "tablename": "mcp_listing_history",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "server_id",
+          "listing_sha256",
+          "name",
+          "registry_source",
+          "url",
+          "description",
+          "changed_fields",
+          "lane",
+          "observed_at"
+        ]
+      },
+      {
         "class": "ServerIdentity",
         "tablename": "server_identity",
         "bases": [
@@ -332,6 +353,7 @@
       "Integer",
       "JSON",
       "Mapped",
+      "McpListingHistory",
       "McpLlmAxisScore",
       "McpScoreDispute",
       "McpServerRegistry",

@@ -327,6 +327,15 @@ def call_tool(name: str, args: dict) -> dict:
     return _tool_text(f"Unknown tool {name}.", is_error=True)
 
 
+def _count(kind: str, name) -> None:
+    """Usage count for the integrations measure (app/traffic.py). Never fails a call."""
+    try:
+        from .traffic import COUNTER
+        COUNTER.record_mcp(kind, name)
+    except Exception:  # noqa: BLE001
+        log.debug("mcp usage count failed", exc_info=True)
+
+
 def handle(msg: Any) -> Optional[dict]:
     """One JSON-RPC message in, one response out (None for notifications)."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -337,6 +346,8 @@ def handle(msg: Any) -> Optional[dict]:
     if method == "initialize":
         asked = params.get("protocolVersion")
         ver = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+        _count("client", (params.get("clientInfo") or {}).get("name")
+               if isinstance(params.get("clientInfo"), dict) else None)
         return _rpc_result(mid, {
             "protocolVersion": ver,
             "capabilities": {"tools": {"listChanged": False}},
@@ -353,6 +364,7 @@ def handle(msg: Any) -> Optional[dict]:
         args = params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS} or not isinstance(args, dict):
             return _rpc_error(mid, -32602, f"Unknown tool or bad arguments: {name}")
+        _count("tool", name)
         try:
             return _rpc_result(mid, call_tool(name, args))
         except Exception:  # noqa: BLE001 -- a tool failure is a tool result, not a 500

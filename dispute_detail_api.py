@@ -1,9 +1,10 @@
 """dispute_detail_api.py -- Read-only detail router for score disputes.
 
-Exposes GET /disputes/{dispute_id} and GET /disputes/{dispute_id}/axes.
-Both are public, so they return the public dispute record only: account
+Exposes GET /disputes/log, GET /disputes/{dispute_id} and GET /disputes/{dispute_id}/axes.
+All are public, so they return the public dispute record only: account
 identifiers and reviewer notes stay on the signed-in and admin routes in
-score_dispute_api.py.
+score_dispute_api.py. The reason shown is public_reason, which the reviewer
+writes for publication; admin_note is never returned here.
 Mounted via _OPTIONAL_ROUTERS in app/main.py (exports `router`).
 """
 from __future__ import annotations
@@ -12,9 +13,9 @@ import os
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Path
+from fastapi import APIRouter, Depends, HTTPException, Header, Path, Query
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -49,8 +50,28 @@ class DisputeDetailResponse(BaseModel):
     reason_category: str
     explanation: str
     status: str
+    public_reason: Optional[str] = None
     created_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
+
+
+class DecidedDispute(BaseModel):
+    id: int
+    server_id: str
+    reason_category: str
+    proposed_overall_risk: str
+    status: str
+    public_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
+
+
+class DisputeLogResponse(BaseModel):
+    decided: int
+    open: int
+    limit: int
+    offset: int
+    disputes: list[DecidedDispute]
 
 
 class AxisEntry(BaseModel):
@@ -75,6 +96,7 @@ def _dispute_to_detail(d: McpScoreDispute, server_name: Optional[str] = None) ->
         reason_category=d.reason_category,
         explanation=d.explanation,
         status=d.status,
+        public_reason=d.public_reason,
         created_at=d.created_at,
         resolved_at=d.resolved_at,
     )
@@ -92,6 +114,31 @@ def _extract_axes(proposed_axes: Optional[dict]) -> list[AxisEntry]:
 
 
 # ===================== Endpoints =====================
+# Declared before /{dispute_id} so "log" is never read as a dispute id.
+@router.get("/log", response_model=DisputeLogResponse)
+def dispute_log(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=100000),
+    db: Session = Depends(get_session),
+) -> DisputeLogResponse:
+    """Every decided dispute, newest decision first, for anyone to read. Open disputes are
+    counted but not listed. No account identifier and no reviewer note is returned."""
+    decided = McpScoreDispute.resolved_at.is_not(None)
+    n_decided = db.execute(select(func.count()).select_from(McpScoreDispute).where(decided)).scalar_one()
+    n_open = db.execute(select(func.count()).select_from(McpScoreDispute)
+                        .where(McpScoreDispute.resolved_at.is_(None))).scalar_one()
+    rows = db.execute(select(McpScoreDispute).where(decided)
+                      .order_by(McpScoreDispute.resolved_at.desc(), McpScoreDispute.id.desc())
+                      .limit(limit).offset(offset)).scalars().all()
+    return DisputeLogResponse(
+        decided=n_decided, open=n_open, limit=limit, offset=offset,
+        disputes=[DecidedDispute(
+            id=d.id, server_id=d.server_id, reason_category=d.reason_category,
+            proposed_overall_risk=d.proposed_overall_risk, status=d.status,
+            public_reason=d.public_reason, created_at=d.created_at, resolved_at=d.resolved_at)
+            for d in rows])
+
+
 @router.get("/{dispute_id}", response_model=DisputeDetailResponse)
 def get_dispute_detail(
     dispute_id: int = Path(..., ge=MIN_DISPUTE_ID, le=MAX_DISPUTE_ID),

@@ -11,7 +11,7 @@ This file is DESCRIPTIVE. It reports what exists; it does not propose what shoul
 
 ```python
 from app.db import get_session                  # the one session dependency
-from app.models import <Model>                  # <Model> MUST be one of the 17 below
+from app.models import <Model>                  # <Model> MUST be one of the 18 below
 ```
 
 Test-time dependency override -- the only correct spelling:
@@ -51,7 +51,7 @@ case/plural variants of classes that DO exist:
 Python matches class names character for character: `MCP...` is never right, and no class
 is plural. Copy the spelling out of the table below rather than reconstructing it.
 
-## `app.models` -- all 17 classes, exhaustive
+## `app.models` -- all 18 classes, exhaustive
 
 | class | `__tablename__` | columns |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 | `ApiKey` | `api_keys` | 5 |
 | `McpServerRegistry` | `mcp_server_registry` | 16 |
 | `McpLlmAxisScore` | `mcp_llm_axis_scores` | 15 |
-| `McpScoreDispute` | `mcp_score_disputes` | 11 |
+| `McpScoreDispute` | `mcp_score_disputes` | 12 |
 | `Perspective` | `perspectives` | 8 |
 | `PerspectiveSnapshot` | `perspective_snapshots` | 4 |
 | `PerspectiveEvent` | `perspective_events` | 8 |
@@ -71,6 +71,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 | `CadenceJobRun` | `cadence_job_runs` | 7 |
 | `FreshnessStat` | `freshness_stats` | 4 |
 | `McpUnauthAccess` | `mcp_unauth_access` | 5 |
+| `McpListingHistory` | `mcp_listing_history` | 10 |
 | `ServerIdentity` | `server_identity` | 8 |
 
 ### columns per class
@@ -80,7 +81,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 - `ApiKey` (`api_keys`): `id`, `org_id`, `key_hash`, `label`, `created_at`
 - `McpServerRegistry` (`mcp_server_registry`): `server_id`, `name`, `registry_source`, `url`, `description`, `trust_score`, `verdict`, `verdict_reasoning`, `confidence`, `last_assessed`, `first_seen`, `last_seen`, `last_scanned`, `scan_count`, `risk_tier`, `meta`
 - `McpLlmAxisScore` (`mcp_llm_axis_scores`): `id`, `server_id`, `axis_name`, `label`, `label_index`, `probs`, `p_top`, `p_critical`, `p_danger`, `escalated`, `escalated_to`, `decision_rule_version`, `model_version`, `adapter_sha256`, `scored_at`
-- `McpScoreDispute` (`mcp_score_disputes`): `id`, `server_id`, `submitted_by`, `proposed_overall_risk`, `proposed_axes`, `reason_category`, `explanation`, `status`, `admin_note`, `created_at`, `resolved_at`
+- `McpScoreDispute` (`mcp_score_disputes`): `id`, `server_id`, `submitted_by`, `proposed_overall_risk`, `proposed_axes`, `reason_category`, `explanation`, `status`, `admin_note`, `public_reason`, `created_at`, `resolved_at`
 - `Perspective` (`perspectives`): `id`, `org_id`, `name`, `description`, `facet_filters`, `created_by`, `created_at`, `updated_at`
 - `PerspectiveSnapshot` (`perspective_snapshots`): `id`, `perspective_id`, `taken_at`, `membership`
 - `PerspectiveEvent` (`perspective_events`): `id`, `perspective_id`, `server_id`, `change_type`, `old_tier`, `new_tier`, `seen`, `created_at`
@@ -91,11 +92,12 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 - `CadenceJobRun` (`cadence_job_runs`): `id`, `job`, `status`, `started_at`, `finished_at`, `rows_affected`, `detail`
 - `FreshnessStat` (`freshness_stats`): `surface`, `payload`, `computed_at`, `compute_seconds`
 - `McpUnauthAccess` (`mcp_unauth_access`): `server_id`, `url`, `unauth_access`, `source`, `updated_at`
+- `McpListingHistory` (`mcp_listing_history`): `id`, `server_id`, `listing_sha256`, `name`, `registry_source`, `url`, `description`, `changed_fields`, `lane`, `observed_at`
 - `ServerIdentity` (`server_identity`): `server_id`, `base_key`, `identity_key`, `identity_class`, `canonical_server_id`, `rule`, `set_at`, `updated_at`
 
 ## `app.models` -- all public top-level names, exhaustive
 
-`ApiKey`, `AskCorpusDoc`, `Base`, `BigInteger`, `Boolean`, `CadenceJobRun`, `DateTime`, `Float`, `ForeignKey`, `FreshnessStat`, `Integer`, `JSON`, `Mapped`, `McpLlmAxisScore`, `McpScoreDispute`, `McpServerRegistry`, `McpUnauthAccess`, `Optional`, `Org`, `Perspective`, `PerspectiveEvent`, `PerspectiveSnapshot`, `ServerIdentity`, `String`, `Text`, `ThreatIntelRef`, `UniqueConstraint`, `User`, `VulnAdvisory`, `VulnLink`, `datetime`, `func`, `mapped_column`
+`ApiKey`, `AskCorpusDoc`, `Base`, `BigInteger`, `Boolean`, `CadenceJobRun`, `DateTime`, `Float`, `ForeignKey`, `FreshnessStat`, `Integer`, `JSON`, `Mapped`, `McpListingHistory`, `McpLlmAxisScore`, `McpScoreDispute`, `McpServerRegistry`, `McpUnauthAccess`, `Optional`, `Org`, `Perspective`, `PerspectiveEvent`, `PerspectiveSnapshot`, `ServerIdentity`, `String`, `Text`, `ThreatIntelRef`, `UniqueConstraint`, `User`, `VulnAdvisory`, `VulnLink`, `datetime`, `func`, `mapped_column`
 
 (That list includes third-party names re-exported by the module -- `Base` is genuinely
 importable from `app.models`, but prefer importing SQLAlchemy names from SQLAlchemy.)

@@ -42,7 +42,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from identity_rules import RULES_VERSION, SCORED_TIERS, assign, parse_listing  # noqa: E402
+import identity_links  # noqa: E402
+from identity_rules import RULES_VERSION, SCORED_TIERS, assign, base_key, parse_listing  # noqa: E402
 
 DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
                               r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
@@ -76,8 +77,9 @@ def pg_conn(dsn_file, port=15432):
     return psycopg2.connect(dsn)
 
 
-def _listings(rows):
-    return [parse_listing(*r) for r in rows]
+def _listings(rows, links=None):
+    links = links or {}
+    return [identity_links.apply(parse_listing(*r), links) for r in rows]
 
 
 def _stream(cur, sql, params=None, size=20000):
@@ -92,20 +94,31 @@ def _stream(cur, sql, params=None, size=20000):
 def load_all(con):
     cur = con.cursor(name="identity_all")   # server-side cursor: bounded memory
     cur.itersize = 20000
-    return _listings(_stream(cur, _ROW_SQL))
+    return _listings(_stream(cur, _ROW_SQL), identity_links.load())
 
 
 def load_incremental(con):
     """Rows to (re)assign: unassigned listings + groups needing a canonical re-pick,
     each expanded to its complete base-key group."""
-    from identity_rules import base_key
+    links = identity_links.load()
     scur = con.cursor(name="identity_new")
     scur.itersize = 5000
     new = _listings(_stream(scur, _ROW_SQL + "LEFT JOIN server_identity si ON si.server_id = r.server_id "
-                                             "WHERE si.server_id IS NULL"))
+                                             "WHERE si.server_id IS NULL"), links)
     scur.close()
     cur = con.cursor()
     keys = {base_key(l) for l in new}
+    # Listings whose proven repository was added or withdrawn since they were last assigned:
+    # recompute the group they leave and the group they join.
+    ids = sorted(links)
+    for i in range(0, len(ids), 5000):
+        cur.execute(_ROW_SQL.replace("r.risk_tier", "r.risk_tier, si.base_key") + "JOIN server_identity si "
+                    "ON si.server_id = r.server_id WHERE r.server_id = ANY(%s)", (ids[i:i + 5000],))
+        for *row, stored in cur.fetchall():
+            item = _listings([row], links)[0]
+            if base_key(item)[:700] != stored:
+                new.append(item)
+                keys |= {stored, base_key(item)}
     # Hash plan for this one query. The planner has no stats on upper(coalesce(risk_tier,'')), so
     # it guesses ~13k scored listings (real ~394k) and picks a nested loop. On prod 2026-12-21
     # that plan ran past the 900s statement_timeout (hourly ZoIdentitySync red from 20:48Z); the
@@ -142,7 +155,7 @@ def load_incremental(con):
         cur.execute(_ROW_SQL + "JOIN server_identity si ON si.server_id = r.server_id "
                     "WHERE si.base_key = ANY(%s)", (klist[i:i + 5000],))
         rows += [r for r in cur.fetchall() if r[0] not in seen]
-    return new + _listings(rows), keys
+    return new + _listings(rows, links), keys
 
 
 def current_canonicals(con, identity_keys=None):

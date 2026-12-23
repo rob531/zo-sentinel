@@ -352,6 +352,7 @@ async function viewDetail(id){
       <div class="panel"><div style="display:flex;align-items:center;gap:.6rem"><b style="flex:1;min-width:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.name||v.server_id)}</b>${badge(v.published_overall_risk)}</div>
       <div class="muted" style="font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.url||'')}</div>
       ${v.trusted?`<p class="note" style="color:var(--LOW)">✓ ${esc(v.display_label||'verified / established maintainer')}</p>`:''}
+      ${v.report?`<p class="note"><b>${esc(v.display_label)}</b>. This rating comes from that report. <a href="${esc(v.report.url)}" target="_blank" rel="nofollow noopener">Read the ${esc(v.report.source)} report</a></p>`:''}
       ${v.rating_evidence?`<p class="note"><b>${esc(v.rating_evidence.kind_label)}</b> · ${esc(v.rating_evidence.summary)}${Object.entries(v.rating_evidence.not_checked).map(([k,w])=>`<br>${esc(k)}: ${esc(w)}`).join('')}${v.rating_evidence.does_not_apply.map(k=>`<br>${esc(k)}: doesn't apply to this kind of server`).join('')}</p>`:''}
       ${bars}
       <p class="note">model ${esc(v.model_version||'')} · assessed ${esc(assessed)} · source ${esc(v.registry_source||'—')} · raw ${esc(v.model_overall_risk||'—')} → published ${esc(v.published_overall_risk||'—')}</p>

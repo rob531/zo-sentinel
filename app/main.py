@@ -471,6 +471,8 @@ from . import public_pages as _public_pages
 app.include_router(_public_pages.router)
 from . import mcp_endpoint as _mcp_endpoint  # public read-only MCP lookup at POST /mcp
 app.include_router(_mcp_endpoint.router)
+from . import skill_check as _skill_check  # skill file check sheets; 404 unless SKILL_CHECK=1
+app.include_router(_skill_check.router)
 
 _STATIC = pathlib.Path(__file__).parent / "static"
 

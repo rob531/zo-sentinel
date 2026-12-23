@@ -176,7 +176,7 @@ Server pages: each axis row says when it was read and how to fix it; page names 
 Routes: /s/{id}, /evidence/{id}, /disputes/log, /disputes/{id}, /llms.txt
 
 ## 2026-12-23T17:40:00Z
-Take-up counts: badge embeds by outside site and by badge, MCP clients and tool calls, in the traffic counter; GET /usage/summary. Official MCP Registry producer for the daily harvest (harvest/registry_refresh.py).
+Take-up counts: badge embeds by outside site and by badge, MCP clients and tool calls, in the traffic counter; GET /usage/summary.
 Routes: /usage/summary, /badge/{id}, /mcp
 
 ## 2026-12-23T18:05:00Z

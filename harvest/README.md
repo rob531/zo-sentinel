@@ -19,21 +19,6 @@ directory and the tower's next run globs it. `sprint_import.py` is idempotent
 (`ON CONFLICT DO NOTHING`) plus an anti-filter against server_ids prod already
 has, so re-globbing the same files is cheap and safe.
 
-### Official MCP Registry (added 2026-12-23)
-
-`registry_refresh.py` is a third producer, for one source: the official MCP Registry. It needs no
-token, writes `refresh_<date>_registry_since<d>.jsonl` into the same directory, and
-`sprint_import.py` loads it like the others. Rows are keyed `md5("mcp_registry|" + name)`, the key
-the registry lane on Zo already uses, so the two lanes cannot fork a server. It is not scheduled
-yet: run it by hand, or add it before the import leg of the daily harvest.
-
-```bash
-python registry_refresh.py --days 8      # about 90 pages, under two minutes
-python sprint_import.py
-```
-
-Rows it adds carry `metadata.harvest_lane = "registry_refresh"`, which is how to find or remove them.
-
 ### Running it
 
 `harvest_refresh.py` is now **one file for both hosts**. It previously carried a

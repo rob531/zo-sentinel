@@ -137,6 +137,47 @@ def test_every_listed_static_page_is_served_indexable_html():
         assert "noindex" not in r.text.lower() and "noindex" not in r.headers.get("x-robots-tag", "").lower(), p
 
 
+def _rfc9309_allowed(body, target):
+    # RFC 9309 2.2.2: the longest matching path prefix wins; on a tie, allow wins.
+    best = (-1, True)
+    for ln in body.splitlines():
+        k, _, v = ln.partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k in ("allow", "disallow") and v and target.startswith(v):
+            cand = (len(v), k == "allow")
+            if cand[0] > best[0] or (cand[0] == best[0] and cand[1]):
+                best = cand
+    return best[1]
+
+
+def test_robots_rules_hold_under_longest_and_first_match_parsers():
+    # r11-74: each /s/<id> page linked /dispute?server_id=<id>, a crawlable duplicate of
+    # the form (its canonical is bare /dispute): 170k of 444k requests on 2026-12-22.
+    # The leading "Allow: /" also voided every Disallow for first-match parsers.
+    import urllib.robotparser
+    body = P.robots().body.decode()
+    assert "disallow:" in body.lower(), "degenerate: robots.txt returned no Disallow rules"
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse(body.splitlines())
+    o = P._origin()
+    blocked = ("/dispute?server_id=61f9b957cf64a3d2009a14dbe8ca5280", "/api/x", "/admin",
+               "/app", "/webhooks/clerk")
+    crawlable = ("/dispute", "/s/61f9b957cf64a3d2009a14dbe8ca5280", "/", "/scan", "/disclaimer")
+    for agent in ("GPTBot", "ClaudeBot", "Googlebot", "*"):
+        for p in blocked:
+            assert not _rfc9309_allowed(body, p), ("rfc9309", agent, p)
+            assert not rp.can_fetch(agent, o + p), ("first-match", agent, p)
+        for p in crawlable:
+            assert _rfc9309_allowed(body, p), ("rfc9309", agent, p)
+            assert rp.can_fetch(agent, o + p), ("first-match", agent, p)
+
+
+def test_server_page_dispute_link_is_nofollow():
+    for v in (_view(), _view(tier="CRITICAL"), _view(held_back=True)):
+        h = P.render_page(v)
+        assert '<a href="/dispute?server_id=abc123" rel="nofollow">' in h
+
+
 def test_sql_held_back_pattern_matches_python():
     # The SQL pattern must name every alternative the Python one does.
     for word in ("x402", "ap2", "agent payments", "universal commerce protocol", "ucp",

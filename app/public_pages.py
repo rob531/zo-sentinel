@@ -695,6 +695,29 @@ def badge(server_id: str, request: Request):
                     headers={"Cache-Control": "public, max-age=3600"})
 
 
+_USAGE: dict = {"at": 0.0, "days": None, "value": None}
+
+
+@router.get("/usage/summary")
+def usage_summary(request: Request, days: int = 7):
+    """Take-up counts for the last 1 to 90 days: how many outside sites show one of our badges, how
+    many badges, and how much software calls the MCP endpoint. Counts only; counting began with the
+    build that added this route, so earlier days read as zero."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    days = max(1, min(int(days), 90))
+    now = time.monotonic()
+    if _USAGE["value"] is None or _USAGE["days"] != days or now - _USAGE["at"] > 600:
+        try:
+            from .traffic import read_usage
+            _USAGE.update(at=now, days=days, value=read_usage(days))
+        except Exception:  # noqa: BLE001 -- a count that cannot be read is not a zero
+            log.warning("usage summary failed", exc_info=True)
+            return JSONResponse({"detail": "Usage counts are not available right now."}, status_code=503)
+    return JSONResponse(_USAGE["value"], headers={"Cache-Control": "public, max-age=600"})
+
+
 @router.get("/robots.txt", include_in_schema=False)
 def robots():
     o = _origin()

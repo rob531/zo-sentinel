@@ -174,3 +174,7 @@ Routes: /s/{id}, /mcp
 ## 2026-12-23T17:05:00Z
 Server pages: each axis row says when it was read and how to fix it; page names the listing that was rated with a SHA-256 fingerprint; GET /evidence/{server_id} download; GET /disputes/log public list of decided disputes with a public_reason field (migration 0020).
 Routes: /s/{id}, /evidence/{id}, /disputes/log, /disputes/{id}, /llms.txt
+
+## 2026-12-23T17:40:00Z
+Take-up counts: badge embeds by outside site and by badge, MCP clients and tool calls, in the traffic counter; GET /usage/summary. Official MCP Registry producer for the daily harvest (harvest/registry_refresh.py).
+Routes: /usage/summary, /badge/{id}, /mcp

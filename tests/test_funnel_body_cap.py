@@ -83,7 +83,7 @@ def test_lying_small_content_length_is_still_capped_on_the_stream():
 
 
 @pytest.mark.parametrize("raw", [
-    b"", b"not json", b"[1,2,3]", b'"landing_view"', b"null", b"[" * 900,
+    b"", b"not json", b"[1,2,3]", b'"landing_view"', b"null", b"[" * 1000,  # under the cap, deep enough for RecursionError
     b'{"event":{"nested":"landing_view"}}', b"\xff\xfe\x00",
 ])
 def test_degenerate_bodies_answer_204_and_count_nothing(raw):

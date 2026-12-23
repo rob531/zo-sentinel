@@ -116,9 +116,9 @@ def valid(sheet: dict) -> bool:
         findings = sheet.get("findings") or []
         if any(f["pattern"] not in SAYS for f in findings):
             return False
-        if sheet["outcome"] in ("stop", "quotes_attack_examples"):
-            if not (str(sheet.get("reviewed_by") or "").strip() and _DATE.match(sheet.get("reviewed_on") or "")):
-                return False
+        # Every sheet is read by a person before it is served, whatever its outcome.
+        if not (str(sheet.get("reviewed_by") or "").strip() and _DATE.match(sheet.get("reviewed_on") or "")):
+            return False
         if sheet["outcome"] == "stop":
             stops = [f for f in findings if f["pattern"] in STOP_PATTERNS]
             if not stops:

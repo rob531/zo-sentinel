@@ -123,3 +123,8 @@ def test_label_does_not_claim_past_or_state_the_report_as_fact(on):
     one = C.compromised_versions("https://www.npmjs.com/package/@browserbasehq/mcp")
     assert C.label(one) == C.LABEL_ONE and C.label(rolled_back) == C.LABEL
     assert "earlier" not in C.sentence(rolled_back) and "past" not in C.sentence(rolled_back).lower()
+
+
+def test_refresh_normalises_pypi_names_like_the_page_matcher():
+    assert R.norm_key("PyPI:Some_Pkg.Name") == "pypi:some-pkg-name" == C.package_key("https://pypi.org/project/Some_Pkg.Name/")
+    assert R.norm_key("npm:@Scope/Pkg_Name") == "npm:@scope/pkg_name"  # npm names are not folded

@@ -426,7 +426,8 @@ _NOT_FOUND_HTML = (
     '<a class="brand" href="/">AssayMark</a><h1>Page not found</h1>'
     "<p>There is no page at this address. It may have moved, or the link may be mistyped.</p>"
     '<ul><li><a href="/">Home</a></li><li><a href="/scan">Scan an agent protocol server</a></li>'
-    '<li><a href="/dispute">Dispute or correct a listing</a></li></ul>'
+    '<li><a href="/dispute">Dispute or correct a listing</a></li>'
+    '<li>Agents and scripts: start at <a href="/llms.txt">/llms.txt</a></li></ul>'
     "</main></body></html>"
 )
 

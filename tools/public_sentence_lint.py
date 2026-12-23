@@ -89,7 +89,7 @@ _QUOTE_RE = re.compile(r"“[^”]+”|\"[^\"]+\"|‘[^’]+’|«[^»]+»")
 # A placeholder is a brace group with no space in it; "{any words here}" is prose and is still read.
 _PLACEHOLDER_RE = re.compile(r"\{[^{}\s]{0,80}\}")
 # A Python string is read as HTML only when it holds something shaped like a real tag.
-_TAG_RE = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[\w:.-]+=(?:\"[^\"]*\"|'[^']*'|[^\s<>"'=]+))*\s*/?>")
+_TAG_RE = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[\w:.-]+=(?:\"[^\"]*\"|'[^']*'|[^\s<>\"'=]+))*\s*/?>")
 _ATTRIBUTED_RE = re.compile(r"\b(reported by|according to|as reported|stated (?:on|that)|states that|"
                             r"said (?:on|that)|reports? that|published by|advisory|source:)", re.I)
 _OPINION_RE = re.compile(r"\b(rated|rating|we rate|our (?:view|opinion|estimate|rating|label)|opinion|"

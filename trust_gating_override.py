@@ -651,6 +651,20 @@ def reported_repo(url: str | None) -> dict | None:
     return REPORTED_REPOS.get("/".join(parts).lower().removesuffix(".git"))
 
 
+def reported(url: str | None) -> dict | None:
+    """What sets this listing's tier from outside the model: a published report that names the
+    repository, or a malicious-package record on the package's current release (version_floors.py,
+    None while that switch is off)."""
+    import version_floors
+    return reported_repo(url) or version_floors.floor_for(url)
+
+
+def reported_server_ids() -> frozenset:
+    """Listings whose tier can change without a new score."""
+    import version_floors
+    return REPORTED_SERVER_IDS | version_floors.server_ids()
+
+
 def host_of(url: str | None) -> str | None:
     """Return the canonical lowercase hostname (port stripped) ONLY for a
     well-formed http(s) URL with no userinfo (`@`) or backslash authority."""
@@ -754,13 +768,15 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
 
     # A named repository outranks both the model's label and any trust cap. Only a rated server is
     # raised: no label stays no label.
-    report = reported_repo(safe_url)
+    report = reported(safe_url)
     if report and original in RISK_ORDER:
         capped, changed, trust_basis = REPORTED_TIER, False, None
     else:
         report = None
 
-    if report:
+    if report and report.get("kind") == "version_floor":
+        display = f"Current release listed in {report['source']} record {report['advisory']}"
+    elif report:
         display = f"Named in a {report['source']} security report dated {report['date']}"
     elif masquerade:
         display = "Possible impersonation of a well-known brand - automated heuristic; treat with caution"

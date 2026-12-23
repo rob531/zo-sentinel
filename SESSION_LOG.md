@@ -184,9 +184,7 @@ Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
 ## 2026-12-23T18:20:00Z
 version_status.py: what public advisories say about one package version and about a listing's current release (NONE_KNOWN / PAST_ONLY / CURRENT_AFFECTED / WITHDRAWN / UNKNOWN), with a rating floor that is off unless VERSION_AWARE_RATING=1 and is wired to nothing. Report-only collector tools/evidence/version_status_report.py. 41 tests in tests/test_version_status.py.
 Routes: none
-Scan my config: combination check, built switched off (COMBINATION_WARNING=1 turns it on; the owner decides). Warns when untrusted input, private data and a way out are spread over more than one server, stated as attack, target, protection observed, confidence. Runs in the browser on a public role list; the scan API, ratings and storage are untouched. Measured with tools/combination/measure.js on public configs; an independent review (Claude Opus) found faults that were fixed before this entry. Not a closure claim: a new, unreleased check.
-Routes: /scan, /static/combination_warning.js, /static/combination_roles.json
 
-## 2026-12-23T19:20:00Z
-Combination check (still off): full warnings now rest only on hand-read role entries; chains that need a name guess or an automatically read package description show as a quieter 'possible chain' note. Added tools/combination/derive_roles.py (reads package descriptions, keeps the sentence behind each role) and a browser-only condition in the wording. measure.js prints both coverage figures.
-Routes: /scan, /static/combination_warning.js, /static/combination_roles.json
+## 2026-12-23T18:05:00Z
+Version floors: a package listing whose current release a malicious-package record names shows CRITICAL with the dated record, through trust_gate like a reported repository. Off unless VERSION_AWARE_RATING=1 (tools/rescore/version_aware_rating.txt on the tower). One entry today (postmark-mcp on npm). tools/evidence/version_floor_refresh.py re-reads and rewrites the table.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app

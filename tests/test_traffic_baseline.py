@@ -1,4 +1,6 @@
 """Launch-plan Phase 0: traffic counter classifies, buckets and stays bounded."""
+import json
+
 import pytest
 
 from app import traffic as T
@@ -78,3 +80,101 @@ def test_app_funnel_route_and_middleware():
     after = T.COUNTER.snapshot()["funnel"]
     assert after.get("landing_view", 0) == before.get("landing_view", 0) + 1
     assert "nope" not in after
+
+
+def test_badge_embeds_are_counted_by_site_and_by_badge():
+    c = T.TrafficCounter(flush_every=1e9, sink=lambda s: None)
+    ua = "Mozilla/5.0 Chrome"
+    c.record(path="/badge/abc.svg", status=200, user_agent=ua, referer="https://blog.example/post", host="ai-assaymark.ai")
+    c.record(path="/badge/abc.svg", status=200, user_agent="github-camo (1a2b3c)", referer=None, host="ai-assaymark.ai")
+    c.record(path="/badge/own.svg", status=200, user_agent=ua, referer="https://ai-assaymark.ai/s/own", host="ai-assaymark.ai")
+    c.record(path="/badge/direct.svg", status=200, user_agent=ua, referer=None, host="ai-assaymark.ai")
+    c.record(path="/badge/limited.svg", status=429, user_agent=ua, referer="https://x.example/", host="ai-assaymark.ai")
+    c.record(path="/s/abc", status=200, user_agent=ua, referer="https://y.example/", host="ai-assaymark.ai")
+    snap = c.snapshot()
+    assert snap["embed"] == {"blog.example": 1, "github-camo": 1}
+    assert snap["badge_ids"] == ["abc"]
+
+
+def test_badge_ids_and_mcp_names_are_bounded_and_cleaned():
+    c = T.TrafficCounter(flush_every=1e9, sink=lambda s: None)
+    for i in range(T.MAX_BADGE_IDS + 30):
+        c.record(path=f"/badge/s{i}.svg", status=200, user_agent="github-camo", referer=None, host="ai-assaymark.ai")
+    assert len(c.snapshot()["badge_ids"]) == T.MAX_BADGE_IDS
+    assert c.record_mcp("client", "claude-ai") and c.record_mcp("client", "claude-ai")
+    assert c.record_mcp("client", "<script>alert(1)</script>" + "x" * 90)
+    assert c.record_mcp("client", None) and c.record_mcp("tool", "get_assessment")
+    assert c.record_mcp("nope", "x") is False
+    m = c.snapshot()["mcp"]
+    assert m["client|claude-ai"] == 2 and m["client|unnamed"] == 1 and m["tool|get_assessment"] == 1
+    assert all(len(k) <= 47 and "<" not in k for k in m)
+    for i in range(T.MAX_MCP_KEYS + 10):
+        c.record_mcp("client", f"c{i}")
+    m = c.snapshot()["mcp"]
+    assert len(m) <= T.MAX_MCP_KEYS + 1 and m["client|other"] >= 10
+
+
+def test_usage_summary_counts_distinct_across_workers_and_days():
+    rows = [{"day": "2026-12-23", "embed": {"a.example": 3, "github-camo": 1}, "badge_ids": ["x", "y"],
+             "mcp": {"client|claude-ai": 2, "client|unnamed": 5, "tool|search_servers": 4}},
+            json.dumps({"day": "2026-12-24", "embed": {"a.example": 1}, "badge_ids": ["y", "z"],
+                        "mcp": {"client|cursor": 1, "tool|get_assessment": 1}}),
+            {"day": "2026-12-24", "by": {"human|/|2xx": 1}}]          # a row from before counting began
+    assert T.usage_summary(rows) == {"days_with_data": 2, "badge_embedding_sites": 2, "badges_embedded": 3,
+                                     "mcp_client_kinds": 2, "mcp_sessions": 8, "mcp_tool_calls": 5}
+    assert T.usage_summary([])["badges_embedded"] == 0
+
+
+def test_mcp_handshake_and_tool_calls_are_counted(monkeypatch):
+    pytest.importorskip("fastapi")
+    from app import mcp_endpoint as M
+    c = T.TrafficCounter(flush_every=1e9, sink=lambda s: None)
+    monkeypatch.setattr(T, "COUNTER", c)
+    monkeypatch.setattr(M, "call_tool", lambda name, args: {"content": []})
+    M.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "x", "clientInfo": {"name": "cursor", "version": "1"}}})
+    M.handle({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"clientInfo": "bad"}})
+    M.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_servers", "arguments": {}}})
+    M.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}})
+    assert c.snapshot()["mcp"] == {"client|cursor": 1, "client|unnamed": 1, "tool|search_servers": 1}
+
+
+def test_usage_route_reads_counts_and_never_reports_a_failed_read_as_zero(monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import public_pages as P
+    app = FastAPI()
+    app.include_router(P.router)
+    c = TestClient(app)
+    monkeypatch.setattr(P, "_USAGE", {"at": 0.0, "days": None, "value": None})
+    monkeypatch.setattr(T, "read_usage", lambda days: {"days": days, "badges_embedded": 4})
+    assert c.get("/usage/summary?days=500").json() == {"days": 90, "badges_embedded": 4}
+    monkeypatch.setattr(P, "_USAGE", {"at": 0.0, "days": None, "value": None})
+
+    def boom(days):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(T, "read_usage", boom)
+    assert c.get("/usage/summary").status_code == 503
+
+
+def test_read_usage_reads_only_the_days_asked_for(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    import app.db as appdb
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    today = datetime.now(timezone.utc).date()
+    old = today - timedelta(days=30)
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE app_stats (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)"))
+        for key, val in ((f"traffic:{today}:w1", {"day": str(today), "badge_ids": ["a"], "embed": {"x.example": 1}}),
+                         (f"traffic:{today}:w2", {"day": str(today), "badge_ids": ["b"], "mcp": {"tool|t": 2}}),
+                         (f"traffic:{old}:w1", {"day": str(old), "badge_ids": ["old"]}),
+                         ("dashboard:summary", {"badge_ids": ["not-traffic"]})):
+            c.execute(text("INSERT INTO app_stats VALUES (:k, :v, '')"), {"k": key, "v": json.dumps(val)})
+    monkeypatch.setattr(appdb, "SessionLocal", sessionmaker(bind=eng))
+    got = T.read_usage(7)
+    assert got["days"] == 7 and got["badges_embedded"] == 2 and got["mcp_tool_calls"] == 2
+    assert T.read_usage(60)["badges_embedded"] == 3

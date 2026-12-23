@@ -58,6 +58,7 @@ from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: 
 import served_tier as _served  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
 from . import rating_view as _rating  # noqa: E402
+from . import rating_explain as _explain  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
 from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
 from . import compromised_versions as _compromised  # noqa: E402
@@ -255,6 +256,9 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "status": "unassessed", "tier": None, "evidence": None, "axes": {},
         "scored_at": None, "model_version": None, "trusted_cap": False,
         "held_back": held_back(reg.name, reg.description, reg.url),
+        # The four fields the scorer reads, as they are now (app/rating_explain.py).
+        "listing_sha256": _explain.listing_fingerprint(reg.name, reg.registry_source, reg.url,
+                                                       reg.description),
     }
     mv = _latest_model_version(db, server_id)
     if mv is None:
@@ -274,7 +278,10 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "evidence": (overall.p_top if overall and overall.p_top is not None else None),
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
+        "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
+    # A later harvest saw a different listing (mcp_listing_history). Display only.
+    view["listing_changed"] = _explain.listing_change(db, server_id, view["listing_sha256"], ts)
     if gate.get("report"):
         # The tier comes from the report, so the model's own overall label and certainty move to the note.
         view.update(report=gate["report"], model_tier=gate["original_overall_risk"], evidence=None)
@@ -298,6 +305,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
 
 def tier_phrase(view: dict) -> str:
     if view.get("report"):
+        if view["report"].get("kind") == "version_floor":
+            return "Current release reported as compromised"
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
 
@@ -306,6 +315,11 @@ def report_note(view: dict) -> str:
     """Why the tier is what it is, for a repository a published report names. Plain text."""
     r = view["report"]
     day = datetime.strptime(r["date"], "%Y-%m-%d")
+    if r.get("kind") == "version_floor":
+        return (f"{r['source']} record {r['advisory']}, published {day.day} {day:%B %Y}, {r['finding']}. "
+                f"This rating comes from that record, last checked {r.get('checked') or 'recently'}, and it "
+                f"ends once a release the record does not list has stood for two weeks. Our model's own "
+                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
     return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
             f"{r['finding']}. This rating comes from that report. Our model's own "
             f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
@@ -418,7 +432,8 @@ def render_page(view: dict) -> str:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
         if view.get("report"):
             tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
-                          f'rel="nofollow noopener">Read the {_esc(view["report"]["source"])} report</a>.</p>')
+                          f'rel="nofollow noopener">Read the {_esc(view["report"]["source"])} '
+                          f'{"record" if view["report"].get("kind") == "version_floor" else "report"}</a>.</p>')
         if view["status"] == "unrated":
             tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
                          f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '
@@ -438,10 +453,21 @@ def render_page(view: dict) -> str:
                 continue
             src = (view.get("axis_evidence") or {}).get(a)
             src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
+            seen = _explain.observed_line(view["scored_at"], src)
+            fix = _explain.fix_for(a, view["axes"][a])
+            src_html += (f'<div class="help">{_esc(seen)}</div>' if seen else "")
+            src_html += (f'<div class="help">How to fix: {_esc(fix)}</div>' if fix else "")
             rows.append(f'<tr><td>{_esc(AXIS_TITLES[a])}<div class="help">{_esc(AXIS_HELP[a])}</div></td>'
                         f'<td class="v">{_esc(_axis_evidence.phrase(a, view.get("axis_evidence")) or label_phrase(a, view["axes"][a]))}{src_html}</td></tr>')
         rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
+                     f'<p class="note">{_esc(_explain.FIX_NOTE)}</p>'
                      if rows else "")
+        if view.get("listing_changed"):
+            rows_html += f'<p class="note"><b>{_esc(_explain.changed_line(view["listing_changed"]))}</b></p>'
+        if view.get("listing_sha256"):
+            rows_html += (f'<p class="note" style="word-break:break-all">{_esc(_explain.rated_line(view))} '
+                          f'<a href="/evidence/{_esc(sid)}" rel="nofollow">Download the evidence '
+                          f'behind this rating</a> (JSON).</p>')
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
              if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
@@ -648,6 +674,29 @@ def server_page(server_id: str, request: Request):
     return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
 
 
+@router.get("/evidence/{server_id:path}", include_in_schema=False)
+def evidence_download(server_id: str, request: Request):
+    """The evidence behind one rating, as JSON: the listing fields the scorer read, their
+    fingerprint, the method version and each axis label. It shows no more than the server page."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
+    if not _SAFE_ID.match(server_id):
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    from .identity import canonical_info
+    with _session() as db:
+        _arm_timeout(db, 4000)
+        canon, _settled = canonical_info(db, server_id)
+        if canon != server_id and _SAFE_ID.match(canon):
+            server_id = canon                      # one server, one record: same as the page
+        view = load_public_view(db, server_id)
+    if view is None:
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    return JSONResponse(_explain.bundle(view, AXIS_TITLES, view.get("axis_certainty") or {},
+                                        _origin(), DISCLAIMER), headers=headers)
+
+
 def _dot_segment(sid: str) -> bool:
     return any(seg in (".", "..") for seg in sid.split("/"))
 
@@ -692,6 +741,29 @@ def badge(server_id: str, request: Request):
                     headers={"Cache-Control": "public, max-age=3600"})
 
 
+_USAGE: dict = {"at": 0.0, "days": None, "value": None}
+
+
+@router.get("/usage/summary")
+def usage_summary(request: Request, days: int = 7):
+    """Take-up counts for the last 1 to 90 days: how many outside sites show one of our badges, how
+    many badges, and how much software calls the MCP endpoint. Counts only; counting began with the
+    build that added this route, so earlier days read as zero."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    days = max(1, min(int(days), 90))
+    now = time.monotonic()
+    if _USAGE["value"] is None or _USAGE["days"] != days or now - _USAGE["at"] > 600:
+        try:
+            from .traffic import read_usage
+            _USAGE.update(at=now, days=days, value=read_usage(days))
+        except Exception:  # noqa: BLE001 -- a count that cannot be read is not a zero
+            log.warning("usage summary failed", exc_info=True)
+            return JSONResponse({"detail": "Usage counts are not available right now."}, status_code=503)
+    return JSONResponse(_USAGE["value"], headers={"Cache-Control": "public, max-age=600"})
+
+
 @router.get("/robots.txt", include_in_schema=False)
 def robots():
     o = _origin()
@@ -724,6 +796,9 @@ Important: {DISCLAIMER}
 {wag_readiness_llms_block()}
 ## Look up a server
 - Server pages: {o}/s/<server_id>
+- Evidence behind a rating (JSON: the listing fields read, their SHA-256 fingerprint, the method
+  version, and each axis label with what it was read from): {o}/evidence/<server_id>
+- Scoring method (JSON): {o}/scoring/axis-criteria
 - Badge: {o}/badge/<server_id>.svg
 - Sitemap of published assessments: {o}/sitemap.xml
 - MCP server: {o}/mcp (streamable HTTP, no auth); official MCP Registry name ai.ai-assaymark/assaymark;
@@ -735,6 +810,7 @@ Important: {DISCLAIMER}
   floor for payment servers that spend, sign or hold funds); other agent-payment servers (AP2, UCP) are still
   being re-scored and their labels stay hidden.
 - Owners can dispute any assessment at {o}/dispute
+- Decided disputes are public (JSON): {o}/disputes/log
 """
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 

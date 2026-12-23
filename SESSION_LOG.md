@@ -196,3 +196,7 @@ Routes: /s/{id}, /badge/{id}.svg, /robots.txt, /dispute, /mcp, /api/funnel, /usa
 ## 2026-12-23T19:20:00Z
 GET /api/scoring/delta takes the registry's text server id (typed as a number it answered 500 on every call). Per-network page limit set to counting only at 120 a minute in fly.toml; it refuses nothing. Lookups from our Hugging Face page are recognised by its own client name.
 Routes: /api/scoring/delta, /s/{id}, /mcp
+
+## 2026-12-23T19:10:00Z
+Skill file check sheet: new stop finding `two_model_reading` (two different readers must agree, with a plain reason and a quoted line; a person still reads each sheet first). Page stays off (SKILL_CHECK unset); app/skill_checks.json still empty.
+Routes: /skill/{id}

@@ -60,6 +60,7 @@ from . import axis_evidence as _axis_evidence  # noqa: E402
 from . import rating_view as _rating  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
 from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
+from . import compromised_versions as _compromised  # noqa: E402
 
 # The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
 # called it "evidence", which it is not: it says nothing about how much there was to read.
@@ -380,6 +381,16 @@ def _stated_purpose_html(view: dict) -> str:
             f'<a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">Dispute this line</a>.</p>')
 
 
+def _compromised_versions_html(view: dict) -> str:
+    """Dated line on past compromised releases of this exact package. Off unless switched on."""
+    e = _compromised.compromised_versions(view.get("url"))
+    if not e:
+        return ""
+    return (f'<p class="note"><b>{_esc(_compromised.LABEL)}.</b> {_esc(_compromised.sentence(e))} '
+            f'<a href="{_esc(e["advisory_url"])}" rel="nofollow noopener">Advisory {_esc(e["advisory"])}</a>. '
+            f'{_esc(_compromised.NOTE)}</p>')
+
+
 def render_page(view: dict) -> str:
     b = brand()
     sid = view["server_id"]
@@ -501,6 +512,7 @@ def render_page(view: dict) -> str:
 <div class="meta">{link}</div>
 {tier_html}
 {_stated_purpose_html(view)}
+{_compromised_versions_html(view)}
 {rows_html}
 {desc}
 {_also_listed_html(view)}

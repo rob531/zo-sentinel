@@ -265,10 +265,15 @@ def search_servers(
         # shows no verdict is placed in the unassessed read instead; the pool flag comes
         # back from SQL so the two reads partition the rows exactly (no row is lost or
         # shown twice). With ?risk_tier= a hidden row never matches, so nothing moves.
+        # Residuals (documented, not fixed here): a listing whose own text does not match
+        # the pool but whose canonical row is hidden still ranks by its own stored tier
+        # (the canonical join is not on this path); and a pool row still stored
+        # "unassessed" whose released score shows a verdict sits in the unassessed read
+        # (an un-synced cache, no hidden tier involved).
         move = fixed is None
         pool = (_pool_sql() if move else false()).label("pool")
         stored_a = (assessed if move else false()).label("stored_a")
-        tail_scope = or_(unassessed, and_(assessed, _pool_sql())) if move else unassessed
+        tail_scope = or_(unassessed, _pool_sql()) if move else unassessed
         #
         # Paging (r11-45): ?after= resumes strictly after the cursor row in that same
         # order, and each read takes one row more than the page so the page knows
@@ -276,10 +281,10 @@ def search_servers(
         want = limit + 1
         # A tier-filtered page reads at least a full page per round, so a caller's
         # small limit cannot shrink the budget of dropped rows it reads past.
-        batch_size = max(want, MAX_LIMIT + 1) if risk_tier else want
+        first_batch = max(want, MAX_LIMIT + 1) if risk_tier else want
         sid = McpServerRegistry.server_id
 
-        def read_after(cur):
+        def read_after(cur, batch_size):
             if cur is None or cur[0] == "a":
                 head = query.filter(assessed)
                 if cur is not None:
@@ -321,8 +326,14 @@ def search_servers(
         # makes progress instead of re-reading the same dropped rows (Argon r11-45 v2).
         kept, kept_ids, tiers, cur = [], set(), {}, cursor
         exhausted = False
-        for _ in range(_MAX_READ_ROUNDS):
-            batch = read_after(cur)
+        for rnd in range(_MAX_READ_ROUNDS):
+            # Without ?risk_tier= the first round reads limit+1, as before. Placing pool
+            # rows by their shown tier can drop rows from a round (hidden rows in the
+            # verdict read, released ones re-scanned by the unassessed read), so a later
+            # round reads a full page: at limit=10 a q=x402 page otherwise came back empty
+            # with a cursor after 44 rows (Argon r11-63 v1).
+            batch_size = first_batch if rnd == 0 else max(first_batch, MAX_LIMIT + 1)
+            batch = read_after(cur, batch_size)
             tiers.update(_shown_tiers(db_session, [r[1] for r in batch]))
             for b, s, is_pool, is_stored_a in batch:
                 if s.server_id not in kept_ids and (

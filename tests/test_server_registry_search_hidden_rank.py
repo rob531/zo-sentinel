@@ -113,6 +113,43 @@ def test_tier_filter_unchanged(client):
     assert [s for s, _ in _walk(client, 10, risk_tier="unassessed")] == ["u1"]
 
 
+@pytest.fixture()
+def crowded(monkeypatch):
+    # Argon r11-63 v1 repro: 100 hidden ap2 rows ahead of one verdict row and one
+    # unassessed row. With a limit+1 budget every round, page 1 came back empty.
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v5")
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool)
+    Base.metadata.create_all(eng)
+    TS = sessionmaker(bind=eng)
+    with TS() as s:
+        s.add_all([McpServerRegistry(server_id=f"h{i:03d}", name="srv ap2 bridge",
+                                     url=f"https://e.com/h{i}", registry_source="npm",
+                                     risk_tier="HIGH") for i in range(100)])
+        s.add(McpServerRegistry(server_id="z1", name="srv tools", url="https://e.com/z",
+                                registry_source="npm", risk_tier="LOW"))
+        s.add(McpServerRegistry(server_id="zu", name="srv tools u", url="https://e.com/zu",
+                                registry_source="npm", risk_tier="unassessed"))
+        s.commit()
+
+    def session():
+        with TS() as s:
+            yield s
+
+    app = FastAPI()
+    app.include_router(sapi.router)
+    app.dependency_overrides[get_session] = session
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_many_hidden_rows_do_not_empty_the_first_page(crowded):
+    body = crowded.get("/servers/search", params={"q": "srv"}).json()
+    ids = [x["server_id"] for x in body["results"]]
+    assert ids[0] == "z1" and len(ids) == 10, ids
+    walk = [sid for sid, _ in _walk(crowded, 10)]
+    assert walk == ["z1"] + [f"h{i:03d}" for i in range(100)] + ["zu"]
+
+
 def test_pool_sql_is_a_superset_of_held_back():
     from served_tier import held_back
     samples = ["x402 pay", "AP2 bridge", "Agent Payments Protocol", "agentic commerce",

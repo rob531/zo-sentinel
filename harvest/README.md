@@ -95,6 +95,9 @@ the entries that are a new server under `tools/canonical/identity_rules.py`. It 
 independent path into `mcp_server_registry`: it does not use the jsonl files above. It reports
 only, unless `--apply` is given. Each run's rows carry a `harvest_run` id, so one run can be undone.
 
+Entries that name no repository (only an endpoint or a package) are counted as `held_back` and not
+inserted: nothing ties them to the same server's GitHub row yet, so they could show up twice.
+
 ```bash
 python harvest/official_registry_import.py --dsn-file <dsn>            # report
 python harvest/official_registry_import.py --dsn-file <dsn> --apply    # last 7 days, at most 5,000

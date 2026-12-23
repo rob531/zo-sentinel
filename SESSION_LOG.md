@@ -174,3 +174,7 @@ Routes: /scan, /api/scan
 ## 2026-12-23T15:52:00Z
 Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
 Routes: /s/{id}, /mcp
+
+## 2026-12-23T17:10:00Z
+Skill file check sheet page, switched off. /skill/{id} is a 404 unless SKILL_CHECK=1. It serves only sheets a person has read (app/skill_checks.json, shipped empty): a stop line with file-and-line evidence, a fact sheet, the "not proof the skill is safe" sentence, content hash and date. No grade, tier, badge, sitemap or llms.txt entry; pages are noindex. Closure grade: not closed (feature built and off; going live is a separate decision).
+Routes: /skill/{id}

@@ -298,6 +298,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
 
 def tier_phrase(view: dict) -> str:
     if view.get("report"):
+        if view["report"].get("kind") == "version_floor":
+            return "Current release reported as compromised"
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
 
@@ -306,6 +308,11 @@ def report_note(view: dict) -> str:
     """Why the tier is what it is, for a repository a published report names. Plain text."""
     r = view["report"]
     day = datetime.strptime(r["date"], "%Y-%m-%d")
+    if r.get("kind") == "version_floor":
+        return (f"{r['source']} record {r['advisory']}, published {day.day} {day:%B %Y}, {r['finding']}. "
+                f"This rating comes from that record, last checked {r.get('checked') or 'recently'}, and it "
+                f"ends once a release the record does not list has stood for two weeks. Our model's own "
+                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
     return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
             f"{r['finding']}. This rating comes from that report. Our model's own "
             f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
@@ -418,7 +425,8 @@ def render_page(view: dict) -> str:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
         if view.get("report"):
             tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
-                          f'rel="nofollow noopener">Read the {_esc(view["report"]["source"])} report</a>.</p>')
+                          f'rel="nofollow noopener">Read the {_esc(view["report"]["source"])} '
+                          f'{"record" if view["report"].get("kind") == "version_floor" else "report"}</a>.</p>')
         if view["status"] == "unrated":
             tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
                          f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '

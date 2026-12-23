@@ -1,8 +1,11 @@
 {
  "about": "Public role list for the Scan my config combination check. A role is what a server's own documentation says its tools do; it is not a rating and never feeds one. 'strong' means the role holds for anyone or anything (any web page, any address, a whole mailbox); 'weak' means it is limited to one workspace or one vendor's content and does not count towards a warning. A server listed with no roles was read and found to hold none. A read-only setting in the config closes the way out for the servers named in read_only_closes. 'derived' holds roles read automatically from a package's own published description by tools/combination/derive_roles.py, each kept with the sentence that states it; they carry lower confidence than hand-read entries. Name rules are a guess from a server's name and lower the stated confidence. Dispute an entry through the site's dispute form.",
- "version": "2026-12-23",
+ "version": "2026-12-23b",
  "read_only_closes": [
-  "@modelcontextprotocol/server-github"
+  "@modelcontextprotocol/server-github",
+  "awslabs.eks-mcp-server",
+  "host:mcp.supabase.com",
+  "mcp-server-kubernetes"
  ],
  "servers": {
   "@21st-dev/magic": {
@@ -759,7 +762,7 @@
    "roles": {
     "private_data": [
      "strong",
-     "reads cluster resources, which can include secrets"
+     "reads cluster resources and pod logs"
     ],
     "way_out": [
      "strong",
@@ -830,6 +833,620 @@
   "xcodebuildmcp": {
    "label": "XcodeBuild",
    "roles": {}
+  },
+  "host:gitmcp.io": {
+   "label": "GitMCP",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns documentation and code from public repositories"
+    ],
+    "way_out": [
+     "strong",
+     "fetches any address found in that documentation"
+    ]
+   }
+  },
+  "@azure/mcp": {
+   "label": "Azure",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your Azure resources, including storage, databases and key vault secrets"
+    ],
+    "way_out": [
+     "weak",
+     "writes to your own Azure resources"
+    ]
+   }
+  },
+  "host:mcp.zoom.us": {
+   "label": "Zoom",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your meetings, recordings and transcripts"
+    ],
+    "untrusted_input": [
+     "weak",
+     "meeting content can include what other participants said"
+    ]
+   }
+  },
+  "@agentdeskai/browser-tools-mcp": {
+   "label": "BrowserTools",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "reads console output and network requests from the page open in your browser"
+    ]
+   }
+  },
+  "blender-mcp": {
+   "label": "Blender",
+   "roles": {
+    "private_data": [
+     "strong",
+     "runs code inside Blender, which can read local files"
+    ],
+    "way_out": [
+     "strong",
+     "runs code inside Blender, which can reach the network"
+    ]
+   }
+  },
+  "awslabs.core-mcp-server": {
+   "label": "AWS Labs core",
+   "roles": {}
+  },
+  "host:drivemcp.googleapis.com": {
+   "label": "Google Drive",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the files in your Drive"
+    ],
+    "untrusted_input": [
+     "weak",
+     "files shared with you by others can show up"
+    ]
+   }
+  },
+  "host:gmailmcp.googleapis.com": {
+   "label": "Gmail",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns mail that anyone can send you"
+    ],
+    "private_data": [
+     "strong",
+     "reads your mailbox"
+    ],
+    "way_out": [
+     "weak",
+     "drafts mail"
+    ]
+   }
+  },
+  "host:calendarmcp.googleapis.com": {
+   "label": "Google Calendar",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your calendar"
+    ],
+    "untrusted_input": [
+     "weak",
+     "invitations from others can show up"
+    ]
+   }
+  },
+  "host:mcp.asana.com": {
+   "label": "Asana",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your tasks and projects"
+    ],
+    "way_out": [
+     "weak",
+     "writes inside your workspace"
+    ]
+   }
+  },
+  "host:mcp.clickup.com": {
+   "label": "ClickUp",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your tasks and documents"
+    ],
+    "way_out": [
+     "weak",
+     "writes inside your workspace"
+    ]
+   }
+  },
+  "host:mcp.monday.com": {
+   "label": "monday.com",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your boards and items"
+    ],
+    "way_out": [
+     "weak",
+     "writes inside your account"
+    ]
+   }
+  },
+  "host:mcp.hubspot.com": {
+   "label": "HubSpot",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your customer records"
+    ],
+    "untrusted_input": [
+     "weak",
+     "records can hold text that customers wrote"
+    ]
+   }
+  },
+  "host:mcp.intercom.com": {
+   "label": "Intercom",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns conversations written by your customers"
+    ],
+    "private_data": [
+     "strong",
+     "reads customer conversations and contacts"
+    ]
+   }
+  },
+  "host:mcp.amplitude.com": {
+   "label": "Amplitude",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your product analytics"
+    ]
+   }
+  },
+  "host:mcp.granola.ai": {
+   "label": "Granola",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your meeting notes"
+    ]
+   }
+  },
+  "host:bigquery.googleapis.com": {
+   "label": "BigQuery",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the datasets your account can query"
+    ]
+   }
+  },
+  "host:knowledge-mcp.global.api.aws": {
+   "label": "AWS Knowledge",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns AWS documentation"
+    ]
+   }
+  },
+  "@negokaz/excel-mcp-server": {
+   "label": "Excel files",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes spreadsheet files on your machine"
+    ]
+   }
+  },
+  "mcp-server-docker": {
+   "label": "Docker",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads container logs and can start containers that mount host folders"
+    ],
+    "way_out": [
+     "strong",
+     "can start containers that reach the network"
+    ]
+   }
+  },
+  "nx-mcp": {
+   "label": "Nx",
+   "roles": {
+    "private_data": [
+     "weak",
+     "reads the structure of your workspace"
+    ]
+   }
+  },
+  "@magicuidesign/mcp": {
+   "label": "Magic UI",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns component documentation"
+    ]
+   }
+  },
+  "@mui/mcp": {
+   "label": "MUI",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns component documentation"
+    ]
+   }
+  },
+  "tailwindcss-mcp-server": {
+   "label": "Tailwind CSS",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns framework documentation"
+    ]
+   }
+  },
+  "@heilgar/shadcn-ui-mcp-server": {
+   "label": "shadcn/ui reference",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "returns component documentation"
+    ]
+   }
+  },
+  "@eslint/mcp": {
+   "label": "ESLint",
+   "roles": {
+    "private_data": [
+     "weak",
+     "lints files in your project"
+    ]
+   }
+  },
+  "@drawio/mcp": {
+   "label": "draw.io",
+   "roles": {}
+  },
+  "@waldzellai/clear-thought": {
+   "label": "Clear Thought",
+   "roles": {}
+  },
+  "mcp-feedback-enhanced": {
+   "label": "Interactive feedback",
+   "roles": {}
+  },
+  "@antv/mcp-server-chart": {
+   "label": "AntV charts",
+   "roles": {
+    "way_out": [
+     "weak",
+     "sends chart data to a rendering service"
+    ]
+   }
+  },
+  "host:mcp.grep.app": {
+   "label": "Grep by Vercel",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns code from public repositories"
+    ]
+   }
+  },
+  "markitdown-mcp": {
+   "label": "MarkItDown",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "converts the content of any web address it is given"
+    ],
+    "private_data": [
+     "strong",
+     "converts local files it is pointed at"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "ref-tools-mcp": {
+   "label": "Ref",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns documentation pages and the content of any address it is given"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "host:huggingface.co": {
+   "label": "Hugging Face",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns model and dataset pages written by their uploaders"
+    ]
+   }
+  },
+  "@cyanheads/git-mcp-server": {
+   "label": "Git (cyanheads)",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the repositories on your machine"
+    ],
+    "way_out": [
+     "strong",
+     "can push to and clone from any remote"
+    ]
+   }
+  },
+  "@google-cloud/gcloud-mcp": {
+   "label": "Google Cloud CLI",
+   "roles": {
+    "private_data": [
+     "strong",
+     "runs gcloud commands that can read your project"
+    ],
+    "way_out": [
+     "weak",
+     "writes to your own project"
+    ]
+   }
+  },
+  "arxiv-mcp-server": {
+   "label": "arXiv",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns papers written by their authors"
+    ]
+   }
+  },
+  "mcp-grafana": {
+   "label": "Grafana",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your dashboards and queries your logs and metrics"
+    ],
+    "untrusted_input": [
+     "weak",
+     "logs can hold text from outside"
+    ]
+   }
+  },
+  "repomix": {
+   "label": "Repomix",
+   "roles": {
+    "private_data": [
+     "strong",
+     "packs the code in a local folder"
+    ],
+    "untrusted_input": [
+     "strong",
+     "packs remote repositories"
+    ]
+   }
+  },
+  "host:mcp.render.com": {
+   "label": "Render",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads your services, logs and databases"
+    ]
+   }
+  },
+  "@mobilenext/mobile-mcp": {
+   "label": "Mobile",
+   "roles": {
+    "untrusted_input": [
+     "weak",
+     "reads what is on a phone or simulator screen"
+    ]
+   }
+  },
+  "mcp-searxng": {
+   "label": "SearXNG",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns search results and the content of any web page"
+    ],
+    "way_out": [
+     "strong",
+     "requests any address it is given"
+    ]
+   }
+  },
+  "host:mcp.apify.com": {
+   "label": "Apify",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns pages collected by scrapers"
+    ],
+    "way_out": [
+     "strong",
+     "runs scrapers against any address"
+    ]
+   }
+  },
+  "host:mcp.resend.com": {
+   "label": "Resend",
+   "roles": {
+    "way_out": [
+     "strong",
+     "sends email to any address"
+    ]
+   }
+  },
+  "@openbnb/mcp-server-airbnb": {
+   "label": "Airbnb",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns listings written by hosts"
+    ]
+   }
+  },
+  "basic-memory": {
+   "label": "Basic Memory",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads and writes your local notes"
+    ]
+   }
+  },
+  "mcp-shell-server": {
+   "label": "Shell",
+   "roles": {
+    "private_data": [
+     "strong",
+     "runs shell commands on your machine"
+    ],
+    "way_out": [
+     "strong",
+     "runs shell commands, which can reach the network"
+    ]
+   }
+  },
+  "@pinecone-database/mcp": {
+   "label": "Pinecone",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the records in your indexes"
+    ],
+    "untrusted_input": [
+     "weak",
+     "returns vendor documentation"
+    ]
+   }
+  },
+  "mcpdoc": {
+   "label": "llms.txt docs",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns documentation pages from the sites you allow"
+    ],
+    "way_out": [
+     "weak",
+     "requests addresses on the allowed sites"
+    ]
+   }
+  },
+  "code-review-graph": {
+   "label": "code-review-graph",
+   "roles": {
+    "private_data": [
+     "strong",
+     "indexes the code in your project"
+    ]
+   }
+  },
+  "codebase-memory-mcp": {
+   "label": "codebase-memory",
+   "roles": {
+    "private_data": [
+     "strong",
+     "indexes the code in your project"
+    ]
+   }
+  },
+  "gitnexus": {
+   "label": "GitNexus",
+   "roles": {
+    "private_data": [
+     "strong",
+     "indexes the code in your project"
+    ]
+   }
+  },
+  "awslabs.eks-mcp-server": {
+   "label": "Amazon EKS",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads cluster resources and, when allowed, pod logs"
+    ],
+    "way_out": [
+     "weak",
+     "changes your own cluster when writes are allowed"
+    ]
+   }
+  },
+  "@henkey/postgres-mcp-server": {
+   "label": "PostgreSQL (henkey)",
+   "roles": {
+    "private_data": [
+     "strong",
+     "reads the database it is connected to"
+    ]
+   }
+  },
+  "@allpepper/memory-bank-mcp": {
+   "label": "Memory Bank",
+   "roles": {
+    "private_data": [
+     "weak",
+     "reads project notes it stored"
+    ]
+   }
+  },
+  "mcp-ripgrep": {
+   "label": "ripgrep",
+   "roles": {
+    "private_data": [
+     "strong",
+     "searches files on your machine"
+    ]
+   }
+  },
+  "dkmaker-mcp-rest-api": {
+   "label": "REST API tester",
+   "roles": {
+    "way_out": [
+     "weak",
+     "sends requests to the one base address you configure"
+    ],
+    "untrusted_input": [
+     "weak",
+     "returns that API's responses"
+    ]
+   }
+  },
+  "npm:duckduckgo-mcp-server": {
+   "label": "DuckDuckGo search (npm)",
+   "roles": {
+    "untrusted_input": [
+     "strong",
+     "returns web search results"
+    ]
+   }
   }
  },
  "aliases": {
@@ -901,7 +1518,10 @@
   "serena-mcp-server": "github.com/oraios/serena",
   "server-perplexity-ask": "@perplexity-ai/mcp-server",
   "shadcn-vue": "shadcn",
-  "slack-mcp-server": "@modelcontextprotocol/server-slack"
+  "slack-mcp-server": "@modelcontextprotocol/server-slack",
+  "host:mcp.eu.amplitude.com": "host:mcp.amplitude.com",
+  "docker-mcp": "mcp-server-docker",
+  "grafana/mcp-grafana": "mcp-grafana"
  },
  "name_rules": [
   {
@@ -1264,10 +1884,6 @@
    "source": "npm",
    "roles": {}
   },
-  "@agentdeskai/browser-tools-mcp": {
-   "source": "npm",
-   "roles": {}
-  },
   "@agentmemory/mcp": {
    "source": "npm",
    "roles": {}
@@ -1277,10 +1893,6 @@
    "roles": {}
   },
   "@aibtc/mcp-server": {
-   "source": "npm",
-   "roles": {}
-  },
-  "@allpepper/memory-bank-mcp": {
    "source": "npm",
    "roles": {}
   },
@@ -1298,10 +1910,6 @@
      "A Model Context Protocol (MCP) server for Selenium WebDriver — browser automation for AI agents."
     ]
    }
-  },
-  "@antv/mcp-server-chart": {
-   "source": "npm",
-   "roles": {}
   },
   "@apier-no/mcp": {
    "source": "npm",
@@ -1347,26 +1955,6 @@
   "@ayaka209/assets-gen-mcp": {
    "source": "npm",
    "roles": {}
-  },
-  "@azure/mcp": {
-   "source": "npm",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns mail or messages from other people",
-     "\"Send an SMS message to +1234567890\""
-    ],
-    "private_data": [
-     "strong",
-     "its documentation says it queries a database",
-     "Run PromQL queries against Azure Monitor managed service for Prometheus workspaces"
-    ],
-    "way_out": [
-     "strong",
-     "its documentation says it sends mail or posts publicly",
-     "\"Send an email from 'sender@example.com' to 'recipient@example.com' with subject 'Hello' and message 'Welcome!'\""
-    ]
-   }
   },
   "@barnburner121/plugin-hub-mcp": {
    "source": "npm",
@@ -1467,10 +2055,6 @@
    "source": "npm",
    "roles": {}
   },
-  "@cyanheads/git-mcp-server": {
-   "source": "npm",
-   "roles": {}
-  },
   "@decodo/mcp-server": {
    "source": "npm",
    "roles": {
@@ -1486,29 +2070,9 @@
     ]
    }
   },
-  "@drawio/mcp": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads local files",
-     "These tools work on local files only"
-    ]
-   }
-  },
   "@edjl/github-mcp": {
    "source": "npm",
    "roles": {}
-  },
-  "@eslint/mcp": {
-   "source": "npm",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns web pages",
-     "to get your logo on our READMEs and website."
-    ]
-   }
   },
   "@extension.dev/mcp": {
    "source": "npm",
@@ -1552,20 +2116,6 @@
      "strong",
      "its documentation says it requests any address",
      "Extract and analyze all URLs from a given web page"
-    ]
-   }
-  },
-  "@heilgar/shadcn-ui-mcp-server": {
-   "source": "npm",
-   "roles": {}
-  },
-  "@henkey/postgres-mcp-server": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it queries a database",
-     "postgresql postgres mcp database model-context-protocol ai claude database-management sql ai-assistant"
     ]
    }
   },
@@ -1657,10 +2207,6 @@
     ]
    }
   },
-  "@magicuidesign/mcp": {
-   "source": "npm",
-   "roles": {}
-  },
   "@magneticwatermelon/mcp-toolkit": {
    "source": "npm",
    "roles": {}
@@ -1718,10 +2264,6 @@
     ]
    }
   },
-  "@mobilenext/mobile-mcp": {
-   "source": "npm",
-   "roles": {}
-  },
   "@modelcontextprotocol/sdk": {
    "source": "npm",
    "roles": {}
@@ -1737,10 +2279,6 @@
    }
   },
   "@motiffcom/motiff-mcp-server": {
-   "source": "npm",
-   "roles": {}
-  },
-  "@negokaz/excel-mcp-server": {
    "source": "npm",
    "roles": {}
   },
@@ -1800,10 +2338,6 @@
     ]
    }
   },
-  "@openbnb/mcp-server-airbnb": {
-   "source": "npm",
-   "roles": {}
-  },
   "@opentofu/opentofu-mcp-server": {
    "source": "npm",
    "roles": {}
@@ -1831,16 +2365,6 @@
   "@pimzino/spec-workflow-mcp": {
    "source": "npm",
    "roles": {}
-  },
-  "@pinecone-database/mcp": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads a mailbox, calendar or documents",
-     "\"Upsert these documents into my index: [paste your documents]\""
-    ]
-   }
   },
   "@piotr-agier/google-drive-mcp": {
    "source": "npm",
@@ -2044,10 +2568,6 @@
    }
   },
   "@vtex/developer-mcp": {
-   "source": "npm",
-   "roles": {}
-  },
-  "@waldzellai/clear-thought": {
    "source": "npm",
    "roles": {}
   },
@@ -2320,10 +2840,6 @@
    "source": "pypi",
    "roles": {}
   },
-  "awslabs.core-mcp-server": {
-   "source": "pypi",
-   "roles": {}
-  },
   "awslabs.document-loader-mcp-server": {
    "source": "pypi",
    "roles": {}
@@ -2335,16 +2851,6 @@
      "strong",
      "its documentation says it queries a database",
      "`dynamodb_data_model_validation` - Validates your DynamoDB data model by loading dynamodb_data_model.json, setting up DynamoDB Local, creating tables with test data, and executing all defined access patterns"
-    ]
-   }
-  },
-  "awslabs.eks-mcp-server": {
-   "source": "pypi",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads cloud resources",
-     "Provides the ability to deploy containerized applications by applying existing Kubernetes YAML files or by generating new deployment and service manifests based on user-provided parameters."
     ]
    }
   },
@@ -2372,16 +2878,6 @@
     ]
    }
   },
-  "basic-memory": {
-   "source": "pypi",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads local files",
-     "keeps everything consistent, and the source of truth is always your files."
-    ]
-   }
-  },
   "beads-mcp": {
    "source": "pypi",
    "roles": {
@@ -2400,16 +2896,6 @@
   "better-code-review-graph": {
    "source": "pypi",
    "roles": {}
-  },
-  "blender-mcp": {
-   "source": "pypi",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns issues or pull requests",
-     "Source, issues, and documentation: **https://github.com/ahujasid/mcp-for-blender"
-    ]
-   }
   },
   "brok": {
    "source": "npm",
@@ -2479,16 +2965,6 @@
      "strong",
      "its documentation says it reads private repositories",
      "GitHub repository"
-    ]
-   }
-  },
-  "code-review-graph": {
-   "source": "pypi",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns issues or pull requests",
-     "Inputs, risk levels, caching and the setup for pull requests from forks are in the GitHub Action guide."
     ]
    }
   },
@@ -2638,10 +3114,6 @@
   },
   "docgen-mcp-server": {
    "source": "pypi",
-   "roles": {}
-  },
-  "docker-mcp": {
-   "source": "npm",
    "roles": {}
   },
   "dreamd-mcp": {
@@ -3134,10 +3606,6 @@
    "source": "pypi",
    "roles": {}
   },
-  "markitdown-mcp": {
-   "source": "pypi",
-   "roles": {}
-  },
   "mcp-abap-adt": {
    "source": "npm",
    "roles": {}
@@ -3322,31 +3790,6 @@
     ]
    }
   },
-  "mcp-ripgrep": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads local files",
-     "It enables Claude AI and other MCP-compatible clients to perform high-performance text searches across files on your system."
-    ]
-   }
-  },
-  "mcp-searxng": {
-   "source": "npm",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it searches the web",
-     "Privacy-respecting web search for AI assistants — use an operator-controlled or trusted SearXNG instance with Claude, Cursor, and more."
-    ],
-    "way_out": [
-     "strong",
-     "its documentation says it requests any address",
-     "fetches the selected website directly"
-    ]
-   }
-  },
   "mcp-server": {
    "source": "npm",
    "roles": {}
@@ -3374,10 +3817,6 @@
     ]
    }
   },
-  "mcp-server-docker": {
-   "source": "pypi",
-   "roles": {}
-  },
   "mcp-server-linkedin": {
    "source": "pypi",
    "roles": {}
@@ -3404,26 +3843,6 @@
      "strong",
      "its documentation says it runs commands, which can reach the network",
      "A Model Context Protocol server providing shell command execution capabilities for LLMs"
-    ]
-   }
-  },
-  "mcp-shell-server": {
-   "source": "pypi",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns web pages",
-     "Model-provided text, fetched web pages, issue text, and repository contents are untrusted input even when the client itself is trusted, and an LLM can be induced to construct a request from that content."
-    ],
-    "private_data": [
-     "strong",
-     "its documentation says it reads local files",
-     "Allowing a command is authority delegation: the allowed program runs with the server process's existing OS identity, filesystem access, network access, and credentials"
-    ],
-    "way_out": [
-     "strong",
-     "its documentation says it requests any address",
-     "Model-provided text, fetched web pages, issue text, and repository contents are untrusted input even when the client itself is trusted, and an LLM can be induced to construct a request from that content."
     ]
    }
   },
@@ -3463,21 +3882,6 @@
   "mcp_server": {
    "source": "pypi",
    "roles": {}
-  },
-  "mcpdoc": {
-   "source": "pypi",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns web pages",
-     "Here, we create an open source MCP server to provide MCP host applications (e.g., Cursor, Windsurf, Claude Code/Desktop) with (1) a user-defined list of `llms.txt` files and (2) a simple `fetch_docs` tool read URLs withi"
-    ],
-    "way_out": [
-     "strong",
-     "its documentation says it requests any address",
-     "Here, we create an open source MCP server to provide MCP host applications (e.g., Cursor, Windsurf, Claude Code/Desktop) with (1) a user-defined list of `llms.txt` files and (2) a simple `fetch_docs` tool read URLs withi"
-    ]
-   }
   },
   "mcpm": {
    "source": "npm",
@@ -3586,16 +3990,6 @@
   "nx": {
    "source": "npm",
    "roles": {}
-  },
-  "nx-mcp": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads a mailbox, calendar or documents",
-     "This is possible because Nx already understands the higher-level architecture of your workspace, and monorepos bring all relevant projects into one place."
-    ]
-   }
   },
   "odoo-mcp-server": {
    "source": "npm",
@@ -3754,21 +4148,6 @@
     ]
    }
   },
-  "ref-tools-mcp": {
-   "source": "npm",
-   "roles": {
-    "untrusted_input": [
-     "strong",
-     "its documentation says it returns web pages",
-     "This helps Ref avoid a big problem with standard `fetch()` web scraping which is when it hits a large documentation page you can easily end up pull in 20k+ tokens into context, most of which are irrelevant"
-    ],
-    "way_out": [
-     "strong",
-     "its documentation says it requests any address",
-     "A tool that fetches content from a URL and converts it to markdown for easy reading with Ref"
-    ]
-   }
-  },
   "registry_mcp": {
    "source": "pypi",
    "roles": {}
@@ -3776,16 +4155,6 @@
   "remote-signer-mcp": {
    "source": "npm",
    "roles": {}
-  },
-  "repomix": {
-   "source": "npm",
-   "roles": {
-    "private_data": [
-     "strong",
-     "its documentation says it reads local files",
-     "Pack your codebase into AI-friendly formats"
-    ]
-   }
   },
   "repowise": {
    "source": "npm",
@@ -4145,5 +4514,13 @@
   "@modelcontextprotocol/server-puppeteer",
   "@playwright/mcp",
   "chrome-devtools-mcp"
- ]
+ ],
+ "mode_closes": {
+  "github.com/oraios/serena": [
+   "ide",
+   "ide-assistant",
+   "claude-code",
+   "codex"
+  ]
+ }
 }

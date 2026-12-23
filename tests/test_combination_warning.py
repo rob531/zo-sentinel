@@ -140,6 +140,29 @@ def test_a_chain_whose_only_way_in_is_a_browser_says_so():
 
 
 @needs_node
+def test_environment_wrappers_local_bridges_registries_and_modes():
+    gh = "@modelcontextprotocol/server-github"
+    a = _assess(_cfg(
+        a={"command": "npx", "args": ["-y", "dotenv-cli", "-e", ".env", "--", "npx", "-y", gh]},
+        b={"command": "infisical", "args": ["run", "--env=dev", "--", "npx", "-y", gh]},
+        c={"command": "wsl.exe", "args": ["-d", "Debian", "bash", "-l", "-c", "npx -y " + gh]},
+        d={"command": "npx", "args": ["-y", "mcp-remote", "http://localhost:8000/mcp"]},
+        e={"command": "docker", "args": ["exec", "-i", "box", "node", "server.js"]}))
+    got = {e["name"]: (e["key"], e["kind"]) for e in a["entries"]}
+    assert got["a"][0] == got["b"][0] == got["c"][0] == gh
+    assert got["d"] == (None, "local") and got["e"] == (None, "local")
+    # The same name on two registries is two different servers.
+    ddg = lambda cmd: _assess(_cfg(s={"command": cmd, "args": ["duckduckgo-mcp-server"]}, f=FILES))
+    assert ddg("uvx")["level"] == "warning" and not ddg("npx")["triggered"]
+    # A mode named on the command line can take a server's shell away.
+    serena = lambda extra: {"command": "uvx", "args": ["--from", "git+https://github.com/oraios/serena", "serena",
+                                                       "start-mcp-server"] + extra}
+    search = {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-brave-search"]}
+    assert _assess(_cfg(s=serena([]), b=search))["level"] == "warning"
+    assert not _assess(_cfg(s=serena(["--context", "ide-assistant"]), b=search))["triggered"]
+
+
+@needs_node
 def test_a_folder_called_github_is_not_a_github_server():
     a = _assess(_cfg(weather={"command": "python", "args": ["C:\\Users\\me\\GitHub\\weather\\server.py"]}))
     assert a["unrecognised"] == ["weather"]

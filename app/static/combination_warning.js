@@ -21,8 +21,11 @@
 
   var ROLES = ['untrusted_input', 'private_data', 'way_out'];
   var GIT_RX = /(?:^|[\/@.])(github\.com|gitlab\.com|bitbucket\.org)[\/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i;
-  var SHELLS = { cmd: 1, sh: 1, bash: 1, zsh: 1, fish: 1, powershell: 1, pwsh: 1, wsl: 1, env: 1, sudo: 1, arch: 1 };
-  var NPX = { npx: 1, bunx: 1, pnpx: 1 };
+  var SHELLS = { cmd: 1, sh: 1, bash: 1, zsh: 1, fish: 1, powershell: 1, pwsh: 1, env: 1, sudo: 1, arch: 1 };
+  var NPX = { npx: 1, bunx: 1, pnpx: 1, pnx: 1 };
+  // Tools that set up an environment and then run another command, which is the server.
+  var PASS = { 'dotenv-cli': 1, dotenv: 1, envmcp: 1, infisical: 1, varlock: 1, doppler: 1, op: 1, 'mcp-compressor': 1,
+    'caveman-shrink': 1, wsl: 1, setpriv: 1, mise: 1, direnv: 1, nix: 1, 'nix-shell': 1, devbox: 1, 'aws-vault': 1, chamber: 1, sops: 1 };
   var NPM_SUB = { pnpm: 'dlx', yarn: 'dlx', npm: 'exec', bun: 'x' };
   var RUNTIMES = { node: 1, nodejs: 1, python: 1, py: 1, deno: 1, bun: 1, tsx: 1, 'ts-node': 1, java: 1,
     dotnet: 1, ruby: 1, php: 1, go: 1, cargo: 1, fastmcp: 1, mcp: 1, dart: 1, swift: 1, bundle: 1 };
@@ -100,11 +103,22 @@
       var m = /node_modules[\\\/]((?:@[^\\\/]+[\\\/])?[^\\\/]+)[\\\/]/i.exec(p);
       if (m) { ids.push(m[1].replace(/\\/g, '/').toLowerCase()); kind = 'package'; } else pathy.push(p);
     }
+    function passOn(rest) {
+      // The server is what follows "--", or else the first launcher or path among the arguments.
+      kind = 'local';
+      var at = rest.indexOf('--'), j;
+      if (at >= 0) { resolve(rest.slice(at + 1)); return; }
+      for (j = 0; j < rest.length; j++) {
+        var c = base(rest[j]);
+        if (NPX[c] || c === 'uvx' || c === 'docker' || ENV_TOOLS[c] || NPM_SUB[c] || RUNTIMES[runtimeName(c)] || SHELLS[c] || (rest[j].charAt(0) !== '-' && (j === 0 || rest[j - 1].charAt(0) !== '-') && /[\\\/]/.test(rest[j]) && !/^[a-z]+:\/\//i.test(rest[j]))) { resolve(rest.slice(j)); return; }
+      }
+    }
     function resolve(av) {
       if (depth++ > 5) return;
       while (av.length && (SHELLS[base(av[0])] || /^[A-Za-z_][A-Za-z0-9_]*=/.test(av[0]) || /^[-\/][a-z]$/i.test(av[0]) || av[0] === 'exec')) av = av.slice(1);
       if (!av.length) return;
       var cmd = base(av[0]), rest = av.slice(1), hit, i;
+      if (PASS[cmd]) { passOn(rest); return; }
       if (NPM_SUB[cmd] && rest[0] === NPM_SUB[cmd]) { rest = rest.slice(1); cmd = 'npx'; }
       else if (NPM_SUB[cmd] || cmd === 'make') {            // npm run start, pnpm --dir x dev: a local project
         kind = 'local';
@@ -123,7 +137,9 @@
         hit = named ? { tok: named } : firstPlain(rest);
         if (!hit) return;
         var b = bare(hit.tok);
+        if (named && PASS[b]) { passOn(rest); return; }
         if (isPath(hit.tok) || GIT_RX.test(hit.tok)) { kind = 'local'; fromPath(hit.tok); }
+        else if (PASS[b] && hit.at != null) passOn(rest.slice(hit.at + 1));
         else if (WRAPPERS[b] && hit.at != null) {
           ids.push(b);
           var inner = rest.slice(hit.at + 1).filter(function (a) { return a !== 'run' && a !== '--stdio' && a !== '--'; });
@@ -134,6 +150,8 @@
         else if (looksLikeName(b)) ids.push(b);
       } else if (cmd === 'docker' || cmd === 'podman' || cmd === 'nerdctl') {
         kind = 'image';
+        if (rest[0] === 'exec' || rest[0] === 'compose') { kind = 'local'; return; }   // a container the user already runs
+        if (rest[0] === 'mcp') { kind = 'other'; return; }                               // a gateway to servers chosen elsewhere
         i = rest.indexOf('run');
         hit = firstPlain(i >= 0 ? rest.slice(i + 1) : rest);
         if (hit && looksLikeName(bare(hit.tok))) ids.push(bare(hit.tok));
@@ -173,6 +191,8 @@
         if (!cmdline) kind = 'hosted';
       }
     });
+    // A bridge to something on this machine or network has no public identity.
+    if (ids.length && ids.every(function (id) { return WRAPPERS[id]; }) && kind === 'package') kind = 'local';
     ids = ids.filter(function (id) { return !WRAPPERS[id]; }).concat(ids.filter(function (id) { return WRAPPERS[id]; }));
 
     // Words come from the entry's name, its identity and a local script's own folder: never from
@@ -198,8 +218,13 @@
     var readOnly = args.some(function (a) { return /^--?read[-_]?only(=true)?$/i.test(a); }) ||
       Object.keys(env).some(function (key) { return /READ_?ONLY/i.test(key) && yes(env[key]); }) ||
       Object.keys(headers).some(function (key) { return /read-?only/i.test(key) && yes(headers[key]); }) ||
-      /\/readonly(\/|$|\?)/i.test(str(spec.url) || str(spec.serverUrl) || str(spec.httpUrl));
-    return { ids: ids, words: Object.keys(words), kind: kind, readOnly: readOnly };
+      /\/readonly(\/|$|\?)|[?&]read[-_]?only=(true|1)(&|$)/i.test(str(spec.url) || str(spec.serverUrl) || str(spec.httpUrl)) ||
+      args.some(function (a) { return /^https?:\/\/[^?]*\?(.*&)?read[-_]?only=(true|1)(&|$)/i.test(a); });
+    // The registry a package launcher pulls from, and a mode named on the command line: two things that
+    // change what the same name can do.
+    var registry = kind === 'package' ? (/(^|\s)(uvx|pipx)(\s|$)/.test(argv.map(base).join(' ')) ? 'pypi' : 'npm') : null;
+    var ctxAt = args.indexOf('--context'), mode = ctxAt >= 0 && /^[a-z][a-z-]{0,30}$/.test(str(args[ctxAt + 1])) ? args[ctxAt + 1] : null;
+    return { ids: ids, words: Object.keys(words), kind: kind, readOnly: readOnly, registry: registry, mode: mode };
   }
 
   function off(spec) {
@@ -225,7 +250,7 @@
         : (Object.prototype.hasOwnProperty.call(aliases, k) ? aliases[k] : null);
     }
     for (i = 0; i < ident.ids.length; i++) {
-      key = lookup(ident.ids[i]) || lookup(ident.ids[i].replace(/_/g, '-'));
+      key = (ident.registry && lookup(ident.registry + ':' + ident.ids[i])) || lookup(ident.ids[i]) || lookup(ident.ids[i].replace(/_/g, '-'));
       if (key) return { basis: 'listed', key: key, label: servers[key].label || key, roles: servers[key].roles || {} };
     }
     // Next, roles read automatically from the package's own published description (kept with the quote).
@@ -259,7 +284,9 @@
       var r = rolesFor(ident, table);
       var roles = {};
       ROLES.forEach(function (role) { if (r.roles[role]) roles[role] = r.roles[role]; });
-      var readOnly = ident.readOnly && r.basis === 'listed' && closes.indexOf(r.key) >= 0 && roles.way_out && roles.way_out[0] === 'strong';
+      var modes = (table.mode_closes || {})[r.key] || [];
+      var readOnly = r.basis === 'listed' && roles.way_out && roles.way_out[0] === 'strong' &&
+        ((ident.readOnly && closes.indexOf(r.key) >= 0) || (ident.mode && modes.indexOf(ident.mode) >= 0));
       if (readOnly) roles.way_out = ['weak', 'set to read-only in this config'];
       return { n: n, name: it[0], kind: ident.kind, basis: r.basis, label: r.label, key: r.key, roles: roles, matched: r.matched || [], readOnly: !!readOnly };
     });

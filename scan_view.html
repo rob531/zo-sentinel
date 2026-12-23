@@ -128,7 +128,7 @@ function axisChips(axes){
 }
 function vulnRows(r){
   if(r.vulns_status==='disabled') return '<div class="prov unknown">vulnerability surface disabled for this query</div>';
-  if(!r.vulns||!r.vulns.length) return '<div class="prov" style="color:var(--low)">✓ no known advisories linked</div>';
+  if(!r.vulns||!r.vulns.length) return '<div class="prov">No advisories linked to this server in our data. That is not a finding that it is safe.</div>';
   return r.vulns.map(v=>'<div class="vuln"><a href="'+esc(v.source_url)+'" target="_blank" rel="noopener">'+esc(v.id)+'</a> '+
     '<b style="color:var(--hi)">'+esc(v.severity)+'</b> — '+esc((v.summary||'').slice(0,140))+
     '<div class="prov">source: '+esc(v.source_url)+' · fetched '+esc((v.fetched_at||'').slice(0,10))+

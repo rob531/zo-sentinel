@@ -32,6 +32,7 @@ def day(tmp_path, monkeypatch):
             return {"ok": True, "to_insert": n, "left_for_later": left, "held_back": {"no_repository": 9, "endpoint_held": 1}}
 
         monkeypatch.setattr(d, "tool", tool)
+        monkeypatch.setattr(d, "link", lambda: None)
         monkeypatch.setattr(d, "clear", lambda: clear)
         return d.main(), len(writes)
     run.mod = d
@@ -63,3 +64,11 @@ def test_real_errors_exit_1(day):
 
 def test_self_test(day):
     assert day.mod.self_test() == 0
+
+
+def test_a_failed_link_check_does_not_fail_the_day(day, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("no gh")
+    monkeypatch.setattr(day.mod.subprocess, "run", boom)
+    day.mod.link()
+    assert "links: FAILED" in pathlib.Path(day.mod.H, "daily.log").read_text()

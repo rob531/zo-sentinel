@@ -95,8 +95,14 @@ the entries that are a new server under `tools/canonical/identity_rules.py`. It 
 independent path into `mcp_server_registry`: it does not use the jsonl files above. It reports
 only, unless `--apply` is given. Each run's rows carry a `harvest_run` id, so one run can be undone.
 
-Entries that name no repository (only an endpoint or a package) are counted as `held_back` and not
-inserted: nothing ties them to the same server's GitHub row yet, so they could show up twice.
+Entries that name no repository (only an endpoint or a package) could show one server twice, because
+nothing ties them to its GitHub row. `registry_repo_links.py` looks for that repository among those in
+the register and accepts one only on proof from its own files, npm or PyPI. The import then adds an
+entry only if it was checked and no repository was found. The rest are counted under `held_back`.
+A third party's repository can name a vendor's official endpoint, so a link is reason enough not to
+add a row, but `endpoint` evidence alone is not reason enough to merge rows that are already served.
+
+`official_registry_daily.py` runs the fetch, the link check and the import once a day.
 
 ```bash
 python harvest/official_registry_import.py --dsn-file <dsn>            # report

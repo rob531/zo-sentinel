@@ -2,6 +2,7 @@
 
 Reads the full public list once, then adds servers we do not hold, newest first, in batches of up to
 5,000 (at most 3 a day, so the backlog clears over several days and later days add only what is new).
+Entries that name no repository are first checked by registry_repo_links.py; unchecked ones are not added.
 Each batch waits until every earlier row has an identity AND the latest hourly ZoIdentitySync pass is clean
 (ran, ok, under 2 h old). If that does not come within 4 h it logs PAUSED and stops for the day.
 Stop it: create OFF in OFFICIAL_REGISTRY_HOME. Undo a batch: the run_id in status.jsonl is metadata harvest_run.
@@ -15,6 +16,7 @@ START = datetime(2026, 12, 29, 19, 0, tzinfo=timezone.utc)
 SYNC_LOG = r"D:\zo\runs\identity\logs\hourly.log"
 DSN = r"D:\zo\runs\rescore_20260703\_dsn.txt"
 LIST, OFF = os.path.join(H, "list_latest.jsonl"), os.path.join(H, "OFF")
+LINKS = os.path.join(H, "repo_links.jsonl")
 BATCH, PER_DAY, WAIT_TRIES = 5000, 3, 16                         # 16 x 15 min = up to 4 h for the hourly job
 DRY = "--dry-run" in sys.argv
 
@@ -29,6 +31,14 @@ def tool(*a):
                         "--status-out", os.path.join(H, "status.jsonl"), *a], capture_output=True, text=True, timeout=3600)
     j = json.loads([l for l in p.stdout.splitlines() if l.startswith("{")][-1])
     log(json.dumps(j)); return j
+
+def link():
+    """Look for the repositories of entries that name none. Never fails the run."""
+    try:
+        p = subprocess.run([sys.executable, os.path.join(APP, "harvest", "registry_repo_links.py"), "--from", LIST,
+                            "--links", LINKS, "--dsn-file", DSN], capture_output=True, text=True, timeout=5400)
+        log("links: " + ((p.stdout.strip().splitlines() or [""])[-1] if p.returncode == 0 else "FAILED " + p.stderr[-300:]))
+    except Exception as e: log("links: FAILED %r" % e)
 
 def waiting():
     sys.path[:0] = [os.path.join(APP, "harvest"), os.path.join(APP, "tools", "canonical")]
@@ -77,7 +87,8 @@ def main():
     if not DRY and datetime.now(timezone.utc) < START: log("before %s; nothing done" % START.isoformat()); return 0
     if not tool("--fetch", LIST + ".new")["ok"]: return 1
     os.replace(LIST + ".new", LIST)
-    load = ("--from", LIST, "--backlog", "--max-new", str(BATCH))
+    link()                                                       # a failure only means those entries stay held back
+    load = ("--from", LIST, "--links", LINKS, "--backlog", "--max-new", str(BATCH))
     for _ in range(1 if DRY else PER_DAY):
         if os.path.exists(OFF): log("OFF file present; stopping"); return 0
         j = tool(*load)                                          # report only

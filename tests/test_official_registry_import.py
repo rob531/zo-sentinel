@@ -119,22 +119,23 @@ def test_short_list_exits_red_and_says_why(tmp_path, capsys):
     assert "ShortList" in (tmp_path / "s.jsonl").read_text()
 
 
-def kept(entries, remotes=()):
-    new, _ = ori.choose_new([r for r in map(ori.to_row, entries) if r], [])
-    got, why = ori.hold_back(new, remotes)
-    return sorted(r["name"] for r in got), why
+def kept(entries, remotes=(), links=None):
+    rows = [r for r in map(ori.to_row, entries) if r]
+    new, _ = ori.choose_new(rows, [])
+    got, why = ori.hold_back(new, remotes, rows, {ori.server_id(n): {"status": s} for n, s in (links or {}).items()})
+    return sorted(r["name"] for r in got), {k: v for k, v in why.items() if v}
 
 
 def test_entries_that_name_no_repository_are_held_back():
     got, why = kept([entry("com.acme/hosted", remote="https://tools.acme.io/mcp"), entry("b/pkg", npm="b-weather-mcp"),
                      entry("io.github.acme/bare"), entry("c/repo", repo="https://github.com/c/repo")])
-    assert got == ["c/repo"] and why == {"no_repository": 3, "endpoint_held": 0}
+    assert got == ["c/repo"] and why == {"no_repository": 3}
 
 
 def test_repo_entry_whose_endpoint_is_already_held_is_held_back():
     r = entry("io.github.acme/b", repo="https://github.com/acme/b", remote="https://tools.acme.io/mcp/")
     assert kept([r])[0] == ["io.github.acme/b"]
-    assert kept([r], ["https://TOOLS.acme.io/mcp"]) == ([], {"no_repository": 0, "endpoint_held": 1})
+    assert kept([r], ["https://TOOLS.acme.io/mcp"]) == ([], {"endpoint_held": 1})
     assert kept([r], ["https://tools.acme.io/mcp?tools=a"])[0] == ["io.github.acme/b"]
 
 
@@ -144,3 +145,13 @@ def test_template_endpoints_and_forks_are_not_held_back():
     # A foreign-scope package names its repository; the identity rules already keep it apart.
     fork = entry("io.github.me/f", repo="https://github.com/orig/f", npm="@me/f-mcp")
     assert kept([fork])[0] == ["io.github.me/f"]
+
+
+def test_checked_entries_are_added_only_when_no_repository_was_found():
+    es = [entry("com.acme/a", remote="https://a.acme.io/mcp"), entry("com.acme/b", remote="https://b.acme.io/mcp"),
+          entry("com.acme/c", remote="https://c.acme.io/mcp")]
+    assert kept(es, links={"com.acme/a": "none", "com.acme/b": "linked"}) \
+        == (["com.acme/a"], {"no_repository": 1, "repo_linked": 1})
+    # Checked or not, an endpoint that a listed repository entry also names is that server.
+    twin = entry("io.github.acme/a", repo="https://github.com/acme/a", remote="https://a.acme.io/mcp")
+    assert kept([es[0], twin], links={"com.acme/a": "none"}) == (["io.github.acme/a"], {"endpoint_held": 1})

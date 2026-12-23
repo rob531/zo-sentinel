@@ -46,7 +46,7 @@ def test_insert_is_unassessed_idempotent_and_undoable(tmp_path):
         assert p.returncode == 0, p.stdout + p.stderr
         return json.loads(p.stdout.splitlines()[-1])
     report = run()
-    assert report["new"] == 2 and report["held_back"] == {"no_repository": 1, "endpoint_held": 1}
+    assert report["new"] == 2 and report["held_back"] == {"no_repository": 1, "repo_linked": 0, "endpoint_held": 1}
     cur.execute("SELECT count(*) FROM mcp_server_registry")
     assert cur.fetchone()[0] == 2                                     # report only: nothing written
     first = run("--apply")

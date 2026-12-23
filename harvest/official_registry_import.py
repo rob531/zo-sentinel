@@ -11,12 +11,14 @@ and every stored listing that share a base key), because two entries in one repo
 two servers only when seen together.
 
 What it holds back (counted, never inserted, see hold_back()):
-  no_repository  the entry names no repository, only an endpoint, a package or nothing.
-                 The same server's GitHub row then has a different base key, so the
-                 identity rules cannot see that both are one server and it would show
-                 two ratings. Held until such entries can be linked to a repository.
-  endpoint_held  it names a repository we do not hold, but its endpoint belongs to a
-                 stored listing: a renamed or second repository of one server.
+  no_repository  the entry names no repository, only an endpoint, a package or nothing,
+                 and has not been checked by registry_repo_links.py (--links). The same
+                 server's GitHub row then has a different base key, so the identity rules
+                 cannot see that both are one server and it would show two ratings.
+  repo_linked    it was checked, and belongs to a repository we hold or list.
+  endpoint_held  its endpoint belongs to a stored listing, or (when it names no
+                 repository) to a listed entry that does.
+An entry that was checked and belongs to no known repository is added.
 
 Rows are inserted 'unassessed' with ON CONFLICT DO NOTHING. Nothing is updated or
 deleted. Undo one run: DELETE ... WHERE metadata::jsonb->>'harvest_run' = '<run id>'.
@@ -175,16 +177,22 @@ def norm_remote(u):
     return None if "{" in s or "<" in s or re.match(r"(example\.|localhost|127\.|0\.0\.0\.0)", s) else s
 
 
-def hold_back(new, held_remotes=()):
-    """(rows safe to add, counts by reason)."""
-    known = {norm_remote(u) for u in held_remotes} - {None}
-    keep, why = [], {"no_repository": 0, "endpoint_held": 0}
+def hold_back(new, held_remotes=(), rows=(), links=None):
+    """(rows safe to add, counts by reason). rows: every active entry. links: load_links()."""
+    links = links or {}
+    held = {norm_remote(u) for u in held_remotes} - {None}
+    listed = {norm_remote(u) for r in rows if listing(r).repo for u in r["meta"]["remotes"]} - {None}
+    keep, why = [], {"no_repository": 0, "repo_linked": 0, "endpoint_held": 0}
     for r in new:
-        item = listing(r)
-        if not (item.repo or item.claimed_repo):
-            why["no_repository"] += 1
-        elif known & {norm_remote(u) for u in r["meta"]["remotes"]}:
+        item, mine = listing(r), {norm_remote(u) for u in r["meta"]["remotes"]}
+        bare = not (item.repo or item.claimed_repo)
+        status = (links.get(r["server_id"]) or {}).get("status")
+        if bare and status == "linked":
+            why["repo_linked"] += 1
+        elif mine & held or (bare and mine & listed):
             why["endpoint_held"] += 1
+        elif bare and status != "none":
+            why["no_repository"] += 1
         else:
             keep.append(r)
     return keep, why
@@ -269,6 +277,7 @@ def main(argv=None):
     ap.add_argument("--backlog", action="store_true")
     ap.add_argument("--max-new", type=int)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--links", help="file written by registry_repo_links.py")
     ap.add_argument("--dsn-file")
     ap.add_argument("--status-out")
     a = ap.parse_args(argv)
@@ -305,7 +314,8 @@ def main(argv=None):
         new, counts = choose_new(rows, stored)
         known = held_remotes(con)
         con.rollback()
-        new, why = hold_back(new, known)
+        from registry_repo_links import load_links
+        new, why = hold_back(new, known, rows, load_links(a.links))
         counts.update(new=len(new), held_back=why)
         batch, due = pick(new, None if a.backlog else a.days, max_new, now)
         out.update(counts, due=due, to_insert=len(batch), left_for_later=due - len(batch))

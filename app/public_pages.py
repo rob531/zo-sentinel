@@ -239,6 +239,53 @@ def _limited(request: Request) -> Optional[Response]:
                              headers={"Retry-After": "60"})
 
 
+# Per-network limit for server pages. OFF unless PUBLIC_NET_LIMIT_PER_MIN is a positive number.
+# The per-client limit above cannot see a scrape that spreads over many addresses of one
+# network, and every server page costs several database queries. This one counts a whole
+# network (/24 for IPv4, /48 for IPv6) per worker process, so the true ceiling is this number
+# times the number of workers. Search engines are exempt. With the number set and
+# PUBLIC_NET_LIMIT_ENFORCE unset it only counts what it would have refused (traffic "note"),
+# so the effect can be read before anything is refused. Networks are held in memory only.
+NET_LIMITER = _RateLimiter()
+
+
+def _network(addr: str) -> str:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr.strip())
+    except ValueError:
+        return "?"
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ipaddress.ip_network(f"{ip}/{24 if ip.version == 4 else 48}", strict=False))
+
+
+def _net_limited(request: Request) -> Optional[Response]:
+    import os
+    try:
+        limit = int(os.environ.get("PUBLIC_NET_LIMIT_PER_MIN", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        return None
+    try:
+        from .traffic import COUNTER, classify
+        if classify(request.headers.get("user-agent")) == "search":
+            return None
+        NET_LIMITER.limit = limit
+        if NET_LIMITER.allow(_network(_client(request))):
+            return None
+        enforce = os.environ.get("PUBLIC_NET_LIMIT_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
+        COUNTER.record_note("netlimit_refused" if enforce else "netlimit_would")
+        if not enforce:
+            return None
+    except Exception:  # noqa: BLE001 -- a limiter fault must never refuse a reader
+        log.debug("network limit check failed", exc_info=True)
+        return None
+    return PlainTextResponse("Too many requests from this network. Please slow down.",
+                             status_code=429, headers={"Retry-After": "60"})
+
+
 # --------------------------------------------------------------------------- data
 def load_public_view(db, server_id: str) -> Optional[dict]:
     """Everything a public page may show, or None if the server is unknown."""
@@ -392,7 +439,7 @@ def _stated_purpose_html(view: dict) -> str:
         return ""
     return (f'<p class="note"><b>{_esc(sp["label"])}.</b> Its {_esc(sp["quoted_from"])} says: '
             f'&ldquo;{_esc(sp["quote"])}&rdquo;. {_esc(sp["note"])} '
-            f'<a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">Dispute this line</a>.</p>')
+            f'<a href="/dispute#server_id={_esc(view["server_id"])}" rel="nofollow">Dispute this line</a>.</p>')
 
 
 def _compromised_versions_html(view: dict) -> str:
@@ -543,9 +590,9 @@ def render_page(view: dict) -> str:
 {desc}
 {_also_listed_html(view)}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
-<p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}" rel="nofollow">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
+<p class="note">Maintain this server, or think this is wrong? <a href="/dispute#server_id={_esc(sid)}" rel="nofollow">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
 {wag_readiness_line()}
-<p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg">Badge</a></p>
+<p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg" rel="nofollow">Badge</a></p>
 </main>
 <div id="ack" role="dialog" aria-modal="true" aria-labelledby="ackt"><div class="box">
 <h2 id="ackt" style="margin-top:0;font-size:var(--fs-h2)">Before your first lookup</h2>
@@ -634,6 +681,8 @@ def _arm_timeout(db, ms: int) -> None:
 @router.get("/s/{server_id:path}", response_class=HTMLResponse, include_in_schema=False)
 def server_page(server_id: str, request: Request):
     if (r := _limited(request)) is not None:
+        return r
+    if (r := _net_limited(request)) is not None:
         return r
     if not _SAFE_ID.match(server_id):
         return HTMLResponse(render_not_found(server_id), status_code=404)
@@ -737,8 +786,9 @@ def badge(server_id: str, request: Request):
                 view = load_public_view(db, canonical_of(db, sid))
         except Exception:  # noqa: BLE001 -- a badge must always render
             log.debug("badge lookup failed", exc_info=True)
+    # noindex keeps badge files out of search results; it does not stop a page showing one.
     return Response(render_badge(view), media_type="image/svg+xml",
-                    headers={"Cache-Control": "public, max-age=3600"})
+                    headers={"Cache-Control": "public, max-age=3600", "X-Robots-Tag": "noindex"})
 
 
 _USAGE: dict = {"at": 0.0, "days": None, "value": None}
@@ -772,11 +822,17 @@ def robots():
     # keeps bare /dispute crawlable: RFC 9309 prefix matching and urllib.robotparser both
     # match it on the query variants only. Bare "/dispute?" would not do that, because
     # robotparser drops the empty query and would then disallow /dispute itself.
+    # Server pages now link the form as /dispute#server_id=<id>, which is one URL to a crawler;
+    # the query rule stays for links already out there.
+    # /badge/ is disallowed because crawlers following the badge link on every server page
+    # made nearly all badge requests. A page that shows a badge is not a crawler and does not
+    # read robots.txt, so embeds are unaffected.
     # Disallow lines come first. RFC 9309 parsers take the longest match, so order does
     # not matter to them. First-match parsers (urllib.robotparser and many small crawlers)
     # stopped at a leading "Allow: /", and so ignored every rule below it.
     body = ("User-agent: *\nDisallow: /api/\nDisallow: /app\nDisallow: /admin\n"
-            "Disallow: /webhooks/\nDisallow: /dispute?server_id=\nAllow: /s/\nAllow: /\n"
+            "Disallow: /webhooks/\nDisallow: /dispute?server_id=\nDisallow: /badge/\n"
+            "Allow: /s/\nAllow: /\n"
             f"Sitemap: {o}/sitemap.xml\n")
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 

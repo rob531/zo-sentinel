@@ -15,11 +15,12 @@ from collections import Counter, defaultdict
 
 def summarise(rows):
     days = defaultdict(lambda: {"by": Counter(), "ref": Counter(), "host": Counter(), "funnel": Counter(),
-                                "embed": Counter(), "mcp": Counter(), "badge_ids": set()})
+                                "embed": Counter(), "mcp": Counter(), "funnel_bot": Counter(),
+                                "note": Counter(), "badge_ids": set()})
     for key, value in rows:
         v = value if isinstance(value, dict) else json.loads(value)
         d = days[v.get("day") or key.split(":")[1]]
-        for f in ("by", "ref", "host", "funnel", "embed", "mcp"):
+        for f in ("by", "ref", "host", "funnel", "embed", "mcp", "funnel_bot", "note"):
             d[f].update(v.get(f) or {})
         d["badge_ids"].update(v.get("badge_ids") or [])
     out = {}
@@ -30,7 +31,8 @@ def summarise(rows):
         human_ok = sum(n for k, n in d["by"].items()
                        if k.startswith("human|") and k.endswith("|2xx") and "|/static|" not in k)
         out[day] = {"by_class": dict(cls), "human_pages_2xx": human_ok,
-                    "funnel": dict(d["funnel"]), "top_referrers": d["ref"].most_common(10),
+                    "funnel": dict(d["funnel"]), "funnel_bot": dict(d["funnel_bot"]),
+                    "notes": dict(d["note"]), "top_referrers": d["ref"].most_common(10),
                     "hosts": dict(d["host"]),
                     "badge_embedders": dict(d["embed"]), "badge_ids": sorted(d["badge_ids"]),
                     "mcp": dict(d["mcp"])}

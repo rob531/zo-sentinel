@@ -336,7 +336,22 @@ def _count(kind: str, name) -> None:
         log.debug("mcp usage count failed", exc_info=True)
 
 
-def handle(msg: Any) -> Optional[dict]:
+def call_source(request: Request) -> str:
+    """Where a call came from, for the take-up counts only: "own" (one of our scheduled checks,
+    which name themselves in the User-Agent), "space" (a visitor using our lookup page on
+    Hugging Face), "browser" (another web page) or "client" (software calling the endpoint)."""
+    from .traffic import is_own
+    h = request.headers
+    if is_own(h.get("user-agent")):
+        return "own"
+    origin = h.get("origin") or ""
+    # Our lookup page on Hugging Face calls from its own server and names itself.
+    if PUBLIC_MCP_ORIGIN_RE.fullmatch(origin) or "assaymark-space" in (h.get("user-agent") or "").lower():
+        return "space"
+    return "browser" if origin else "client"
+
+
+def handle(msg: Any, source: str = "client") -> Optional[dict]:
     """One JSON-RPC message in, one response out (None for notifications)."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _rpc_error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
@@ -346,8 +361,9 @@ def handle(msg: Any) -> Optional[dict]:
     if method == "initialize":
         asked = params.get("protocolVersion")
         ver = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
-        _count("client", (params.get("clientInfo") or {}).get("name")
-               if isinstance(params.get("clientInfo"), dict) else None)
+        if source != "own":
+            _count("client", (params.get("clientInfo") or {}).get("name")
+                   if isinstance(params.get("clientInfo"), dict) else None)
         return _rpc_result(mid, {
             "protocolVersion": ver,
             "capabilities": {"tools": {"listChanged": False}},
@@ -364,7 +380,11 @@ def handle(msg: Any) -> Optional[dict]:
         args = params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS} or not isinstance(args, dict):
             return _rpc_error(mid, -32602, f"Unknown tool or bad arguments: {name}")
-        _count("tool", name)
+        if source == "own":
+            _count("own", name)
+        else:
+            _count("tool", name)
+            _count("src", source)
         try:
             return _rpc_result(mid, call_tool(name, args))
         except Exception:  # noqa: BLE001 -- a tool failure is a tool result, not a 500
@@ -381,6 +401,7 @@ async def mcp_post(request: Request):
         body = json.loads(await request.body() or b"null")
     except ValueError:
         return JSONResponse(_rpc_error(None, -32700, "Parse error"), status_code=400)
+    source = call_source(request)
     if isinstance(body, list):  # batch (2025-03-26)
         msgs = body[:20]
         calls = sum(1 for m in msgs if isinstance(m, dict) and m.get("method") == "tools/call")
@@ -393,9 +414,9 @@ async def mcp_post(request: Request):
                 return PlainTextResponse("Too many requests. Please slow down.", status_code=429,
                                          headers={"Retry-After": "60"})
         # DB work runs off the event loop so a slow lookup never stalls the worker.
-        out = [x for x in await run_in_threadpool(lambda: [handle(m) for m in msgs]) if x is not None]
+        out = [x for x in await run_in_threadpool(lambda: [handle(m, source) for m in msgs]) if x is not None]
         return JSONResponse(out) if out else Response(status_code=202)
-    res = await run_in_threadpool(handle, body)
+    res = await run_in_threadpool(handle, body, source)
     if res is None:
         return Response(status_code=202)
     return JSONResponse(res)

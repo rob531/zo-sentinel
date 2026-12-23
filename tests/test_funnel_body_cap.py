@@ -18,7 +18,9 @@ app = _m.app
 # getattr: so origin/main (no constant) fails on BEHAVIOUR, not on import.
 _FUNNEL_MAX = getattr(_m, "_FUNNEL_MAX", 1024)
 
-c = TestClient(app)
+# Real beacons come from browsers; one from software that names itself is filed under
+# funnel_bot (app/traffic.py), so the client here sends a browser user agent.
+c = TestClient(app, headers={"user-agent": "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120 Safari/537.36"})
 
 
 def _count():

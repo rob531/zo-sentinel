@@ -32,7 +32,7 @@ def test_line_shows_with_source_escaped_quote_and_dispute_link():
     h = P.render_page(_view())
     line = re.search(r'<p class="note"><b>Describes itself.*?</p>', h).group(0)
     assert "Its description says" in line and "penetration testing &lt;tools&gt;" in line
-    assert "does not change the rating" in line and "/dispute?server_id=abc123" in line
+    assert "does not change the rating" in line and "/dispute#server_id=abc123" in line
 
 
 @pytest.mark.parametrize("change", [{"server_id": "other"}, {"description": "Reads files."}, {"description": None}])

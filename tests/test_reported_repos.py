@@ -97,7 +97,7 @@ def test_every_surface_shows_critical_with_the_dated_report(db, monkeypatch, unr
     assert "CRITICAL · Named in a public security report" in page
     assert "report of 4 December 2026" in page and T.STEPSECURITY_MIOU["url"] in page
     assert "was Medium." in page and "<td>Overall<" not in page and "model certainty 0" not in page
-    assert P.DISCLAIMER.split(",")[0] in page and "/dispute?server_id=" in page and 'content="noindex' in page
+    assert P.DISCLAIMER.split(",")[0] in page and "/dispute#server_id=" in page and 'content="noindex' in page
     p = M.assessment_payload(view)
     text = M._assessment_text(p)
     assert p["tier"] == "CRITICAL" and p["report"]["date"] == "2026-12-04" and p["report"]["url"] in text

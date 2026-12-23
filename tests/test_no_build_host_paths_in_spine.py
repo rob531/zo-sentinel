@@ -80,8 +80,11 @@ def test_no_spine_module_reads_build_host_paths():
         if f is None:
             unresolved.append(m["import_path"])
             continue
-        for line, value in build_host_constants(f.read_text(encoding="utf-8", errors="replace")):
-            offenders.append("%s:%d %r" % (f.relative_to(ROOT).as_posix(), line, value[:80]))
+        # An SOA service keeps its I/O in sibling modules (logic.py, contract.py): scan its whole dir.
+        files = sorted(f.parent.glob("*.py")) if f.parent.parent == ROOT / "services" / "active" else [f]
+        for g in files:
+            for line, value in build_host_constants(g.read_text(encoding="utf-8", errors="replace")):
+                offenders.append("%s:%d %r" % (g.relative_to(ROOT).as_posix(), line, value[:80]))
     assert len(unresolved) < len(mounts) / 2, "too few mounted modules resolvable: %s" % unresolved[:5]
     assert not offenders, "spine-mounted modules read build-host paths (absent on Fly):\n" + "\n".join(offenders)
 

@@ -115,7 +115,7 @@ def derive(text: str) -> dict:
 def main(folder: str, ids_path: str, out_path: str) -> None:
     out = {}
     for ident in json.loads(Path(ids_path).read_text(encoding="utf-8")):
-        f = Path(folder) / (hashlib.sha1(ident.encode()).hexdigest()[:16] + ".txt")
+        f = Path(folder) / (hashlib.sha1(ident.encode(), usedforsecurity=False).hexdigest()[:16] + ".txt")
         if not f.is_file():
             continue
         source, _, text = f.read_text(encoding="utf-8", errors="replace").partition("\n")

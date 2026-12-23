@@ -46,7 +46,9 @@ Rule for ratings (tier_floor), OFF unless VERSION_AWARE_RATING=1 and not wired t
   * A named PAST version never raises a rating. It is shown as a dated, attributed fact.
   * Only a MALICIOUS advisory on the CURRENT release, or a package WITHDRAWN and confirmed
     malicious, sets a floor of CRITICAL.
-  * The floor ends only on a positive clean read, COOL_OFF_DAYS after the clean release appeared.
+  * The floor ends only after COOL_OFF_DAYS of clean reads of the same release, counted from the
+    day we first read it clean (never from the release's own date, which a publisher can choose by
+    pointing "latest" at an old release), and never while a named version can still be installed.
     UNKNOWN (a failed fetch, an unreadable record) never ends a floor and never starts one.
   * A vulnerability never sets a floor. It is a dated fact with the fixed version, if there is one.
   * NONE_KNOWN is never shown as reassurance.
@@ -268,11 +270,42 @@ def _best(hits: Iterable) -> Any:
 # ---------------------------------------------------------------------------------------------
 # The two questions
 # ---------------------------------------------------------------------------------------------
-def check_version(ecosystem: str, package: str, version: str, advisories: Sequence[Mapping]) -> dict:
-    """What the advisories say about one pinned version. For a lookup that names a version."""
+def clean_query(ecosystem: str, version: Any) -> Optional[str]:
+    """The version a person typed, as the registry spells it, or None when it is not one version
+    (a range, a tag, a typo). npm reads "v2.4.11" and "=2.4.11" as 2.4.11."""
+    if not isinstance(version, str):
+        return None
+    v = version.strip()
+    if _eco(ecosystem) == "npm":
+        v = re.sub(r"^[=v]+", "", v)
+    return v if parse_version(ecosystem, v) is not None else None
+
+
+def check_version(ecosystem: str, package: str, version: str, advisories: Sequence[Mapping],
+                  ever_published: Optional[Iterable[str]] = None) -> dict:
+    """What the advisories say about one pinned version. For a lookup that names a version.
+
+    answer is one of
+      named                a record names it, exactly or by a range with a chosen boundary
+      whole_package_claim  a malicious record covers the package without naming this version
+      cannot_tell          a record could not be evaluated, or the package's first release is named
+                           and this later one is not (the publisher is the suspect)
+      not_named            the registry records this version and no record names it. Not a finding.
+      no_such_version      ever_published was given and does not hold it
+      not_a_version        a range, a tag or a typo
+    ever_published (every version the registry remembers) is what makes not_named safe to show:
+    without it a version that never existed reads not_named too, so pass it for anything public."""
+    base = {"ecosystem": ecosystem, "package": package, "version": version, "advisories": [],
+            "whole_package_advisories": [], "could_not_evaluate": [], "malicious": False,
+            "withdrawn_advisories": [a.get("id") for a in advisories
+                                     if a.get("withdrawn") and _entries(a, ecosystem, package)]}
+    asked = clean_query(ecosystem, version)
+    if asked is None:
+        return {**base, "answer": "not_a_version"}
+    ever = list(ever_published) if ever_published is not None else None
     named, whole, unsure = [], [], []
     for adv in advisories:
-        hit = affects(adv, ecosystem, package, version)
+        hit = affects(adv, ecosystem, package, asked)
         rec = {"id": adv.get("id"), "kind": advisory_kind(adv),
                "published": (adv.get("published") or "")[:10] or None}
         if hit is True:
@@ -281,17 +314,35 @@ def check_version(ecosystem: str, package: str, version: str, advisories: Sequen
             whole.append(rec)
         elif hit is None:
             unsure.append(adv.get("id"))
+    base.update(version=asked, advisories=named, whole_package_advisories=whole, could_not_evaluate=unsure,
+                malicious=any(a["kind"] == MALICIOUS for a in named))
     if named:
-        answer = "named"
+        answer = "named"            # a record's word stands even for a version the registry has forgotten
+    elif ever is not None and not any(same_version(ecosystem, asked, v) for v in ever):
+        answer = "no_such_version"
     elif whole:
-        answer = "whole_package_claim"      # a record covers the package without naming this version
+        answer = "whole_package_claim"
     elif unsure:
         answer = "cannot_tell"
+    elif _first_release_named(ecosystem, package, ever or [], advisories):
+        answer = "cannot_tell"
+        base["reason"] = "first_release_named"
     else:
         answer = "not_named"
-    return {"ecosystem": ecosystem, "package": package, "version": version, "answer": answer,
-            "advisories": named, "whole_package_advisories": whole, "could_not_evaluate": unsure,
-            "malicious": any(a["kind"] == MALICIOUS for a in named)}
+    return {**base, "answer": answer}
+
+
+def _first_release_named(ecosystem: str, package: str, ever: Iterable[str], advisories: Sequence[Mapping]) -> bool:
+    """The earliest version anyone knows of, from the registry or from a record, is named by a
+    malicious record. A record's own versions count: PyPI forgets a release once it is deleted."""
+    mal = [a for a in advisories if not a.get("withdrawn") and advisory_kind(a) == MALICIOUS
+           and _entries(a, ecosystem, package)]
+    ever = list(ever)
+    if not ever:
+        return False                                        # no registry history: nothing to place it in
+    known = ever + [v for a in mal for v in _shape(a, ecosystem, package)["explicit"]]
+    ordered = [v for v in _sorted(ecosystem, known) if parse_version(ecosystem, v) is not None]
+    return bool(ordered) and any(affects(a, ecosystem, package, ordered[0]) is True for a in mal)
 
 
 def listing_status(ecosystem: str, package: str, latest: Optional[str],
@@ -363,9 +414,7 @@ def listing_status(ecosystem: str, package: str, latest: Optional[str],
     elif hit is None:
         out["state"], out["reason"] = UNKNOWN, "could_not_evaluate"
     else:
-        ordered = [v for v in _sorted(ecosystem, ever) if parse_version(ecosystem, v) is not None]
-        first = ordered[0] if ordered else None
-        if first and any(affects(a, ecosystem, package, first) is True for a, _ in mal):
+        if _first_release_named(ecosystem, package, ever, live):
             out["state"], out["reason"] = UNKNOWN, "first_release_named"
         else:
             out["state"] = PAST_ONLY
@@ -376,9 +425,10 @@ def tier_floor(status: Mapping, previous: Optional[str] = None, clean_days: Opti
     """The lowest tier this status allows, or None. Always None while the switch is off.
 
     previous    the floor in force before this read (the caller stores it)
-    clean_days  days since the release that reads clean was published
+    clean_days  days for which the caller has read this same current release as clean
     A floor starts only on a confirmed malicious current release. It ends only on a positive
-    clean read that has stood for COOL_OFF_DAYS, or when the advisory itself is withdrawn."""
+    clean read that has stood for COOL_OFF_DAYS with no named version left installable, or when
+    the advisory itself is withdrawn."""
     if not enabled():
         return None
     state = status.get("state")
@@ -386,7 +436,8 @@ def tier_floor(status: Mapping, previous: Optional[str] = None, clean_days: Opti
         return FLOOR_TIER
     if state == NONE_KNOWN:
         return None
-    if state == PAST_ONLY and clean_days is not None and clean_days >= COOL_OFF_DAYS:
+    left = any(r.get("still_installable") for r in status.get("advisories") or [] if r.get("kind") == MALICIOUS)
+    if state == PAST_ONLY and not left and clean_days is not None and clean_days >= COOL_OFF_DAYS:
         return None
     return previous
 

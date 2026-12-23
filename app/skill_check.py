@@ -66,6 +66,8 @@ SAYS = {
     "download_and_run+terminal_paste": ("asks you to download a program and run it, and to paste a command "
                                         "into your terminal"),
     "published_report": "is named in a published report",
+    "two_model_reading": ("was read separately by two different models, and each judged that it works "
+                          "against the person who installs it"),
     "raw_ip_fetch": "talks to a bare IP address instead of a named site",
     "security_switch_off": "asks you to switch off a system protection",
     "reverse_shell": "opens a remote shell to another machine",
@@ -84,7 +86,8 @@ SAYS = {
     "private_key_ask": "asks for a wallet key or recovery phrase",
 }
 STOP_PATTERNS = {"hidden_command", "decode_and_run", "archive_with_password", "paste_site_setup",
-                 "raw_ip_to_shell", "download_and_run+terminal_paste", "published_report"}
+                 "raw_ip_to_shell", "download_and_run+terminal_paste", "published_report",
+                 "two_model_reading"}
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._@/\-]{1,160}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -122,6 +125,13 @@ def valid(sheet: dict) -> bool:
                         return False
                 elif not (f.get("file") and f.get("excerpt")):
                     return False
+                elif f["pattern"] == "two_model_reading":
+                    # Two different readers must agree, and the sheet must say why in plain words.
+                    readers = f.get("readers")
+                    if not (isinstance(readers, list) and len({str(r).strip() for r in readers if str(r).strip()}) >= 2):
+                        return False
+                    if not (0 < len(str(f.get("reason") or "").strip()) <= 240):
+                        return False
         if sheet["outcome"] == "nothing_found" and (findings or facts["files_read"] != facts["files"]):
             return False
         if sheet["outcome"] != "incomplete" and facts["files_read"] > facts["files"]:
@@ -157,6 +167,11 @@ def _finding_html(f: dict) -> str:
     if f["pattern"] == "published_report":
         return (f'<li>It {e(SAYS["published_report"])}: <a href="{e(f["report_url"])}" rel="nofollow noopener">'
                 f'{e(f["report_source"])}</a>{" (" + e(f["report_date"]) + ")" if f.get("report_date") else ""}.</li>')
+    if f["pattern"] == "two_model_reading":
+        return (f'<li>It {e(SAYS["two_model_reading"])}. Their reason: {e(str(f["reason"]).strip())} '
+                f'({e(f["file"])})<br><code>{e(_defang(f["excerpt"]))}</code>'
+                f'<br>Read by: {e(", ".join(str(r) for r in f["readers"]))}. '
+                f'A model reading is an opinion about the files, not a test of the skill.</li>')
     where = e(f.get("file") or "")
     if f.get("line"):
         where += f" line {int(f['line'])}"

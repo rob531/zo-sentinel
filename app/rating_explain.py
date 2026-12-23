@@ -88,7 +88,9 @@ def fix_for(axis: str, label: Optional[str]) -> Optional[str]:
 def observed_line(scored_at, own_evidence: Optional[str] = None) -> str:
     """When and from what an axis estimate was read. An axis filled from our own check already
     carries its own "Observed on" sentence (app/axis_evidence.py), so it gets no second date."""
-    if own_evidence and own_evidence.startswith("Observed on "):
+    if own_evidence and own_evidence.startswith(("Observed", "Publisher proved control of")):
+        # Filled by our own check (dated or not) or by a registry proof: saying "read from the
+        # public listing" beside it would contradict the evidence line (found 2026-12-23).
         return ""
     if scored_at is None:
         return "Read from the public listing. The date was not recorded."

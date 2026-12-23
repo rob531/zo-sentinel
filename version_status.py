@@ -38,7 +38,7 @@ Where a literal reading of the feed would be wrong, the answer is UNKNOWN, never
     installed. (For a vulnerability, "from 0, no fix" means what it says and is taken as a hit.)
   * A new release after a bad first release. When the first version ever published is named, the
     publisher is the suspect, and a later release that no advisory names is not shown as clean.
-  * Removal. The registry replacing a package with its security placeholder confirms an advisory.
+  * Removal. The registry replacing a package with its security holding package confirms an advisory.
     A package that has simply vanished does not: its own publisher may have retired it.
 
 Rule for ratings (tier_floor), OFF unless VERSION_AWARE_RATING=1 and not wired to any page yet:
@@ -301,10 +301,10 @@ def listing_status(ecosystem: str, package: str, latest: Optional[str],
     """The state of the release a listing points at today.
 
     latest            the registry's current release (npm dist-tags.latest, PyPI info.version)
-    installable       versions that can be installed today (a registry placeholder is not one)
+    installable       versions that can be installed today (the registry's holding package is not one)
     ever_published    every version the registry remembers publishing, removed ones included
     also_current      other versions people are handed today (other dist-tags)
-    registry_removed  the registry itself replaced the package with its security placeholder
+    registry_removed  the registry itself replaced the package with its security holding package
     """
     installable = list(installable or [])
     ever = list(dict.fromkeys(list(ever_published or []) + installable))
@@ -431,7 +431,7 @@ def page_note(status: Mapping) -> Optional[str]:
                 s += f" It does not cover the current release, {cur}."
         out.append(s)
     if state == WITHDRAWN:
-        out.append(f"{pkg} was replaced by the registry's security placeholder." if status.get("registry_removed")
+        out.append(f"{pkg} was replaced by the registry's security holding package." if status.get("registry_removed")
                    else f"{pkg} can no longer be installed.")
     elif state == UNKNOWN and status.get("reason") == "first_release_named":
         out.append(f"The first release of {pkg} is among those listed, so we do not treat a later release as checked.")

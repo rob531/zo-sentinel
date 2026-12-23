@@ -160,7 +160,7 @@ def test_withdrawn_is_malicious_only_when_confirmed(on):
     born = VS.listing_status("npm", "typo-mcp", None, [], ["1.0.0"], [mal("MAL-5", "typo-mcp", events=[{"introduced": "0"}])])
     every = VS.listing_status("npm", "p", None, [], ["1.0.0", "1.0.1"], [mal("MAL-6", "p", ["1.0.0", "1.0.1"])])
     assert all(s["malicious"] and VS.tier_floor(s) == "CRITICAL" for s in (held, born, every))
-    assert "security placeholder" in VS.page_note(held)
+    assert "security holding package" in VS.page_note(held)
 
 
 def test_a_firm_finding_is_not_undone_by_an_unreadable_one(on):

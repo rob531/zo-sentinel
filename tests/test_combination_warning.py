@@ -171,6 +171,9 @@ def test_a_registry_style_name_is_not_a_github_guess():
 def test_the_page_never_words_an_all_clear():
     page = (REPO / "scan_view.html").read_text(encoding="utf-8")
     body = page[page.index("function comboHtml"):page.index("let comboRun")]
+    # Every quiet state says something, so a blank can never be read against a note as "checked, fine".
+    assert "No combination notice for this config. That is not a finding." in body and ":'';" not in body.split("a.level!=='warning'")[1].split("}")[0]
+    assert 'id="comboStanding"' in page and "No notice is not a finding" in page and "hidden>" in page
     for phrase in ("no chain", "all-clear", "not completed", "Possible chain", "looks fine", "safe"):
         assert phrase.lower() not in body.lower().replace("ever an all-clear", "")
     assert "a.level!=='warning'" in body and "We could not read what" in body

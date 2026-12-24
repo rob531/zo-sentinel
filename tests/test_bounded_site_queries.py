@@ -67,7 +67,8 @@ def test_distribution_matches_row_by_row_banding_without_fetching_rows(factory, 
         assert axes[a]["total_rows"] == len(vs)
         assert axes[a]["band_edges"] == pytest.approx(edges)
         assert axes[a]["band_counts"] == counts
-    assert len(seen) == 2 and all("GROUP BY" in q for q in seen)
+    scans = [q for q in seen if "mcp_llm_axis_scores" in q]  # the default view also peeks its snapshot row
+    assert len(scans) == 2 and all("GROUP BY" in q for q in scans)
 
 
 @pytest.mark.parametrize("n", [0, 51])

@@ -374,20 +374,40 @@ class SharedSnapshot:
         out["computed_at"] = ca.isoformat()
         return out
 
-    def peek(self, db: Session) -> Optional[dict]:
+    def peek(self, db: Session, max_age_seconds: Optional[float] = None) -> Optional[dict]:
         """Read the persisted payload O(1), or None when it has not been
         computed yet. Unlike get(), NEVER raises and NEVER 503s -- for callers
         that FALL BACK to a live compute path on a cold/missing snapshot instead
         of surfacing a warming 503 (keeps a route non-regressive: cold behaves
         exactly as it did before the snapshot existed). Lazy-kicks the refresher
-        so a never-warmed surface starts warming on first peek."""
+        so a never-warmed surface starts warming on first peek.
+
+        With max_age_seconds, a row older than that (or with no usable
+        computed_at) also reads as None, so a caller that falls back to live
+        never serves a snapshot whose refresher has silently stopped."""
         if self._thread is None or not self._thread.is_alive():
             self.start()
         try:
             row = self._read_row(db)
         except Exception:  # noqa: BLE001 -- a best-effort peek must never break its caller
+            try:
+                db.rollback()  # a failed read aborts the transaction the caller's live path needs
+            except Exception:  # noqa: BLE001
+                pass
             return None
-        return row.payload if row is not None else None
+        if row is None:
+            return None
+        if max_age_seconds is not None:
+            from datetime import datetime, timezone
+            ca = row.computed_at
+            if not isinstance(ca, datetime):
+                return None
+            if ca.tzinfo is None:
+                ca = ca.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - ca).total_seconds()
+            if age > max_age_seconds or age < -300:  # a future stamp is not a fresh one
+                return None
+        return row.payload
 
 
 if __name__ == "__main__":

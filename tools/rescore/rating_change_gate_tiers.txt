@@ -1,0 +1,4 @@
+# Whether lowered and non-Critical raised tiers decided by the rating-change gate are published
+# (decided_rating_changes.DECIDED_TIERS). 1 = on, 0 = off. The page wording is a draft: setting 1
+# needs the owner to have seen it. Keep equal to RATING_CHANGE_GATE_TIERS on Fly.
+0

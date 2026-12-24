@@ -359,7 +359,7 @@ def tier_phrase(view: dict) -> str:
     if view.get("report"):
         if view["report"].get("kind") == "version_floor":
             return "Current release reported as compromised"
-        if view["report"].get("kind") == "own_review":
+        if view["report"].get("kind") in ("own_review", "decided_tier"):
             return "Rated from our review of its code"
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
@@ -374,6 +374,15 @@ def report_note(view: dict) -> str:
                 f"This rating comes from that record, last checked {r.get('checked') or 'recently'}, and it "
                 f"ends once a release the record does not list has stood for two weeks. Our model's own "
                 f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+    if r.get("kind") == "decided_tier":
+        # DRAFT wording, switched off (RATING_CHANGE_GATE_TIERS). A lowered rating is not a finding
+        # that the server is safe, and the note says so.
+        tail = (" A lower rating is not a finding that it is safe to use." if r.get("direction") == "lower" else "")
+        return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
+                f"{r['finding']}. This rating comes from that review of the code as it stood then, "
+                f"checked by two independent readers, and it ends if the code or our model's estimate "
+                f"changes. Our model's own estimate, from the public listing alone, was "
+                f"{view['model_tier'].capitalize()}.{tail}")
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "
@@ -521,7 +530,7 @@ def render_page(view: dict) -> str:
         if view.get("report"):
             tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
                           f'rel="nofollow noopener">'
-                          + ("See the file" if view["report"].get("kind") == "own_review" else
+                          + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
                              f'Read the {_esc(view["report"]["source"])} '
                              f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
                           + '</a>.</p>')

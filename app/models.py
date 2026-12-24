@@ -290,6 +290,86 @@ class McpListingHistory(Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class McpToolListSnapshot(Base):
+    """One tool as read from a server on one date (migration 0022). Append-only, starts empty.
+    Writer: the twin-source loader (owner DSN, separate change). Readers: twin services. No tier
+    or score reads it."""
+    __tablename__ = "mcp_tool_list_snapshots"
+    __table_args__ = (UniqueConstraint("server_id", "read_date", "tool_name", name="uq_tool_list_snapshot"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String(128), index=True)
+    read_date: Mapped[str] = mapped_column(String(10), index=True)
+    tool_name: Mapped[str] = mapped_column(String(256))
+    title: Mapped[Optional[str]] = mapped_column(String(512))
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    param_names: Mapped[Optional[list]] = mapped_column(JSON)
+    annotations: Mapped[Optional[dict]] = mapped_column(JSON)
+    tool_sha256: Mapped[Optional[str]] = mapped_column(String(64))
+    source: Mapped[Optional[str]] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class McpHandshakeReading(Base):
+    """A server's initialize and tools/list answer on one date (migration 0022). Starts empty."""
+    __tablename__ = "mcp_handshake_readings"
+    __table_args__ = (UniqueConstraint("server_id", "read_date", name="uq_handshake_reading"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String(128), index=True)
+    read_date: Mapped[str] = mapped_column(String(10), index=True)
+    init_status: Mapped[Optional[int]] = mapped_column(Integer)
+    tools_status: Mapped[Optional[int]] = mapped_column(Integer)
+    protocol_version: Mapped[Optional[str]] = mapped_column(String(32))
+    server_name: Mapped[Optional[str]] = mapped_column(String(256))
+    server_version: Mapped[Optional[str]] = mapped_column(String(128))
+    instructions: Mapped[Optional[str]] = mapped_column(Text)
+    capabilities: Mapped[Optional[dict]] = mapped_column(JSON)
+    www_auth: Mapped[Optional[str]] = mapped_column(Text)
+    tool_count: Mapped[Optional[int]] = mapped_column(Integer)
+    tools_sha256: Mapped[Optional[str]] = mapped_column(String(64))
+    source: Mapped[Optional[str]] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class McpRegistryEvent(Base):
+    """A publish seen in a registry: one row per (registry_name, version) (migration 0022).
+    Not the same as mcp_listing_history, which records a changed listing of a rated server."""
+    __tablename__ = "mcp_registry_events"
+    __table_args__ = (UniqueConstraint("registry_name", "version", name="uq_registry_event"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    registry_name: Mapped[str] = mapped_column(String(512))
+    version: Mapped[str] = mapped_column(String(128), server_default="")
+    server_id: Mapped[Optional[str]] = mapped_column(String(128), index=True)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+    remote_host: Mapped[Optional[str]] = mapped_column(String(255), index=True)
+    remote_path: Mapped[Optional[str]] = mapped_column(Text)
+    registry_type: Mapped[Optional[str]] = mapped_column(String(32))
+    ecosystem: Mapped[Optional[str]] = mapped_column(String(32))
+    package: Mapped[Optional[str]] = mapped_column(String(512))
+    source: Mapped[Optional[str]] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class McpPackageProvenance(Base):
+    """Listing -> repository -> package trail for one server's package (migration 0022)."""
+    __tablename__ = "mcp_package_provenance"
+    __table_args__ = (UniqueConstraint("server_id", "ecosystem", "package", name="uq_package_provenance"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String(128), index=True)
+    ecosystem: Mapped[str] = mapped_column(String(32), server_default="")
+    package: Mapped[str] = mapped_column(String(512), server_default="")
+    package_version: Mapped[Optional[str]] = mapped_column(String(128))
+    listing_url: Mapped[Optional[str]] = mapped_column(Text)
+    repo_url: Mapped[Optional[str]] = mapped_column(Text)
+    attestation: Mapped[Optional[str]] = mapped_column(String(32))
+    trail: Mapped[Optional[dict]] = mapped_column(JSON)
+    source: Mapped[Optional[str]] = mapped_column(String(64))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ServerIdentity(Base):
     """One canonical identity per server across directory listings (0018).
     Written by tools/canonical/identity_sync.py; read by app/identity.py."""

@@ -103,6 +103,9 @@ def test_a_table_that_is_not_live_publishes_nothing():
     {"evidence": [{"url": f"https://github.com/other/repo/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "m"}]},
     {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT}]},
     {"evidence": []},
+    {"evidence": [{"url": f"{URL}/blob/{COMMIT[:12]}/package.json", "pinned": COMMIT[:12], "marker": "-o /tmp/.sshd"}]},
+    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": " padded "}]},
+    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "two\nlines"}]},
 ])
 def test_rows_this_site_cannot_publish_are_left_out(over):
     decided, _, skipped = I.build(table([table_row(**over)]))

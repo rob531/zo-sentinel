@@ -26,7 +26,7 @@ TABLE_SCHEMA = "decided-rating-changes/0.1"
 OWN_BASES = ("own_code_read", "two_sided_review")
 BANNED = ("malicious", "malware", "compromised", "backdoor")   # never in our own voice on a page
 _REPO = re.compile(r"^github:([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$")
-_SHA = re.compile(r"^[0-9a-f]{7,64}$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")   # a full commit: own_review_refresh.py reads nothing shorter
 _ID = re.compile(r"^[0-9a-f]{8,64}$")
 _DECISION = re.compile(r"^RC-[0-9]{8}-[0-9a-f]{10}$")
 
@@ -65,11 +65,12 @@ def entry_from(row) -> tuple:
             continue
         url, pinned, marker = ev.get("url"), ev.get("pinned"), ev.get("marker")
         if isinstance(url, str) and isinstance(pinned, str) and _SHA.match(pinned) \
-                and isinstance(marker, str) and marker.strip() \
+                and isinstance(marker, str) and 4 <= len(marker) <= 300 and marker == marker.strip() \
+                and "\n" not in marker and "\r" not in marker \
                 and url.lower().startswith(f"https://github.com/{repo}/blob/{pinned}/") \
                 and not any(c.isspace() or c in "<>\"'" for c in url):
             return repo, {"decision_id": row["decision_id"], "server_id": row["server_id"], "date": day,
-                          "finding": clause(finding), "url": url, "pinned": pinned, "marker": marker.strip()[:200]}
+                          "finding": clause(finding), "url": url, "pinned": pinned, "marker": marker}
     return None, "no evidence link to a file in this repository at a pinned commit, with a marker"
 
 

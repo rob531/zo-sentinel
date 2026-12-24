@@ -225,3 +225,7 @@ tools/evidence/own_review_refresh.py: for a rating that rests on our own reading
 code, re-read the pinned file at the repository's head and say whether the fact still shows.
 Report-only; writes a flag file for the rating-change gate and changes no rating.
 Undo: delete the tool and tests/test_own_review_refresh.py; nothing refers to them.
+
+## 2026-12-24T21:40:00Z
+Traffic rows are keyed by process start as well as machine and process id, so a restarted worker no longer overwrites the day's earlier counts (12-24 lost its morning to two releases).
+Routes: none

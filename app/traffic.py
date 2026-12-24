@@ -163,9 +163,15 @@ def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+# When this process started. A restarted machine hands out the same process ids again, so
+# without it a new worker took over the old worker's row for the day and overwrote its counts:
+# on 2026-12-24 two releases left the day's rows with about a third of the requests served.
+_BOOT = format(int(time.time()), "x")
+
+
 def _worker_id() -> str:
     m = os.environ.get("FLY_MACHINE_ID") or socket.gethostname()
-    return f"{m}:{os.getpid()}"
+    return f"{m}:{os.getpid()}:{_BOOT}"
 
 
 class TrafficCounter:

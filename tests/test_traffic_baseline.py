@@ -240,3 +240,19 @@ def test_notes_are_whitelisted():
     c = T.TrafficCounter(flush_every=1e9, sink=lambda s: None)
     assert c.record_note("netlimit_would") and not c.record_note("anything")
     assert c.snapshot()["note"] == {"netlimit_would": 1}
+
+
+def test_a_restarted_worker_keeps_its_own_row(monkeypatch):
+    # 2026-12-24: a release restarted the machine, the new workers got the same process ids,
+    # and their rows replaced the morning's counts for the day.
+    before = T._worker_id()
+    monkeypatch.setattr(T, "_BOOT", format(int(T._BOOT, 16) + 3600, "x"))
+    after = T._worker_id()
+    assert before != after and before.rsplit(":", 1)[0] == after.rsplit(":", 1)[0]
+    rows = [(f"traffic:2026-12-24:{w}", {"day": "2026-12-24", "by": {"human|/|2xx": n}})
+            for w, n in ((before, 5), (after, 7))]
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location(
+        "traffic_report", pathlib.Path(__file__).resolve().parents[1] / "tools" / "traffic_report.py")
+    rep = importlib.util.module_from_spec(spec); spec.loader.exec_module(rep)
+    assert rep.summarise(rows)["2026-12-24"]["by_class"] == {"human": 12}

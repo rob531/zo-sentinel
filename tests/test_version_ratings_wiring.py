@@ -131,7 +131,11 @@ def test_json_route_on(monkeypatch, record, db):
     assert c.get("/versions/nope99").status_code == 404
 
 
-def test_published_tool_list_does_not_offer_the_argument_yet():
-    # It joins the TOOLS literal at switch-on; until then the list must not promise it.
+def test_published_tool_list_offers_the_argument_while_the_deployed_switch_is_on():
+    # The argument is in the TOOLS literal exactly when fly.toml switches the feature on.
+    from pathlib import Path
+    fly = (Path(__file__).resolve().parents[1] / "fly.toml").read_text(encoding="utf-8")
+    on = any(ln.split("#", 1)[0].replace(" ", "") == 'VERSION_RATINGS="1"' for ln in fly.splitlines())
     tool = next(t for t in M.TOOLS if t["name"] == "get_assessment")
-    assert set(tool["inputSchema"]["properties"]) == {"server_id"}
+    assert ("version" in tool["inputSchema"]["properties"]) is on
+    assert tool["inputSchema"]["required"] == ["server_id"]

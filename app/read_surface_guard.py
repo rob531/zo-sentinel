@@ -192,6 +192,9 @@ SNAPSHOT_READ_TIMEOUT_MS = 5000
 SNAPSHOT_REFRESH_SECONDS = max(1800, int(os.environ.get("SNAPSHOT_REFRESH_SECONDS", "21600")))
 # "stale" means two refreshes in a row did not land.
 SNAPSHOT_TTL_SECONDS = 2 * SNAPSHOT_REFRESH_SECONDS + 3600
+# A row stamped further than this in the future is not fresh: peek() will not serve it and
+# the refresher recomputes it (otherwise it would read as fresh until the clock caught up).
+FUTURE_SKEW_SECONDS = 300
 
 
 class SharedSnapshot:
@@ -266,7 +269,7 @@ class SharedSnapshot:
         try:
             if not force:
                 age = self._row_age_seconds(db)
-                if age is not None and age < self.refresh_interval_seconds:
+                if age is not None and -FUTURE_SKEW_SECONDS <= age < self.refresh_interval_seconds:
                     return False  # fresh enough; some worker already did it
             # Elect: only the lock holder computes. pg_try_advisory_lock is
             # non-blocking -- a worker that loses the election returns at once.
@@ -285,7 +288,7 @@ class SharedSnapshot:
                     # written it while we waited to acquire.
                     if not force:
                         age = self._row_age_seconds(compute_db)
-                        if age is not None and age < self.refresh_interval_seconds:
+                        if age is not None and -FUTURE_SKEW_SECONDS <= age < self.refresh_interval_seconds:
                             return False
                     arm_statement_timeout(compute_db, BACKGROUND_STATEMENT_TIMEOUT_MS)
                     t0 = time.monotonic()
@@ -405,7 +408,7 @@ class SharedSnapshot:
             if ca.tzinfo is None:
                 ca = ca.replace(tzinfo=timezone.utc)
             age = (datetime.now(timezone.utc) - ca).total_seconds()
-            if age > max_age_seconds or age < -300:  # a future stamp is not a fresh one
+            if age > max_age_seconds or age < -FUTURE_SKEW_SECONDS:  # a future stamp is not a fresh one
                 return None
         return row.payload
 

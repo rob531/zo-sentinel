@@ -138,6 +138,13 @@ def test_stale_or_future_snapshot_is_not_served(factory, age):
     {"axes": []},
     {"axes": {"overall_risk": {"total_rows": 1, "band_edges": [0, 1], "band_counts": [1]}}},
     "not-a-dict",
+    # Argon QA-20261224T053624Z-7044: each of these 500ed or was served as 200 in v1
+    {"axes": {a: {"total_rows": 4, "band_edges": [0.0] * 6, "band_counts": ["bad", 1, 1, 1, 1]} for a in dist.AXES}},
+    {"axes": {a: {"total_rows": 0, "band_edges": [0.0] * 6, "band_counts": [None, 0, 0, 0, 0]} for a in dist.AXES}},
+    {"axes": {a: {"total_rows": 5, "band_edges": [0.0] * 6, "band_counts": [10, -5, 0, 0, 0]} for a in dist.AXES}},
+    {"axes": {a: {"total_rows": 0, "band_edges": ["x", None, {}, [], "z", True], "band_counts": [0] * 5} for a in dist.AXES}},
+    {"axes": {a: {"total_rows": True, "band_edges": [0.0] * 6, "band_counts": [True, False, False, False, False]} for a in dist.AXES}},
+    {"axes": {a: {"total_rows": 0, "band_edges": [1.0, 0.8, 0.6, 0.4, 0.2, 0.0], "band_counts": [0] * 5} for a in dist.AXES}},
 ])
 def test_malformed_snapshot_runs_live(factory, payload):
     _seed(factory)
@@ -161,6 +168,26 @@ def test_snapshot_with_wrong_totals_runs_live(factory):
         s.commit()
     r = _client(factory).get("/servers/axis-distribution")
     assert r.json()["axes"] == _live(factory)
+
+
+def test_future_stamped_row_is_recomputed_not_kept(factory):
+    _seed(factory)
+    _warm(factory)
+    _seed(factory, n=50, seed=8)
+    _set_computed_at(factory, datetime.now(timezone.utc) + timedelta(hours=2))
+    assert dist._snapshot.refresh_if_stale() is True  # v1 kept it as "fresh" for 2 h
+    with factory() as s:
+        assert dist._snapshot.peek(s, max_age_seconds=dist._snapshot.ttl_seconds) is not None
+    scans = _axis_scans(factory)
+    r = _client(factory).get("/servers/axis-distribution")
+    assert r.json()["axes"]["overall_risk"]["total_rows"] == 350 and scans == []
+
+
+def test_small_clock_skew_still_counts_as_fresh(factory):
+    _seed(factory)
+    _warm(factory)
+    _set_computed_at(factory, datetime.now(timezone.utc) + timedelta(seconds=60))
+    assert dist._snapshot.refresh_if_stale() is False
 
 
 def test_peek_max_age_and_failed_read_rolls_back(factory):

@@ -1,3 +1,5 @@
+import math
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, List, Optional
@@ -63,15 +65,31 @@ def _snapshot_axes(payload, wanted: List[str]) -> Optional[dict]:
     out = {}
     for a in wanted:
         d = axes.get(a)
-        if not (isinstance(d, dict) and isinstance(d.get("total_rows"), int)
-                and isinstance(d.get("band_edges"), list)
-                and len(d["band_edges"]) == DEFAULT_BAND_COUNT + 1
-                and isinstance(d.get("band_counts"), list)
-                and len(d["band_counts"]) == DEFAULT_BAND_COUNT
-                and sum(d["band_counts"]) == d["total_rows"]):
+        if not _well_formed_axis(d):
             return None
         out[a] = d
     return out
+
+
+def _count(v) -> bool:
+    return type(v) is int and v >= 0  # bool is not a count
+
+
+def _edge(v) -> bool:
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def _well_formed_axis(d) -> bool:
+    if not isinstance(d, dict):
+        return False
+    total, edges, counts = d.get("total_rows"), d.get("band_edges"), d.get("band_counts")
+    return (_count(total)
+            and isinstance(edges, list) and len(edges) == DEFAULT_BAND_COUNT + 1
+            and all(_edge(e) for e in edges)
+            and all(edges[i] <= edges[i + 1] for i in range(DEFAULT_BAND_COUNT))
+            and isinstance(counts, list) and len(counts) == DEFAULT_BAND_COUNT
+            and all(_count(c) for c in counts)
+            and sum(counts) == total)
 
 
 def _compute_default(db: Session) -> dict:

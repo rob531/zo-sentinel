@@ -49,7 +49,8 @@ def _python_bands(vals, n):
 
 
 @pytest.mark.parametrize("n", [1, 5, 7])
-def test_distribution_matches_row_by_row_banding_without_fetching_rows(factory, n):
+def test_distribution_matches_row_by_row_banding_without_fetching_rows(factory, n, monkeypatch):
+    monkeypatch.setattr(dist._snapshot, "start", lambda: None)  # no refresher thread in tests
     rnd = random.Random(7)
     data = {"overall_risk": [round(rnd.random(), 3) for _ in range(300)],
             "auth_strength": [0.5, 0.5], "network_egress": [0.0, 0.25, 1.0]}

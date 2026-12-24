@@ -36,6 +36,9 @@ Where a literal reading of the feed would be wrong, the answer is UNKNOWN, never
     carries the blanket beside the exact versions other sources named. So a MALICIOUS hit that
     rests only on a blanket range is a whole-package claim: UNKNOWN while anything can still be
     installed. (For a vulnerability, "from 0, no fix" means what it says and is taken as a hit.)
+    A source may also narrow its own claim later, from "every version" to exact versions, while
+    the merged record keeps the old blanket. The record lists what each source last said; when no
+    source still says "every version", the stale blanket is not read and the exact versions are.
   * A new release after a bad first release. When the first version ever published is named, the
     publisher is the suspect, and a later release that no advisory names is not shown as clean.
   * Removal. The registry replacing a package with its security holding package confirms an advisory.
@@ -89,17 +92,28 @@ def enabled() -> bool:
 # is not a version in its ecosystem's own rules has no order, and the answer is "cannot tell".
 # ---------------------------------------------------------------------------------------------
 _SEMVER = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+_NPM_LEAD = re.compile(r"^[=v]+")
+_NPM_BUILD = re.compile(r"\+[0-9A-Za-z.-]+$")
 
 
 def _eco(ecosystem: Any) -> str:
     return str(ecosystem or "").split(":", 1)[0].strip().lower()
 
 
+def canonical(ecosystem: str, text: str) -> str:
+    """A version as its registry spells it. npm ignores a leading "v" or "=" and build metadata
+    ("v1.0.0" and "1.0.0+build.5" are the release 1.0.0). A PyPI version is only trimmed."""
+    s = text.strip()
+    if _eco(ecosystem) == "npm":
+        s = _NPM_BUILD.sub("", _NPM_LEAD.sub("", s).strip())
+    return s
+
+
 def parse_version(ecosystem: str, text: Any):
     """An orderable key for a version of this ecosystem, or None."""
     if not isinstance(text, str) or not text.strip():
         return None
-    s = text.strip()
+    s = canonical(ecosystem, text)
     if _eco(ecosystem) == "pypi":
         try:
             from packaging.version import InvalidVersion, Version
@@ -130,13 +144,23 @@ def _cmp(ecosystem: str, a: Any, b: Any) -> Optional[int]:
     return (ka > kb) - (ka < kb)
 
 
+def version_key(ecosystem: str, text: Any):
+    """A hashable identity for a version: two strings are the same release exactly when their keys
+    are equal. None for what is not a string."""
+    if not isinstance(text, str):
+        return None
+    if _eco(ecosystem) == "pypi":
+        parsed = parse_version(ecosystem, text)
+        return text.strip() if parsed is None else parsed
+    return canonical(ecosystem, text)
+
+
 def same_version(ecosystem: str, a: Any, b: Any) -> bool:
-    """npm versions are the same only when spelled the same. PyPI versions also when PEP 440 says so."""
+    """npm versions are the same only when spelled the same, a leading "v" or "=" and build
+    metadata aside. PyPI versions also when PEP 440 says so."""
     if not isinstance(a, str) or not isinstance(b, str):
         return False
-    if a.strip() == b.strip():
-        return True
-    return _eco(ecosystem) == "pypi" and _cmp(ecosystem, a, b) == 0
+    return version_key(ecosystem, a) == version_key(ecosystem, b)
 
 
 def _sorted(ecosystem: str, versions: Iterable[str]) -> list:
@@ -175,13 +199,66 @@ def _versioned(rng: Mapping) -> bool:
 
 
 def _zero(value: Any) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"0(\.0)*", value.strip()) is not None
+    """ "0", "0.0.0" and "0.0.0-0" (the lowest version semver can spell) all say "from the start"."""
+    return isinstance(value, str) and re.fullmatch(r"0(\.0)*(-0)?", value.strip()) is not None
 
 
 def _blanket(rng: Mapping) -> bool:
     """A range that says only "from 0": every version, with no boundary anyone chose."""
     events = rng.get("events") or []
     return _versioned(rng) and bool(events) and all(_zero(e.get("introduced")) for e in events)
+
+
+_ORIGINS = "malicious-packages-origins"
+_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z")
+
+
+def _sources_narrowed(advisory: Mapping) -> bool:
+    """The record lists what each of its sources said (database_specific, per source and id, with
+    the time it said it), and the newest word of every one of them names exact versions: none
+    still says "from 0". False when the list is absent or any part of it cannot be read."""
+    specific = advisory.get("database_specific")
+    origins = specific.get(_ORIGINS) if isinstance(specific, Mapping) else None
+    if not isinstance(origins, list) or not origins:
+        return False
+    newest: dict = {}
+    for origin in origins:
+        if not isinstance(origin, Mapping):
+            return False
+        source, oid, when = origin.get("source"), origin.get("id"), origin.get("modified_time")
+        ranges, versions = origin.get("ranges"), origin.get("versions")
+        stamp = _STAMP.fullmatch(when) if isinstance(when, str) else None
+        if not (isinstance(source, str) and source.strip()) or not (oid is None or isinstance(oid, str)) or not stamp:
+            return False
+        if not (ranges is None or (isinstance(ranges, list) and all(
+                isinstance(r, Mapping) and isinstance(r.get("events"), list)
+                and all(isinstance(e, Mapping) for e in r["events"]) for r in ranges))):
+            return False
+        if not (versions is None or (isinstance(versions, list) and all(isinstance(v, str) for v in versions))):
+            return False
+        if not ranges and not versions:
+            return False
+        whole = any(_zero(e.get("introduced")) for r in ranges or [] for e in r["events"])
+        at = (stamp.group(1), (stamp.group(2) or "").ljust(9, "0"))
+        seen = newest.get((source, oid))
+        if seen is None or at > seen[0]:
+            newest[(source, oid)] = (at, whole)
+        elif at == seen[0]:
+            newest[(source, oid)] = (at, seen[1] or whole)     # same instant: the wider word stands
+    return not any(whole for _, whole in newest.values())
+
+
+def _stale_blanket(advisory: Mapping, ecosystem: str, package: str) -> bool:
+    """A malicious record's "from 0" range is left unread when every source has since narrowed its
+    claim and the record still names something exact to read in its place."""
+    if not _sources_narrowed(advisory):
+        return False
+    for affected in _entries(advisory, ecosystem, package):
+        if any(isinstance(v, str) and v.strip() for v in affected.get("versions") or []):
+            return True
+        if any(_versioned(r) and (r.get("events") or []) and not _blanket(r) for r in affected.get("ranges") or []):
+            return True
+    return False
 
 
 def _range_affects(ecosystem: str, rng: Mapping, version: str) -> Optional[bool]:
@@ -225,13 +302,14 @@ def affects(advisory: Mapping, ecosystem: str, package: str, version: str):
     if advisory.get("withdrawn"):
         return False
     malicious = advisory_kind(advisory) == MALICIOUS
+    stale = malicious and _stale_blanket(advisory, ecosystem, package)
     unsure = blanket = False
     for affected in _entries(advisory, ecosystem, package):
         if any(same_version(ecosystem, version, v) for v in affected.get("versions") or []):
             return True
         for rng in affected.get("ranges") or []:
             if malicious and _blanket(rng):
-                blanket = True                              # covers any string, orderable or not
+                blanket = not stale                         # covers any string, orderable or not
                 continue
             hit = _range_affects(ecosystem, rng, version)
             if hit:
@@ -244,17 +322,40 @@ def affects(advisory: Mapping, ecosystem: str, package: str, version: str):
 
 def _shape(advisory: Mapping, ecosystem: str, package: str) -> dict:
     explicit, fixed, blanket, open_ended = [], [], False, False
+    stale = advisory_kind(advisory) == MALICIOUS and _stale_blanket(advisory, ecosystem, package)
     for affected in _entries(advisory, ecosystem, package):
         explicit += [v for v in affected.get("versions") or [] if isinstance(v, str)]
         for rng in affected.get("ranges") or []:
             events = rng.get("events") or []
             fixed += [e["fixed"] for e in events if "fixed" in e]
             if _blanket(rng):
-                blanket = True
+                blanket = blanket or not stale
             elif (_versioned(rng) and any("introduced" in e for e in events)
                   and not any(k in e for e in events for k in ("fixed", "limit", "last_affected"))):
                 open_ended = True                           # "from 1.0.16 on": a boundary someone chose
     return {"explicit": explicit, "fixed": fixed, "blanket": blanket, "open_ended": open_ended}
+
+
+def open_range_only(advisory: Mapping, ecosystem: str, package: str, version: str) -> bool:
+    """True when the advisory names this version only through the open tail of a range ("from
+    1.0.16 on", nothing after it), and neither spells the version out nor closes a range above it.
+    Such a record was written before any later release existed. A "from 0" range is not a tail."""
+    if advisory.get("withdrawn"):
+        return False
+    tail = False
+    for affected in _entries(advisory, ecosystem, package):
+        if any(same_version(ecosystem, version, v) for v in affected.get("versions") or []):
+            return False
+        for rng in affected.get("ranges") or []:
+            if _blanket(rng) or not _range_affects(ecosystem, rng, version):
+                continue
+            for event in rng.get("events") or []:
+                for kind in ("fixed", "limit", "last_affected"):
+                    above = _cmp(ecosystem, event[kind], version) if kind in event else None
+                    if above is not None and above >= (0 if kind == "last_affected" else 1):
+                        return False                        # a boundary someone chose lies above it
+            tail = True
+    return tail
 
 
 def _best(hits: Iterable) -> Any:
@@ -281,8 +382,22 @@ def clean_query(ecosystem: str, version: Any) -> Optional[str]:
     return v if parse_version(ecosystem, v) is not None else None
 
 
+def package_facts(ecosystem: str, package: str, ever_published: Optional[Iterable[str]],
+                  advisories: Sequence[Mapping]) -> dict:
+    """What check_version needs to know about a package as a whole, worked out once. Pass it as
+    `facts` when asking about many versions of one package, with the same other arguments."""
+    ever = list(ever_published) if ever_published is not None else None
+    return {"ever": None if ever is None else {version_key(ecosystem, v) for v in ever if isinstance(v, str)},
+            "first_release": [_ref(a) for a in _first_release_namers(ecosystem, package, ever or [], advisories)]}
+
+
+def _ref(advisory: Mapping) -> dict:
+    return {"id": advisory.get("id"), "kind": advisory_kind(advisory),
+            "published": (advisory.get("published") or "")[:10] or None}
+
+
 def check_version(ecosystem: str, package: str, version: str, advisories: Sequence[Mapping],
-                  ever_published: Optional[Iterable[str]] = None) -> dict:
+                  ever_published: Optional[Iterable[str]] = None, *, facts: Optional[Mapping] = None) -> dict:
     """What the advisories say about one pinned version. For a lookup that names a version.
 
     answer is one of
@@ -294,20 +409,26 @@ def check_version(ecosystem: str, package: str, version: str, advisories: Sequen
       no_such_version      ever_published was given and does not hold it
       not_a_version        a range, a tag or a typo
     ever_published (every version the registry remembers) is what makes not_named safe to show:
-    without it a version that never existed reads not_named too, so pass it for anything public."""
+    without it a version that never existed reads not_named too, so pass it for anything public.
+    first_release_advisories holds the records behind the reason first_release_named.
+    facts is package_facts() for these same arguments, for a caller that asks about many versions."""
     base = {"ecosystem": ecosystem, "package": package, "version": version, "advisories": [],
             "whole_package_advisories": [], "could_not_evaluate": [], "malicious": False,
+            "first_release_advisories": [],
             "withdrawn_advisories": [a.get("id") for a in advisories
                                      if a.get("withdrawn") and _entries(a, ecosystem, package)]}
     asked = clean_query(ecosystem, version)
     if asked is None:
         return {**base, "answer": "not_a_version"}
-    ever = list(ever_published) if ever_published is not None else None
+    if facts is None:
+        ever = list(ever_published) if ever_published is not None else None
+        known = None if ever is None else {version_key(ecosystem, v) for v in ever if isinstance(v, str)}
+    else:
+        ever, known = None, facts["ever"]
     named, whole, unsure = [], [], []
     for adv in advisories:
         hit = affects(adv, ecosystem, package, asked)
-        rec = {"id": adv.get("id"), "kind": advisory_kind(adv),
-               "published": (adv.get("published") or "")[:10] or None}
+        rec = _ref(adv)
         if hit is True:
             named.append(rec)
         elif hit == WHOLE_PACKAGE:
@@ -318,31 +439,43 @@ def check_version(ecosystem: str, package: str, version: str, advisories: Sequen
                 malicious=any(a["kind"] == MALICIOUS for a in named))
     if named:
         answer = "named"            # a record's word stands even for a version the registry has forgotten
-    elif ever is not None and not any(same_version(ecosystem, asked, v) for v in ever):
+    elif known is not None and version_key(ecosystem, asked) not in known:
         answer = "no_such_version"
     elif whole:
         answer = "whole_package_claim"
     elif unsure:
         answer = "cannot_tell"
-    elif _first_release_named(ecosystem, package, ever or [], advisories):
-        answer = "cannot_tell"
-        base["reason"] = "first_release_named"
     else:
-        answer = "not_named"
+        first = (facts["first_release"] if facts is not None
+                 else [_ref(a) for a in _first_release_namers(ecosystem, package, ever or [], advisories)])
+        if first:
+            answer = "cannot_tell"
+            base["reason"] = "first_release_named"
+            base["first_release_advisories"] = [dict(r) for r in first]
+        else:
+            answer = "not_named"
     return {**base, "answer": answer}
 
 
-def _first_release_named(ecosystem: str, package: str, ever: Iterable[str], advisories: Sequence[Mapping]) -> bool:
-    """The earliest version anyone knows of, from the registry or from a record, is named by a
-    malicious record. A record's own versions count: PyPI forgets a release once it is deleted."""
+def _first_release_namers(ecosystem: str, package: str, ever: Iterable[str], advisories: Sequence[Mapping]) -> list:
+    """The malicious records that name the earliest version anyone knows of, from the registry or
+    from a record. A record's own versions count: PyPI forgets a release once it is deleted."""
     mal = [a for a in advisories if not a.get("withdrawn") and advisory_kind(a) == MALICIOUS
            and _entries(a, ecosystem, package)]
     ever = list(ever)
-    if not ever:
-        return False                                        # no registry history: nothing to place it in
+    if not ever or not mal:
+        return []                                           # no registry history: nothing to place it in
     known = ever + [v for a in mal for v in _shape(a, ecosystem, package)["explicit"]]
-    ordered = [v for v in _sorted(ecosystem, known) if parse_version(ecosystem, v) is not None]
-    return bool(ordered) and any(affects(a, ecosystem, package, ordered[0]) is True for a in mal)
+    keyed = [(key, v) for key, v in ((parse_version(ecosystem, v), v) for v in dict.fromkeys(known))
+             if key is not None]
+    if not keyed:
+        return []
+    first = min(keyed, key=lambda pair: pair[0])[1]         # the first of equals, as a stable sort gives
+    return [a for a in mal if affects(a, ecosystem, package, first) is True]
+
+
+def _first_release_named(ecosystem: str, package: str, ever: Iterable[str], advisories: Sequence[Mapping]) -> bool:
+    return bool(_first_release_namers(ecosystem, package, ever, advisories))
 
 
 def listing_status(ecosystem: str, package: str, latest: Optional[str],

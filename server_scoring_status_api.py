@@ -64,14 +64,14 @@ def get_server_scoring_status(
         for axis_name, score_count, latest_score_at in axis_scores
     }
 
-    # Determine if server is unscored (no scores in last 7 days)
-    unscored = True
-    last_scored_at = None
-    for axis in axes.values():
-        if axis['latest_score_at'] and axis['latest_score_at'] >= datetime.utcnow() - timedelta(days=7):
-            unscored = False
-            if last_scored_at is None or axis['latest_score_at'] > last_scored_at:
-                last_scored_at = axis['latest_score_at']
+    # last_scored_at is the newest score on any axis, however old. It is null
+    # only when no dated score exists: a null beside overall_scored=true used to
+    # tell readers a server scored two months ago had never been scored.
+    stamps = [a['latest_score_at'] for a in axes.values() if a['latest_score_at']]
+    last_scored_at = max(stamps) if stamps else None
+
+    # Determine if server is unscored (no scores in last 7 days); unchanged.
+    unscored = not (last_scored_at and last_scored_at >= datetime.utcnow() - timedelta(days=7))
 
     # Determine if server is fresh (scanned in last 24 hours)
     fresh = bool(server.last_scanned and _aware(server.last_scanned) >= datetime.now(timezone.utc) - timedelta(hours=24))

@@ -1,0 +1,4911 @@
+{
+ "checked": "2026-12-24",
+ "packages": {
+  "npm:@antv/mcp-server-chart": {
+   "checked": "2026-12-24",
+   "current": "0.9.10",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-4069",
+       "kind": "malicious",
+       "published": "2026-05-19"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-19",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.11.10"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-4069",
+       "kind": "malicious",
+       "published": "2026-05-19"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-19",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.10.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.8-alpha.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-11-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-11-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-10-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-10-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-10-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-10-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.1-beta.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.0-beta.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.0-beta.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.8.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.8.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.8.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-07-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.8.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-07-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-07-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.0-alpha.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.0-alpha.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.6.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.6.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-06-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.3"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@bestcoolman/dev-mcp": {
+   "checked": "2026-12-24",
+   "current": null,
+   "registry_removed": true,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.7"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.6"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.0.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.0.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-19052",
+       "kind": "malicious",
+       "published": "2026-11-09"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@browserbasehq/mcp": {
+   "checked": "2026-12-24",
+   "current": "3.0.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.4.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-191195",
+       "kind": "malicious",
+       "published": "2025-11-25"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.1.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-07-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-05-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-05-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.4"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-05-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-05-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-05-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@mastra/mcp-docs-server": {
+   "checked": "2026-12-24",
+   "current": "1.4.3",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.17"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.16"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.15"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.14"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.13"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.12"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.11"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.4-alpha.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.3-alpha.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.3-alpha.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.18"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.17"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.16"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.15"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.14"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.12"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.11"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2-alpha.10"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5956",
+       "kind": "malicious",
+       "published": "2026-06-17"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-17",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.1.47"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.49-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-19",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.48"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-18",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.48-alpha.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-17",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.48-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-10",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.47"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-10",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.47-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-09",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-09",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46-alpha.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-09",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46-alpha.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-06",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46-alpha.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-12-05",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46-alpha.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-28",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.46-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-27",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.45"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-27",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.45-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-21",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.44"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-21",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.44-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-20",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.43"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-20",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.43-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-20",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.42"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-20",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.42-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-19",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.41"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-19",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.41-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-14",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.40"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-14",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.40-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-05",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.39"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-11-05",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.39-alpha.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-10-29",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.38"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-10-29",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.37"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-10-28",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.37-alpha.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-xh92-rqrq-227v",
+       "kind": "vulnerability",
+       "published": "2025-09-24"
+      }
+     ],
+     "installable": true,
+     "published": "2025-10-28",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "0.13.37-alpha.0"
+    }
+   ],
+   "vulnerable_not_listed": 644
+  },
+  "npm:@mcp-use/cli": {
+   "checked": "2026-12-24",
+   "current": "5.7.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.7.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.7.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.7.0-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.7.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.4-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.3-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.2-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.2-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.1-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.6.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.5.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.5.0-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.5.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.4.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.4.1-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.4.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.4.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.4.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.3.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.2.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.1.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "5.1.1-canary.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190867",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.2.7"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190867",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.2.6"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@mcp-use/inspector": {
+   "checked": "2026-12-24",
+   "current": "20.5.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "21.0.0-canary.11"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "21.0.0-canary.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "21.0.0-canary.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "21.0.0-canary.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "21.0.0-canary.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.5.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.5.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.5.0-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.5-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.4-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.3-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.2-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.2-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.0-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.4.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.35"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.35-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.34"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.34-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.33"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.33-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.32"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.32-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "20.3.31"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190868",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.6.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190868",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.6.2"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@postman/postman-mcp-server": {
+   "checked": "2026-12-24",
+   "current": "2.15.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.15.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.14.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.13.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.12.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.12.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.12.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.12.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.11.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.11.2-beta.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.11.2-beta.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.11.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.11.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-07-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.10.0-beta.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.9.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.9.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.5-alpha.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.5-alpha.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.5-alpha.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.3-beta.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.8.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.7.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.7.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.6.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.6.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.5.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190909",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.4.12"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190909",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.4.11"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190909",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.4.10"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@redhat-cloud-services/hcc-feo-mcp": {
+   "checked": "2026-12-24",
+   "current": "0.3.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5129",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5129",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5129",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@redhat-cloud-services/hcc-kessel-mcp": {
+   "checked": "2026-12-24",
+   "current": "0.3.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5139",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5139",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5139",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@redhat-cloud-services/hcc-pf-mcp": {
+   "checked": "2026-12-24",
+   "current": "0.6.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5140",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.6.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5140",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.6.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5140",
+       "kind": "malicious",
+       "published": "2026-06-01"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-01",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.6.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.6.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.5.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.4.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.13"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.12"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.11"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-01-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@squawk/mcp": {
+   "checked": "2026-12-24",
+   "current": "0.16.2",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.16.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.16.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.16.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.13.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.11.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.11.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.10.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.6"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3448",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.9.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3448",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.9.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3448",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.9.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3448",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.9.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3448",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.9.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:@zapier/mcp-integration": {
+   "checked": "2026-12-24",
+   "current": "3.0.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190918",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "3.0.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190918",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "3.0.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190918",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "3.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0-rc.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0-rc.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0-rc.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "3.0.0-rc.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.0-rc.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-release-v3-20250915181258"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-09-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-handle-samples-20250905182934"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-cleanup-20250826164712"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-add-transforms-20250828211809"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2099-20250826135228"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2098-20250826130738"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2098-20250826110131"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2098-20250826095649"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2098-20250826094241"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-STAFF-2098-20250826093959"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-INTF-20604-20250827092506"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-INTF-20604-20250827090826"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.0-20250818130612"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:autotel-mcp-instrumentation": {
+   "checked": "2026-12-24",
+   "current": "62.1.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "62.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "62.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "62.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "62.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "62.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "61.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "61.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "61.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "60.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "60.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "59.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "58.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "57.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "56.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "56.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "55.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "54.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "53.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "52.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "51.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "50.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "49.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "47.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "46.0.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "34.0.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "33.0.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "32.0.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "31.0.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "30.0.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-5224",
+       "kind": "malicious",
+       "published": "2026-06-05"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-04",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "29.0.2"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:cmux-agent-mcp": {
+   "checked": "2026-12-24",
+   "current": "0.1.2",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.8"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.7"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.6"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-3588",
+       "kind": "malicious",
+       "published": "2026-05-12"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-11",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.1.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:create-ai-agent-setup": {
+   "checked": "2026-12-24",
+   "current": "1.6.1",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20623",
+       "kind": "malicious",
+       "published": "2026-11-25"
+      }
+     ],
+     "installable": false,
+     "published": "2026-11-25",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.1.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20623",
+       "kind": "malicious",
+       "published": "2026-11-25"
+      }
+     ],
+     "installable": false,
+     "published": "2026-11-25",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.0.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20623",
+       "kind": "malicious",
+       "published": "2026-11-25"
+      }
+     ],
+     "installable": false,
+     "published": "2026-11-25",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "2.0.0-alpha.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.6.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-06-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.6.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.5.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.5.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.5.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.4.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-05-20",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-04-28",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:create-mcp-use-app": {
+   "checked": "2026-12-24",
+   "current": "2.2.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.2.0-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.2.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.2-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.2-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-27",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.1-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.1.0-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.10"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.10-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.9"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.9-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.8-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.7-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.6-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.5-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.4-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.3-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.3-canary.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.2-canary.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.0.2-canary.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190922",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.5.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-190922",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.5.3"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:ids-enterprise-mcp-server": {
+   "checked": "2026-12-24",
+   "current": "0.0.8",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.8"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-03-31",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-02-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-191107",
+       "kind": "malicious",
+       "published": "2025-11-24"
+      }
+     ],
+     "installable": false,
+     "published": "2025-11-24",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-07-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.0.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:mcp-knowledge-base": {
+   "checked": "2026-12-24",
+   "current": "0.0.1",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47326",
+       "kind": "malicious",
+       "published": "2025-09-16"
+      }
+     ],
+     "installable": false,
+     "published": "2025-09-14",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.0.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47326",
+       "kind": "malicious",
+       "published": "2025-09-16"
+      }
+     ],
+     "installable": true,
+     "published": "2024-12-25",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.0.1"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:mcp-knowledge-graph": {
+   "checked": "2026-12-24",
+   "current": "1.3.2",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.3.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.2.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.2.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47327",
+       "kind": "malicious",
+       "published": "2025-09-16"
+      }
+     ],
+     "installable": false,
+     "published": "2025-09-14",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.2.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-08-26",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.2.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-05-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2025-05-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2024-12-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2024-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:mem0-mcp-server": {
+   "checked": "2026-12-24",
+   "current": null,
+   "registry_removed": true,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-24",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "2.0.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-25",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.0.6"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "1.0.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "1.0.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.0.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "1.0.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "1.0.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-20011",
+       "kind": "malicious",
+       "published": "2026-11-16"
+      }
+     ],
+     "installable": false,
+     "published": "2026-03-14",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "1.0.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:postmark-mcp": {
+   "checked": "2026-12-24",
+   "current": null,
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47604",
+       "kind": "malicious",
+       "published": "2025-09-26"
+      }
+     ],
+     "installable": false,
+     "published": "2025-09-17",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.0.18"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47604",
+       "kind": "malicious",
+       "published": "2025-09-26"
+      }
+     ],
+     "installable": false,
+     "published": "2025-09-17",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.0.17"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2025-47604",
+       "kind": "malicious",
+       "published": "2025-09-26"
+      }
+     ],
+     "installable": false,
+     "published": "2025-09-17",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.0.16"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.15"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.14"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.13"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.12"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.11"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.10"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.9"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.8"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.7"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.3"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.2"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": false,
+     "published": "2025-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.0.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "npm:proxy-seller-mcp": {
+   "checked": "2026-12-24",
+   "current": null,
+   "registry_removed": true,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-08-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.2.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-08-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.2.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-08-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.2.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-08-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.2.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-07-13",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.13"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-12",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.12"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-12",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.11"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.10"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.9"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.8"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-10",
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.1.7"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-10",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.6"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-09",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-06-09",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-20",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-20",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-20",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-10541",
+       "kind": "malicious",
+       "published": "2026-07-14"
+      }
+     ],
+     "installable": false,
+     "published": "2026-05-20",
+     "reason": "whole_package_claim",
+     "standing": "unclear",
+     "version": "0.1.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  },
+  "pypi:zotero-mcp-server": {
+   "checked": "2026-12-24",
+   "current": "0.18.0",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-21771",
+       "kind": "malicious",
+       "published": "2026-12-10"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "0.18.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.18.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.17.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.16.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-11-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.15.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.14.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-07",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.13.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-10-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.13.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.13.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.13.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-21",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-09-14",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.12.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.11.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-24",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.10.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-06",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-03",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.9.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.8.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-08-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "0.7.0"
+    }
+   ],
+   "vulnerable_not_listed": 0
+  }
+ },
+ "schema": "version_ratings/1",
+ "source": "OSV advisories (including OpenSSF package reports), npm, PyPI"
+}

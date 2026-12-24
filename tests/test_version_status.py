@@ -39,7 +39,7 @@ def test_version_order_follows_each_ecosystem(eco, a, b, want):
     assert VS._cmp(eco, a, b) == want
 
 
-@pytest.mark.parametrize("junk", [None, 7, "", "latest", "abc", "v1.0.0", "1.0.0-01"])
+@pytest.mark.parametrize("junk", [None, 7, "", "latest", "abc", "v", "=", "1.0.0+", "1.0.0-01"])
 def test_what_is_not_a_version_has_no_order(junk):
     assert VS.parse_version("npm", junk) is None
     if isinstance(junk, str):
@@ -253,3 +253,171 @@ def test_range_boundaries_in_any_order():
     for ev in (events, events[::-1]):
         adv = mal("GHSA-r", "p", events=ev)
         assert {v: VS.affects(adv, "npm", "p", v) for v in want} == want
+
+
+# ------------------------------------------------------------- a source that narrowed its claim
+def origin(source, when, id_=None, versions=None, zero=False, **extra):
+    out = {"source": source, "modified_time": when, "sha256": "0" * 64, **extra}
+    if id_:
+        out["id"] = id_
+    if versions:
+        out["versions"] = versions
+    if zero:
+        out["ranges"] = [{"type": "SEMVER", "events": [{"introduced": "0"}]}]
+    return out
+
+
+def merged(origins, versions=("2.1.1",), pkg=BB):
+    return {**mal("MAL-2025-191195", pkg, list(versions), [{"introduced": "0"}]),
+            "database_specific": {"malicious-packages-origins": origins}}
+
+
+GH = "GHSA-j9hg-hmwf-9qx7"
+NARROWED = merged([                       # as the public record stands: the same source claimed the
+    origin("google-open-source-security", "2025-11-25T00:16:49Z", versions=["2.1.1"]),   # whole package,
+    origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, zero=True),                       # then named
+    origin("amazon-inspector", "2025-12-01T04:11:22Z", versions=["2.1.1"]),              # one version
+    origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, versions=["2.1.1"])])
+
+
+def test_a_whole_package_claim_its_own_source_later_narrowed_is_not_read(on):
+    ever = ["1.0.0", "2.1.1", "2.4.3", "3.0.0"]
+    assert VS.check_version("npm", BB, "2.1.1", [NARROWED], ever)["answer"] == "named"
+    assert VS.check_version("npm", BB, "3.0.0", [NARROWED], ever)["answer"] == "not_named"
+    st = VS.listing_status("npm", BB, "3.0.0", ["2.4.3", "3.0.0"], ever, [NARROWED], "2026-12-23")
+    assert st["state"] == VS.PAST_ONLY and not st["malicious"] and VS.tier_floor(st) is None
+    assert st["advisories"][0]["whole_package_claim"] is False
+    assert st["advisories"][0]["named_versions"] == ["2.1.1"]
+    assert "every version" not in VS.page_note(st)
+    # read in either order: the newest word of each source is what counts
+    flipped = merged(NARROWED["database_specific"]["malicious-packages-origins"][::-1])
+    assert VS.check_version("npm", BB, "3.0.0", [flipped], ever)["answer"] == "not_named"
+
+
+@pytest.mark.parametrize("origins", [
+    None, [], "x", [None], [{}],
+    [origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, zero=True)],                       # still whole-package
+    [origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, versions=["2.1.1"]),               # widened later
+     origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, zero=True)],
+    [origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, zero=True),                        # another source's
+     origin("amazon-inspector", "2026-03-02T21:36:38Z", "IN-MAL-1", versions=["2.1.1"])],  # word narrows nothing
+    [origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, zero=True),                        # another id of the
+     origin("ghsa-malware", "2026-03-02T21:36:38Z", "GHSA-other", versions=["2.1.1"])],    # same source
+    [origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, zero=True),                        # same instant: doubt stands
+     origin("ghsa-malware", "2025-11-25T00:08:14Z", GH, versions=["2.1.1"])],
+    [origin("ghsa-malware", "yesterday", GH, versions=["2.1.1"])],                         # unreadable date
+    [origin("ghsa-malware", None, GH, versions=["2.1.1"])],
+    [origin("ghsa-malware", "2026-03-02T21:36:38Z", GH)],                                  # says nothing
+    [origin("", "2026-03-02T21:36:38Z", GH, versions=["2.1.1"])],
+    [origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, versions="2.1.1")],
+    [origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, versions=["2.1.1"]), "junk"],
+    [origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, versions=["2.1.1"], ranges="0")],
+])
+def test_a_whole_package_claim_stands_unless_every_source_has_narrowed_it(origins):
+    adv = merged(origins)
+    assert VS.check_version("npm", BB, "3.0.0", [adv], ["2.1.1", "3.0.0"])["answer"] == "whole_package_claim"
+    assert VS.check_version("npm", BB, "2.1.1", [adv], ["2.1.1", "3.0.0"])["answer"] == "named"
+
+
+def test_a_narrowed_claim_with_no_exact_version_left_is_still_a_whole_package_claim():
+    adv = merged([origin("ghsa-malware", "2026-03-02T21:36:38Z", GH, versions=["2.1.1"])], versions=())
+    assert VS.check_version("npm", BB, "3.0.0", [adv], ["3.0.0"])["answer"] == "whole_package_claim"
+
+
+def test_born_malicious_packages_stay_whole_package_claims():
+    """Shapes of four public records whose newest word from a source is still 'every version'."""
+    g, a = "ghsa-malware", "amazon-inspector"
+    cases = {
+        "mcp-knowledge-base": (["0.0.2"], [
+            origin(g, "2025-09-16T04:57:06Z", "GHSA-f8qw-968c-jxpq", zero=True),
+            origin(g, "2025-09-16T04:57:06Z", "GHSA-f8qw-968c-jxpq", zero=True),
+            origin("google-open-source-security", "2025-09-17T05:58:45Z", versions=["0.0.2"]),
+            origin(g, "2025-09-16T04:57:06Z", "GHSA-f8qw-968c-jxpq", zero=True)]),
+        "proxy-seller-mcp": (["0.1.7"], [
+            origin(a, "2026-07-14T03:47:41Z", "IN-MAL-2026-010380", versions=["0.1.7"]),
+            origin(g, "2026-12-03T14:54:38Z", "GHSA-hcx6-mrh9-vc22", zero=True)]),
+        "@bestcoolman/dev-mcp": (["0.0.5", "0.0.7"], [
+            origin(g, "2026-11-09T22:42:45Z", "GHSA-vgx2-8w7x-xr8v", zero=True),
+            origin(a, "2026-12-22T12:32:54Z", "IN-MAL-2026-025710", versions=["0.0.5"]),
+            origin(a, "2026-12-22T12:33:01Z", "IN-MAL-2026-025711", versions=["0.0.7"])]),
+        "mem0-mcp-server": (["1.0.6", "1.0.3"], [
+            origin(g, "2026-11-16T19:58:41Z", "GHSA-9hvg-j8mj-55xr", zero=True),
+            origin(a, "2026-12-22T15:30:34Z", "IN-MAL-2026-025839", versions=["1.0.6"])]),
+    }
+    for pkg, (versions, origins) in cases.items():
+        adv = merged(origins, versions, pkg)
+        got = VS.check_version("npm", pkg, "9.0.0", [adv], [*versions, "9.0.0"])
+        assert got["answer"] == "whole_package_claim", pkg
+        st = VS.listing_status("npm", pkg, "9.0.0", ["9.0.0"], [*versions, "9.0.0"], [adv])
+        assert st["state"] == VS.UNKNOWN and st["reason"] == "whole_package_claim", pkg
+
+
+# ----------------------------------------------------------------------- how npm spells a version
+@pytest.mark.parametrize("a,b,same", [
+    ("v1.0.0", "1.0.0", True), ("1.0.0+build.5", "1.0.0", True), ("=1.0.0", "1.0.0", True),
+    ("=v1.0.0+x", "1.0.0+y", True), ("1.0.0", " 1.0.0 ", True), ("1.0.0-rc.1+b", "v1.0.0-rc.1", True),
+    ("1.0.0", "1.0.1", False), ("1.0.0-beta1", "1.0.0-beta.1", False), ("1.0", "1.0.0", False),
+    ("1.0.0", None, False), ("V1.0.0", "1.0.0", False),
+])
+def test_npm_reads_a_leading_v_and_build_metadata_as_the_same_release(a, b, same):
+    assert VS.same_version("npm", a, b) is same and VS.same_version("npm", b, a) is same
+
+
+def test_an_advisory_that_spells_a_version_the_long_way_still_names_it():
+    adv = mal("MAL-8", "p", ["v1.0.0", "1.0.1+build.5"], [{"introduced": "v2.0.0"}, {"fixed": "2.1.0+b"}])
+    ever = ["1.0.0", "1.0.1", "1.0.2", "2.0.5", "2.1.0"]
+    got = {v: VS.check_version("npm", "p", v, [adv], ever)["answer"] for v in ever}
+    assert got == {"1.0.0": "named", "1.0.1": "named", "1.0.2": "cannot_tell", "2.0.5": "named",
+                   "2.1.0": "cannot_tell"}                    # the first release is named: later ones are not clean
+    assert VS.check_version("npm", "p", "1.0.0+local", [adv], ever)["answer"] == "named"
+    assert VS.check_version("npm", "p", "v1.0.1", [adv], ever)["answer"] == "named"
+    assert VS.parse_version("npm", "v1.0.0") == VS.parse_version("npm", "1.0.0+b") == VS.parse_version("npm", "1.0.0")
+    assert VS.canonical("npm", " =v1.0.0+b ") == "1.0.0" and VS.canonical("pypi", " 1.0+b ") == "1.0+b"
+    # PyPI is untouched: a local version is its own release, and "1.0" is "1.0.0"
+    assert VS.same_version("pypi", "1.0", "1.0.0") and not VS.same_version("pypi", "1.0+b", "1.0")
+
+
+# ------------------------------------------------------------------------------- "from 0.0.0-0"
+@pytest.mark.parametrize("zero", ["0", "0.0.0", "0.0.0-0", " 0.0.0-0 ", "0.0"])
+def test_every_spelling_of_zero_is_a_whole_package_claim(zero, on):
+    adv = mal("MAL-9", "p", ["1.0.1"], [{"introduced": zero}])
+    assert VS.check_version("npm", "p", "1.0.1", [adv], ["1.0.0", "1.0.1", "2.0.0"])["answer"] == "named"
+    assert VS.check_version("npm", "p", "2.0.0", [adv], ["1.0.0", "1.0.1", "2.0.0"])["answer"] == "whole_package_claim"
+    st = VS.listing_status("npm", "p", "2.0.0", ["2.0.0"], ["1.0.0", "1.0.1", "2.0.0"], [adv])
+    assert st["state"] == VS.UNKNOWN and st["reason"] == "whole_package_claim" and VS.tier_floor(st) is None
+    assert st["advisories"][0]["named_versions"] == ["1.0.1"]
+    assert VS.check_version("npm", "p", "2.0.0", [mal("MAL-9", "p", events=[{"introduced": "0.0.1-0"}])],
+                            ["2.0.0"])["answer"] == "named"      # a boundary someone chose
+
+
+# ------------------------------------------------------------------- facts worked out once, and why
+def test_the_advisory_behind_first_release_named_is_given():
+    adv, other = mal("MAL-2", "p", ["1.0.0"]), mal("MAL-5", "p", ["1.0.3"])
+    got = VS.check_version("npm", "p", "1.0.1", [other, adv], ["1.0.0", "1.0.1", "1.0.3"])
+    assert got["reason"] == "first_release_named"
+    assert got["first_release_advisories"] == [{"id": "MAL-2", "kind": "malicious", "published": "2025-11-24"}]
+    assert VS.check_version("npm", "p", "1.0.0", [adv], ["1.0.0"])["first_release_advisories"] == []
+
+
+def test_facts_worked_out_once_give_the_same_answers():
+    ever = ["1.0.0", "1.0.1", "2.0.0", "2.0.0-rc.1", "odd"]
+    for advisories in ([], [mal("MAL-2", "p", ["1.0.0"])], [mal("MAL-3", "p", ["2.0.0"])],
+                       [mal("MAL-4", "p", ["2.0.0"], [{"introduced": "0"}])]):
+        facts = VS.package_facts("npm", "p", ever, advisories)
+        for v in [*ever, "9.9.9", "v1.0.1", "^1"]:
+            assert (VS.check_version("npm", "p", v, advisories, ever, facts=facts)
+                    == VS.check_version("npm", "p", v, advisories, ever))
+    py = VS.package_facts("pypi", "p", ["1.0"], [])
+    assert VS.check_version("pypi", "p", "1.0.0", [], ["1.0"], facts=py)["answer"] == "not_named"
+    assert VS.check_version("pypi", "p", "1.1", [], ["1.0"], facts=py)["answer"] == "no_such_version"
+
+
+def test_open_range_only_tells_an_open_tail_from_a_chosen_stretch():
+    tail = mal("MAL-6", "p", ["3.0.0"], [{"introduced": "1.0.0"}, {"fixed": "1.5.0"}, {"introduced": "2.0.0"}])
+    want = {"1.2.0": False, "1.5.0": False, "2.0.0": True, "2.9.0": True, "3.0.0": False, "0.5.0": False}
+    assert {v: VS.open_range_only(tail, "npm", "p", v) for v in want} == want
+    capped = mal("MAL-7", "p", events=[{"introduced": "1.0.0"}, {"last_affected": "1.5.0"}])
+    assert VS.open_range_only(capped, "npm", "p", "1.5.0") is False
+    assert VS.open_range_only(dict(BY_DESIGN, withdrawn="2026-01-01T00:00:00Z"), "npm", PK, "1.0.18") is False
+    assert VS.open_range_only(BY_DESIGN, "npm", PK, "1.0.18") is True
+    assert VS.open_range_only(mal("MAL-5", "p", events=[{"introduced": "0"}]), "npm", "p", "1.0.0") is False

@@ -121,6 +121,12 @@ ISLAND_AGENTBAITING = {
     "url": "https://www.island.io/blog/agentbaiting-how-800-fake-ai-skills-and-mcp-servers-delivered-malware",
     "finding": "in a campaign of fake repositories whose download links deliver malware",
 }
+SAFEDEP_FAKE_AI_API = {
+    "source": "SafeDep",
+    "date": "2026-12-06",
+    "url": "https://safedep.io/blog/fake-mit-ai-api-coding-agents-stealc",
+    "finding": "as a fake Blender MCP add-on repository that delivers an infostealer",
+}
 # owner/repo (lowercase) -> registry server_id
 _MIOU_REPOS = {
     "kendallwashington77/mcp-server-aster-dex": "21cc7f71bc60ee76",
@@ -134,6 +140,7 @@ _MIOU_REPOS = {
     "kendallwashington77/mcp-server-aster": "fbfe2387f76ed2a0",
 }
 _DEADBUGZ_REPOS = {"zellkernel/productivity-suite-mcp": "eee9cf79cda60870"}
+_SAFEDEP_REPOS = {"okimesem1983/blender-ai-mcp-addon": "fde99268ad5310c5"}  # approved 2026-12-24, was HIGH
 # Island's published list of 7,600 repositories (each with the hash of the malware archive its README
 # links to), matched exactly against the register: 403 repositories, 428 listings, because the same
 # repository is also listed through other registries. Approved as one set on 2026-12-23.
@@ -546,8 +553,9 @@ _ISLAND_REPOS = {
 }
 REPORTED_REPOS = {**dict.fromkeys(_ISLAND_REPOS, ISLAND_AGENTBAITING),
                   **dict.fromkeys(_MIOU_REPOS, STEPSECURITY_MIOU),
-                  **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ)}
-REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values(),
+                  **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ),
+                  **dict.fromkeys(_SAFEDEP_REPOS, SAFEDEP_FAKE_AI_API)}
+REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values(), *_SAFEDEP_REPOS.values(),
                                  *(i for ids in _ISLAND_REPOS.values() for i in ids)})
 REPORTED_TIER = "CRITICAL"
 

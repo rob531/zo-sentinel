@@ -5,6 +5,9 @@ http://127.0.0.1:8772/query -- the factory DuckDB write_service, which is not in
 the Fly image -- so on Fly both could only 500 (Errno 111).
 Their tables are the app's own (mcp_server_registry, cadence_job_runs). These
 tests seed those tables, block every HTTP call, and check the numbers.
+/scoring/waves/summary was later unregistered (r11-109: nothing writes the
+score_wave*/scoring_batch rows it totals); see
+tests/test_scoring_waves_summary_unregistered.py.
 
 Also pins /freshness `never_scored` (now NOT EXISTS instead of NOT IN) to the
 set difference: orphan scores and multi-version rows must not move it.
@@ -88,41 +91,6 @@ def test_registry_freshness_report_empty_registry(client):
     r = client.get("/registry/freshness-report")
     assert r.status_code == 200, r.text
     assert r.json() == {"sources": [], "overall_stale_pct": 0, "alerts": []}
-
-
-def test_scoring_wave_summary_reads_cadence_job_runs(client):
-    t1, t2 = datetime(2026, 10, 10, 3, 0), datetime(2026, 10, 15, 3, 0)
-    _seed(
-        CadenceJobRun(job="score_wave_1", status="ok", started_at=t1, finished_at=t1,
-                      rows_affected=100, detail={"cost_usd": 1.5}),
-        CadenceJobRun(job="score_wave_2", status="failed", started_at=t2, finished_at=t2,
-                      rows_affected=50, detail={"cost_usd": 0.75}),
-        CadenceJobRun(job="scoring_batch", status="ok", started_at=t1, finished_at=t1,
-                      rows_affected=200, detail={"cost_usd": "3.0"}),
-        CadenceJobRun(job="score_wave_3", status="running", started_at=t2,
-                      finished_at=None, rows_affected=None, detail=None),
-        # `_` is a LIKE wildcard: an unescaped 'score_wave%' would count this one.
-        CadenceJobRun(job="scoreXwave_9", status="ok", started_at=t1, finished_at=t1,
-                      rows_affected=999, detail={"cost_usd": 99.0}),
-        CadenceJobRun(job="perspective_snapshot", status="ok", started_at=t1, finished_at=t1,
-                      rows_affected=500, detail={"cost_usd": 9.0}),
-    )
-    r = client.get("/scoring/waves/summary")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["total_waves"] == 4
-    assert body["servers_scored"] == 350
-    assert body["avg_per_wave"] == pytest.approx(350 / 3)
-    assert body["last_wave_at"] == t2.isoformat()
-    assert body["error_count"] == 1
-    assert body["cost_estimate_usd"] == pytest.approx(5.25)
-
-
-def test_scoring_wave_summary_no_runs(client):
-    r = client.get("/scoring/waves/summary")
-    assert r.status_code == 200, r.text
-    assert r.json() == {"total_waves": 0, "servers_scored": 0, "avg_per_wave": 0.0,
-                        "last_wave_at": None, "error_count": 0, "cost_estimate_usd": None}
 
 
 def test_freshness_never_scored_is_the_set_difference(client):

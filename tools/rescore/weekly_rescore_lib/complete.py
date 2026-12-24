@@ -10,6 +10,46 @@
 from __future__ import annotations
 
 
+def _validity_refusal_result(msg: str) -> str:
+    """Name the gate's verdict in an `aborted_` result (an ENDED word everywhere)."""
+    m = re.search(r"\[(DEGENERATE|SCHEMA_VIOLATION|INSUFFICIENT)\]", msg or "")
+    if "RANDOM-HEAD SIGNATURE" in (msg or ""):
+        return "aborted_validity_random_head"
+    if "labels outside the contract" in (msg or ""):
+        return "aborted_validity_schema_violation"
+    return "aborted_validity_" + (m.group(1).lower() if m else "refused")
+
+
+def _record_validity_refusal(run: Run, exc: BaseException) -> None:
+    """Record the validity gate's REFUSAL as this run's terminal verdict.
+
+    2026-12-24 (score-import-shepherd). Run 20261223-134154 scored 21,839 servers,
+    collected, destroyed (result='ok'), then the import gate refused it
+    (maintainer_trust DEGENERATE, 99.3% UNKNOWN_AUTHOR > the 0.99 declared bound)
+    and the process exited -- leaving state.json at result='ok' with no import.
+    _terminally_finished() deliberately treats 'ok' as RESUMABLE, so open_run()
+    would resume this run on EVERY following --run, hit the same deterministic
+    refusal and exit 1 without opening a new wave: the FU-321 dam in a new
+    costume (a refused wave blocks every later week). Detectors also misread it
+    (scan_waves STRANDED, verify_cadence_lands LANDED).
+
+    The refusal is a verdict on the scores, not a transient: re-running cannot
+    change it. Record it so the run is terminal and the next week fires fresh.
+    Bounded: only once the instance is gone (unreleased spend stays resumable,
+    same clause as _terminally_finished). Preds stay on disk; a chairman-approved
+    re-bound of the gate can re-import by clearing `result` and resuming.
+    """
+    if not run.state.get("destroyed"):
+        return
+    msg = str(exc)
+    run.state["result"] = _validity_refusal_result(msg)
+    run.state["abort_note"] = ("import refused by score_validity gate; preds intact "
+                               "at results/preds.jsonl.gz -- " + msg)[:2000]
+    run.save()
+    ledger("import_refused_validity", run.state["run_id"],
+           result=run.state["result"], reason=msg[:500])
+
+
 def ph_import(run: Run, args) -> None:
     if run.done("import") or run.state["phases"].get("import") == "skipped":
         return
@@ -57,6 +97,9 @@ def ph_import(run: Run, args) -> None:
             "defect, not bad scores) -- {} records, {} parsed, 0 gradeable. "
             "The run artifacts are intact and re-importable once fixed; do NOT "
             "re-fire a paid job. {}".format(len(_recs), _parsed, _e))
+    except SystemExit as _e:
+        _record_validity_refusal(run, _e)
+        raise
     log("validity gate PASS: " + format_report(_v))
     for _a in _v["axes"]:
         if _a["verdict"] == "VALID_DECLARED":

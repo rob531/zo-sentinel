@@ -61,7 +61,13 @@ TOOLS = [
                         "statements of fact or security advice."),
         "inputSchema": {
             "type": "object",
-            "properties": {"server_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+            "properties": {
+                "server_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "version": {"type": "string", "maxLength": 64,
+                            "description": ("Optional. One exact release of the package the listing links "
+                                            "to (for example '1.2.3'), to add what public advisories say "
+                                            "about that release. Not a range or a tag.")},
+            },
             "required": ["server_id"],
         },
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
@@ -298,8 +304,8 @@ def call_tool(name: str, args: dict) -> dict:
             p["note_identity"] = ("This id is another directory listing of the same server; "
                                   "the assessment shown is the server's single assessment.")
         if args.get("version") is not None:
-            # Honoured only when VERSION_RATINGS=1. The argument joins the TOOLS literal above at
-            # switch-on, so the published tool list never promises what is switched off.
+            # Honoured only when VERSION_RATINGS=1 (fly.toml). Switching that off again should
+            # also take the argument out of the TOOLS literal above.
             from . import version_lookup
             va = version_lookup.answer(view, args.get("version"))   # None unless VERSION_RATINGS=1
             if va is not None:

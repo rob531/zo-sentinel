@@ -13,8 +13,8 @@ Fix: unregister it from the spine and veto its staged twin (the #17750 / #17907
 mounting the spine.
 
 Two poles: on origin/main the unregister and veto test fails (the spine mounts
-`scoring_wave_summary_api` and no veto exists). The writer census passes on
-both. It records why the route cannot be re-mounted as it stands: if a real
+`scoring_wave_summary_api` and no veto exists). The writer census (any shipped string literal naming a reader job, the reader
+itself excepted) passes on both. It records why the route cannot be re-mounted as it stands: if a real
 writer of these job names lands, it fails and asks for a re-review.
 """
 import ast
@@ -48,7 +48,12 @@ def _main_guard_lines(tree):
 
 
 def _writes_reader_job(path):
-    """CadenceJobRun(job=<literal naming a reader job>) outside a __main__ block."""
+    """Any string literal naming a reader job, outside a __main__ block.
+
+    Wider than `CadenceJobRun(job=...)` on purpose: a writer can pass the name
+    through a helper (`_start_run(db, "score_wave_1")`) or raw SQL. The reader
+    module itself is the one allowed holder of the names.
+    """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError:
@@ -56,19 +61,11 @@ def _writes_reader_job(path):
     guards = _main_guard_lines(tree)
     hits = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        fn = node.func
-        name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
-        if name != "CadenceJobRun":
-            continue
-        for kw in node.keywords:
-            if (kw.arg == "job" and isinstance(kw.value, ast.Constant)
-                    and isinstance(kw.value.value, str)
-                    and kw.value.value.startswith(READER_JOBS)
-                    and not any(a <= node.lineno <= b for a, b in guards)):
-                hits.append(node.lineno)
-    return hits
+        if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and any(j in node.value for j in READER_JOBS)
+                and not any(a <= node.lineno <= b for a, b in guards)):
+            hits.append(node.lineno)
+    return sorted(hits)
 
 
 def test_census_shape_self_check(tmp_path):
@@ -77,14 +74,17 @@ def test_census_shape_self_check(tmp_path):
     planted.write_text(
         "from app.models import CadenceJobRun\n"
         "r = CadenceJobRun(job='score_wave_7', status='ok')\n"
+        "_start_run(db, 'scoring_batch')\n"
+        "db.execute(\"INSERT INTO cadence_job_runs (job) VALUES ('score_wave_2')\")\n"
         "if __name__ == '__main__':\n"
         "    CadenceJobRun(job='scoring_batch', status='ok')\n",
         encoding="utf-8")
-    assert _writes_reader_job(planted) == [2]
+    assert _writes_reader_job(planted) == [2, 3, 4]
 
 
 def test_no_shipped_writer_of_the_reader_job_names():
-    hits = {rel: lines for p, rel in _shipped_py_files() if (lines := _writes_reader_job(p))}
+    hits = {rel: lines for p, rel in _shipped_py_files()
+            if rel != "scoring_wave_summary_api.py" and (lines := _writes_reader_job(p))}
     assert not hits, (
         f"a shipped writer of {READER_JOBS} exists now: {hits}. Re-review r11-109: "
         "/scoring/waves/summary may be re-mountable once it answers UNKNOWN on no runs.")

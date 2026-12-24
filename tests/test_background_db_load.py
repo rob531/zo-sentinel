@@ -19,8 +19,10 @@ def _snapshots():
     import registry_freshness_api
     import registry_source_freshness_report_api
     import scoring_freshness_surface
+    import server_axis_score_distribution_api
     return [perspective_query_api._PERSPECTIVE_AGG, scoring_freshness_surface._snapshot,
-            registry_freshness_api._snapshot, registry_source_freshness_report_api._snapshot]
+            registry_freshness_api._snapshot, registry_source_freshness_report_api._snapshot,
+            server_axis_score_distribution_api._snapshot]
 
 
 def test_heavy_snapshots_are_not_rebuilt_every_half_hour():

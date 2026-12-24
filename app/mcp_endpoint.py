@@ -162,6 +162,8 @@ def _assessment_text(p: dict) -> str:
         lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")
     if p.get("in_date") and p.get("valid_until"):
         lines.append(f"Treat as out of date after {p['valid_until'][:10]}.")
+    if p.get("version_assessment"):
+        lines.append("For the version asked about: " + p["version_assessment"]["text"])
     lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
     return "\n".join(lines)
 
@@ -295,6 +297,13 @@ def call_tool(name: str, args: dict) -> dict:
             p["requested_server_id"] = sid
             p["note_identity"] = ("This id is another directory listing of the same server; "
                                   "the assessment shown is the server's single assessment.")
+        if args.get("version") is not None:
+            # Honoured only when VERSION_RATINGS=1. The argument joins the TOOLS literal above at
+            # switch-on, so the published tool list never promises what is switched off.
+            from . import version_lookup
+            va = version_lookup.answer(view, args.get("version"))   # None unless VERSION_RATINGS=1
+            if va is not None:
+                p["version_assessment"] = va
         return _tool_text(_assessment_text(p), p)
 
     if name == "search_servers":

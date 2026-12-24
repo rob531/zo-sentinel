@@ -158,7 +158,7 @@
    "since": null
   },
   "scoring_wave_summary_api": {
-   "reason": "active: services/active/scoring_wave_summary_api is live",
+   "reason": "unregistered r11-109 (no writer of score_wave*/scoring_batch cadence rows; false zero); both staged twins vetoed -- do not rebuild",
    "since": null
   },
   "server_axis_score_distribution_api": {

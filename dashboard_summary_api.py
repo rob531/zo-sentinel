@@ -31,11 +31,11 @@ def compute_summary(db: Session) -> Dict:
     """Per-server counts: per-listing counts minus alias listings (0018). The alias
     side reads server_identity's alias rows and probes the registry by primary key;
     it is empty (so counts are per listing) if identity is off or unreadable."""
-    from app.identity import alias_source_counts, alias_tier_counts
+    from app.identity import alias_tier_source_counts
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         from sqlalchemy import text
         db.execute(text("SELECT set_config('statement_timeout', '60000', true)"))
-    alias_by_tier = alias_tier_counts(db)
+    alias_by_tier, alias_by_source = alias_tier_source_counts(db)   # one snapshot
     listings_total = db.execute(
         select(func.count()).select_from(McpServerRegistry)).scalar() or 0
     dist_rows = db.execute(
@@ -60,9 +60,8 @@ def compute_summary(db: Session) -> Dict:
             ~func.lower(McpServerRegistry.registry_source).in_(_INTERNAL_SOURCES),
         )
         .group_by(McpServerRegistry.registry_source)).all()
-    # Per server, like registry_total: an alias listing is counted once, under its
-    # canonical's source, not again under its own (else the list sums past the KPI).
-    alias_by_source = alias_source_counts(db)
+    # Per server, like registry_total: alias listings are dropped from their own
+    # source (the canonical's listing is the one counted), else the list sums past the KPI.
     per_source = sorted(((str(s), int(c) - alias_by_source.get(s, 0)) for s, c in src_rows),
                         key=lambda x: (-x[1], x[0]))
     by_source: List[dict] = [{"source": s, "count": c} for s, c in per_source if c > 0][:10]

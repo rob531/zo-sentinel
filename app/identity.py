@@ -8,7 +8,7 @@ assessment, so one server shows one assessment however many directories list it:
   /mcp get_assessment   -> the canonical's payload, with requested_server_id
   /mcp search_servers   -> results collapsed to one row per identity
   sitemap               -> aliases excluded (NOT_ALIAS_SQL)
-  counts                -> per-listing count minus alias_tier_counts() / alias_source_counts() (no anti-join
+  counts                -> per-listing count minus alias_tier_counts() / alias_tier_source_counts() (no anti-join
                            over the whole registry; computed off the request path)
 
 Fails open to the id itself: a missing table, a missing row, a canonical that
@@ -49,20 +49,26 @@ def alias_tier_counts(db) -> dict:
     return {t: int(n) for t, n in _q(db, ALIAS_TIER_SQL, {})}
 
 
-# Alias listings by their registry source, for per-server "by source" counts.
-# Same driver as ALIAS_TIER_SQL: server_identity's alias rows, registry probed by PK.
-ALIAS_SOURCE_SQL = ("SELECT r.registry_source, count(*) FROM server_identity si "
-                    "JOIN mcp_server_registry r ON r.server_id = si.server_id "
-                    "WHERE si.canonical_server_id <> si.server_id GROUP BY r.registry_source")
+# Alias listings by (registry tier, registry source) in ONE read, for surfaces that
+# show a per-server total next to a per-server source list: both come from the same
+# snapshot and fail open together, so the list can never sum past the total.
+ALIAS_TIER_SOURCE_SQL = ("SELECT r.risk_tier, r.registry_source, count(*) FROM server_identity si "
+                         "JOIN mcp_server_registry r ON r.server_id = si.server_id "
+                         "WHERE si.canonical_server_id <> si.server_id "
+                         "GROUP BY r.risk_tier, r.registry_source")
 
 
-def alias_source_counts(db) -> dict:
-    """{registry_source (raw, may be None): alias listing count}. Empty when
-    resolution is off or the table is missing/unreadable (fails open to per-listing,
-    exactly like alias_tier_counts, so the KPI and the source list move together)."""
+def alias_tier_source_counts(db) -> tuple:
+    """({risk_tier: n}, {registry_source: n}) of alias listings, keys raw (may be
+    None). ({}, {}) when resolution is off or the read fails (per-listing for both)."""
     if not enabled():
-        return {}
-    return {s: int(n) for s, n in _q(db, ALIAS_SOURCE_SQL, {})}
+        return {}, {}
+    by_tier: dict = {}
+    by_source: dict = {}
+    for t, src, n in _q(db, ALIAS_TIER_SOURCE_SQL, {}):
+        by_tier[t] = by_tier.get(t, 0) + int(n)
+        by_source[src] = by_source.get(src, 0) + int(n)
+    return by_tier, by_source
 
 
 def is_scored_tier(t) -> bool:

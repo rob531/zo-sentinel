@@ -90,3 +90,18 @@ def test_fail_open_is_per_listing_for_kpi_and_sources_together(mode, monkeypatch
     assert out["registry_total"] == 3
     assert {x["source"]: x["count"] for x in out["by_source"]} == {"glama": 2, "github": 1}
     assert sum(x["count"] for x in out["by_source"]) <= out["registry_total"]
+
+
+def test_partial_identity_failure_cannot_split_kpi_from_list(monkeypatch):
+    """Red-team catch: two separate fail-open reads could leave the KPI per server and
+    the list per listing (one read times out). One read means they fail open together."""
+    from app import identity as I
+    real = I._q
+    calls = []
+
+    def flaky(db, sql, params):
+        calls.append(sql)
+        return [] if len(calls) > 1 else real(db, sql, params)   # only the first read succeeds
+    monkeypatch.setattr(I, "_q", flaky)
+    out = _summary(_mk(BASE))
+    assert sum(x["count"] for x in out["by_source"]) <= out["registry_total"]

@@ -1,13 +1,14 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.read_surface_guard import arm_statement_timeout, timeout_as_503
 
 router = APIRouter()
 
@@ -17,11 +18,11 @@ class AxisScoreStatus(BaseModel):
 
 class ServerScoringStatus(BaseModel):
     server_id: str
-    name: str
+    name: Optional[str] = None
     unscored: bool
     last_scored_at: Optional[datetime]
     scan_count: int
-    registry_source: str
+    registry_source: Optional[str] = None
     axes: dict[str, AxisScoreStatus]
     overall_scored: bool
     fresh: bool
@@ -31,6 +32,10 @@ class ServerScoringStatusResponse(BaseModel):
 
 class UnscoredServersResponse(BaseModel):
     unscored_servers: List[ServerScoringStatus]
+
+def _aware(ts: datetime) -> datetime:
+    """Registry timestamps carry a time zone on Postgres and none on sqlite."""
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 def get_server_scoring_status(
     server_id: str,
@@ -65,11 +70,11 @@ def get_server_scoring_status(
     for axis in axes.values():
         if axis['latest_score_at'] and axis['latest_score_at'] >= datetime.utcnow() - timedelta(days=7):
             unscored = False
-            if axis['latest_score_at'] > last_scored_at:
+            if last_scored_at is None or axis['latest_score_at'] > last_scored_at:
                 last_scored_at = axis['latest_score_at']
 
     # Determine if server is fresh (scanned in last 24 hours)
-    fresh = server.last_scanned and server.last_scanned >= datetime.utcnow() - timedelta(hours=24)
+    fresh = bool(server.last_scanned and _aware(server.last_scanned) >= datetime.now(timezone.utc) - timedelta(hours=24))
 
     # Determine if server is overall scored (at least one score in any axis)
     overall_scored = any(axis['score_count'] > 0 for axis in axes.values())
@@ -79,26 +84,21 @@ def get_server_scoring_status(
         name=server.name,
         unscored=unscored,
         last_scored_at=last_scored_at,
-        scan_count=server.scan_count,
+        scan_count=server.scan_count or 0,
         registry_source=server.registry_source,
         axes=axes,
         overall_scored=overall_scored,
         fresh=fresh
     )
 
-def get_unscored_servers(
-    session: Session = Depends(get_session)
-) -> List[ServerScoringStatus]:
-    # Get all servers
-    servers = session.query(McpServerRegistry).all()
-
-    unscored_servers = []
-    for server in servers:
-        status = get_server_scoring_status(server.server_id, session)
-        if status.unscored:
-            unscored_servers.append(status)
-
-    return unscored_servers
+def get_unscored_servers(session: Session, limit: int) -> List[ServerScoringStatus]:
+    """Servers with no score in the last 7 days, one page of them."""
+    recent = select(McpLlmAxisScore.id).where(
+        McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+        McpLlmAxisScore.scored_at >= datetime.utcnow() - timedelta(days=7)).exists()
+    ids = session.query(McpServerRegistry.server_id).filter(~recent).order_by(
+        McpServerRegistry.server_id).limit(limit).all()
+    return [get_server_scoring_status(server_id, session) for (server_id,) in ids]
 
 @router.get("/servers/{server_id}/scoring-status", response_model=ServerScoringStatusResponse)
 def get_scoring_status(
@@ -110,9 +110,14 @@ def get_scoring_status(
 
 @router.get("/servers/scoring-status/unscored", response_model=UnscoredServersResponse)
 def get_unscored_servers_list(
+    limit: int = Query(50, ge=1, le=100),
     session: Session = Depends(get_session)
 ):
-    unscored_servers = get_unscored_servers(session)
+    arm_statement_timeout(session)
+    try:
+        unscored_servers = get_unscored_servers(session, limit)
+    except Exception as exc:
+        raise timeout_as_503(exc)
     return {"unscored_servers": unscored_servers}
 
 if __name__ == "__main__":

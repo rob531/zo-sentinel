@@ -65,7 +65,7 @@ def get_servers(
 @router.get("/servers", response_model=ServerListResponse)
 def list_servers(
     cursor: Optional[str] = Query(None),
-    limit: int = Query(20, le=100),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_session),
 ):
     # Bugfix: db must be injected here and passed in. Previously get_servers was

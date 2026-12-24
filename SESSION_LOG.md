@@ -144,3 +144,67 @@ Routes: /api/scores/provenance, /api/threat/indicator-mix
 ## 2026-12-22T15:10Z
 Landing page join form now follows the live Clerk sign_up_mode (public = sign-up, waitlist = waitlist, restricted = login only), so opening sign-up in Clerk does not leave a dead waitlist form. Google/GitHub returns reopen the form that started them. Waitlist auto-invite loop kept; it idles in public mode.
 Routes: /
+
+## 2026-12-22T22:55Z
+The number beside a tier is now called "model certainty" on pages, badges and MCP text. It was labelled "evidence", but it is the scorer's probability for its own label. MCP keeps the `evidence` field for existing readers and adds `model_certainty`. No tier or score changes.
+Routes: /s/{id}, /badge/{id}.svg, /mcp
+
+## 2026-12-22T23:10Z
+Ratings with too few checkable axes can show as "Unrated", with the reasons, judged only on the axes that apply to that kind of server (open, gated, package, not reached). Off unless UNRATED_DISPLAY=1. The registry tier column must be synced with the same rule before it is switched on.
+Routes: /s/{id}, /badge/{id}.svg, /mcp, /api/verdict/{id}, /api/verdict/{id}/detail, /api/servers, /api/compare, /api/scores/provenance
+
+## 2026-12-22T23:55Z
+Lists, search, exports and the drift guard follow the same Unrated rule: the registry tier sync stores UNRATED where the page withholds the rating. Off unless UNRATED_DISPLAY=1 (or tools/rescore/unrated_display.txt on the tower); switched off, the sync makes the same reads and the same changes as before.
+Routes: /api/servers, /servers/search, /api/scan, /servers/{id}/scoring-consistency, /mcp search, /api/dashboard/summary, and the raw axis-score, timeline, export and entity routes
+
+## 2026-12-23T11:35Z
+GR-23: score_provenance_lineage confirmed live and recorded in promotions.json. threat_ref_indicator_mix moved
+back to staged with a _veto.json: it ignores the vuln.otx_enabled kill switch
+(off by default) and returned zero rows in prod.
+Routes: /api/threat/indicator-mix (removed)
+
+## 2026-12-23T15:49:28Z
+Nine listings that StepSecurity names as fake MCP servers (2026-12-04 report) publish as CRITICAL with a dated link; list in trust_gating_override.py, tests/test_reported_repos.py. A tenth, zellkernel/productivity-suite-mcp, follows Pillar Security's 2026-08-12 report.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
+
+## 2026-12-23T15:40:00Z
+Scan my config: the page posted the whole pasted config, API keys included. It now sends only each server's name and public repository, npm package or host; invalid JSON is caught in the browser and nothing is sent. The API no longer reads an identity out of env or headers.
+Routes: /scan, /api/scan
+
+## 2026-12-23T15:52:00Z
+Server pages and the MCP answer show "Describes itself as offensive security tooling" for 120 listings read one at a time, quoting the listing's own words, with a dispute link. It never touches the tier, axes, badge or indexing, and disappears if the listing drops the words. Off switch: STATED_PURPOSE=0.
+Routes: /s/{id}, /mcp
+
+## 2026-12-23T17:10:00Z
+Skill file check sheet page, switched off. /skill/{id} is a 404 unless SKILL_CHECK=1. It serves only sheets a person has read (app/skill_checks.json, shipped empty): a stop line with file-and-line evidence, a fact sheet, the "not proof the skill is safe" sentence, content hash and date. No grade, tier, badge, sitemap or llms.txt entry; pages are noindex. Closure grade: not closed (feature built and off; going live is a separate decision).
+Routes: /skill/{id}
+## 2026-12-23T16:55:00Z
+428 listings (403 repositories) on Island's published list of fake repositories that deliver malware (2026-07-20 report) publish as CRITICAL with a dated link. Exact repository only; a listing with no score stays unassessed. List in trust_gating_override.py (_ISLAND_REPOS). Undo: delete the entries, deploy, FULL apply_risk_tier_backfill --apply.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
+## 2026-12-23T18:20:00Z
+version_status.py: what public advisories say about one package version and about a listing's current release (NONE_KNOWN / PAST_ONLY / CURRENT_AFFECTED / WITHDRAWN / UNKNOWN), with a rating floor that is off unless VERSION_AWARE_RATING=1 and is wired to nothing. Report-only collector tools/evidence/version_status_report.py. 41 tests in tests/test_version_status.py.
+Routes: none
+
+## 2026-12-23T18:05:00Z
+Version floors: a package listing whose current release a malicious-package record names shows CRITICAL with the dated record, through trust_gate like a reported repository. Off unless VERSION_AWARE_RATING=1 (tools/rescore/version_aware_rating.txt on the tower). One entry today (postmark-mcp on npm). tools/evidence/version_floor_refresh.py re-reads and rewrites the table.
+Routes: /s/{id}, /mcp get_assessment, /api/verdict/breakdown, /app
+
+## 2026-12-23T19:05:00Z
+Crawlers and take-up counts: badge link is nofollow and /badge/ is disallowed in robots.txt (pages that show a badge are unaffected); server pages link the dispute form as /dispute#server_id=<id>, one URL for a crawler; badge embeds count only a browser or GitHub's image proxy; funnel events from declared automation go to funnel_bot; MCP tool calls from our own jobs are counted apart and outside calls are split by source (space, browser, client). Per-network limit for server pages built OFF (PUBLIC_NET_LIMIT_PER_MIN, observe first, PUBLIC_NET_LIMIT_ENFORCE to refuse).
+Routes: /s/{id}, /badge/{id}.svg, /robots.txt, /dispute, /mcp, /api/funnel, /usage/summary
+
+## 2026-12-23T19:20:00Z
+GET /api/scoring/delta takes the registry's text server id (typed as a number it answered 500 on every call). Per-network page limit set to counting only at 120 a minute in fly.toml; it refuses nothing. Lookups from our Hugging Face page are recognised by its own client name.
+Routes: /api/scoring/delta, /s/{id}, /mcp
+
+## 2026-12-23T19:10:00Z
+Skill file check sheet: new stop finding `two_model_reading` (two different readers must agree, with a plain reason and a quoted line; a person still reads each sheet first). Page stays off (SKILL_CHECK unset); app/skill_checks.json still empty.
+Routes: /skill/{id}
+
+## 2026-12-23T20:50:00Z
+Version rule hardening after review: the two-week cool-off is counted from the day the refresh first reads a release clean (never the release's own date), restarts on a new release, and does not end while a named version still installs; the refresh reads every record known for a package; a pinned-version lookup answers not_a_version / no_such_version instead of not_named for a range, typo or missing version, and reads "v2.4.11" as 2.4.11. Still off.
+Routes: none
+
+## 2026-12-24T01:26:52.652846Z
+Reported repos: added okimesem1983/blender-ai-mcp-addon (SafeDep, 2026-12-06) to trust_gating_override.REPORTED_REPOS, CRITICAL with the report shown. Approved by Robin's card 2026-12-24. Closure grade C2 until deployed and checked live.
+Routes: served tier, get_assessment

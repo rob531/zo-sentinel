@@ -1,0 +1,12 @@
+[service]
+name = "users_per_org_distribution"
+import_path = "services.active.users_per_org_distribution.router"
+prefix = "/api/reports/orgs"
+tag = "users_per_org_distribution"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by zo_sentinel/publisher/auto_stage.py for a root-level builder
+# router. import_path names services.ACTIVE because that is where router.py
+# lives AFTER promote_staged_to_active passes it.

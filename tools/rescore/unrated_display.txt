@@ -1,0 +1,4 @@
+# Whether the live site shows "Unrated" (rating_evidence.py). 1 = on, 0 = off.
+# Read by the registry tier sync, the weekly backfill and the drift guard, never by Fly.
+# Keep equal to UNRATED_DISPLAY on Fly. Switching steps: docs/prereg/RATING_EVIDENCE_20261222.md
+0

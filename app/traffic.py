@@ -11,6 +11,20 @@ strings, no user ids):
   ref     external referrer host -> count (top hosts only)
   host    served host -> count (known hosted domains only, else "other")
   funnel  landing funnel event -> count (POST /api/funnel, whitelisted names)
+  embed   site that showed one of our badges -> count (the badge request's referrer host, or
+          "github-camo" for a badge in a GitHub README, which GitHub fetches without a referrer).
+          Only a browser or GitHub's image proxy counts: a crawler that sends a referrer is not
+          a page showing the badge to a reader.
+  funnel_bot  funnel events sent by software that names itself a bot or headless browser,
+          kept apart so they never read as visitors
+  badge_ids  server ids whose badge an outside site showed (capped per worker and day)
+  mcp     MCP endpoint use: "client|<name>" per initialize, "tool|<name>" per tool call. The
+          client name is the software's own name from the handshake, never a person or an address.
+          Calls from our own jobs are kept apart as "own|<tool>" and are never in "tool|". Each
+          outside tool call is also counted once as "src|<source>": "space" (our lookup page on
+          Hugging Face, used by a visitor), "browser" (another web page) or "client" (software).
+  note    whitelisted operational counts, e.g. requests the per-network limit refused or
+          would have refused
 
 Counts are flushed every few minutes to `app_stats` under
 `traffic:<YYYY-MM-DD>:<worker>`, overwriting that worker's cumulative row, so
@@ -37,6 +51,39 @@ log = logging.getLogger("traffic")
 
 FLUSH_EVERY_SECS = 300.0
 MAX_REF_HOSTS = 50
+MAX_BADGE_IDS = 500
+MAX_MCP_KEYS = 60
+_CAMO_RE = re.compile(r"github-camo", re.I)
+_CLIENT_NAME_RE = re.compile(r"[^A-Za-z0-9._ /@-]+")
+
+
+def embedder(user_agent: str | None, ref_host: str | None) -> str | None:
+    """Who showed the badge: an outside page (its host), or a GitHub README (GitHub's image proxy
+    fetches those and sends no referrer). None for a direct visit, our own pages, or a crawler:
+    crawlers made nearly all badge requests in December 2026 and some send a referrer."""
+    if _CAMO_RE.search(user_agent or ""):
+        return ref_host or "github-camo"
+    if ref_host and classify(user_agent) == "human":
+        return ref_host
+    return None
+
+
+# Our own scheduled checks say who they are in the User-Agent. Their lookups are not take-up.
+_OWN_RE = re.compile(r"registry-tier-drift-guard|agent-signal-watch|tower-health-ledger|"
+                     r"assaymark-(?:own|internal|monitor|probe)|"
+                     r"zo-(?:slo|health|accept|outside|sentinel)", re.I)
+MCP_SOURCES = {"space", "browser", "client"}
+NOTES = {"netlimit_would", "netlimit_refused"}
+
+
+def is_own(user_agent: str | None) -> bool:
+    return bool(_OWN_RE.search(user_agent or ""))
+
+
+def badge_id(path: str) -> str | None:
+    sid = (path or "").split("/badge/", 1)[-1] if "/badge/" in (path or "") else ""
+    sid = sid[:-4] if sid.endswith(".svg") else sid
+    return sid[:128] or None
 
 # AI assistants and AI-training crawlers, reported apart from search bots: being
 # cited by assistants is a launch channel in its own right.
@@ -61,7 +108,7 @@ _BUCKETS = {
     "", "app", "api", "static", "webhooks", "health", "disclaimer", "ask", "scan",
     "perspectives", "roadmap", "threat-intel", "dispute", "explore", "dashboard",
     "s", "server", "badge", "robots.txt", "sitemap.xml", "llms.txt", ".well-known",
-    "favicon.ico", "spine", "auth", "rbac",
+    "favicon.ico", "spine", "auth", "rbac", "evidence", "disputes", "usage",
 }
 
 KNOWN_HOSTS = {
@@ -129,6 +176,11 @@ class TrafficCounter:
         self._ref: Counter = Counter()
         self._host: Counter = Counter()
         self._funnel: Counter = Counter()
+        self._embed: Counter = Counter()
+        self._badge_ids: set = set()
+        self._mcp: Counter = Counter()
+        self._funnel_bot: Counter = Counter()
+        self._note: Counter = Counter()
         self._flush_every = flush_every
         self._last_flush = time.monotonic()
         self._flushing = False
@@ -143,6 +195,8 @@ class TrafficCounter:
         done = self._snapshot_locked()
         self._day = today
         self._by.clear(); self._ref.clear(); self._host.clear(); self._funnel.clear()
+        self._embed.clear(); self._badge_ids.clear(); self._mcp.clear()
+        self._funnel_bot.clear(); self._note.clear()
         return done
 
     def record(self, *, path: str, status: int, user_agent: str | None,
@@ -157,16 +211,53 @@ class TrafficCounter:
             self._host[host if host in KNOWN_HOSTS else "other"] += 1
             if ref and (ref in self._ref or len(self._ref) < MAX_REF_HOSTS):
                 self._ref[ref] += 1
+            if key.endswith("|/badge|2xx"):
+                who = embedder(user_agent, ref)
+                if who and (who in self._embed or len(self._embed) < MAX_REF_HOSTS):
+                    self._embed[who] += 1
+                sid = badge_id(path) if who else None
+                if sid and len(self._badge_ids) < MAX_BADGE_IDS:
+                    self._badge_ids.add(sid)
         if finished:
             self._flush_async(finished)
         self.maybe_flush()
 
-    def record_funnel(self, event: str) -> bool:
+    def record_funnel(self, event: str, user_agent: str | None = None) -> bool:
+        """user_agent, when given, sends an event from self-declared automation to funnel_bot."""
         if event not in FUNNEL_EVENTS:
+            return False
+        bot = user_agent is not None and classify(user_agent) != "human"
+        with self._lock:
+            finished = self._roll_day()
+            (self._funnel_bot if bot else self._funnel)[event] += 1
+        if finished:
+            self._flush_async(finished)
+        return True
+
+    def record_mcp(self, kind: str, name) -> bool:
+        """kind is "client" (one per initialize), "tool" (one per outside tool call), "own" (one
+        per tool call from our own jobs) or "src" (where an outside tool call came from)."""
+        if kind not in ("client", "tool", "own", "src"):
+            return False
+        if kind == "src" and name not in MCP_SOURCES:
+            return False
+        clean = _CLIENT_NAME_RE.sub("", str(name or ""))[:40].strip() or "unnamed"
+        key = f"{kind}|{clean}"
+        with self._lock:
+            finished = self._roll_day()
+            if key not in self._mcp and len(self._mcp) >= MAX_MCP_KEYS:
+                key = f"{kind}|other"
+            self._mcp[key] += 1
+        if finished:
+            self._flush_async(finished)
+        return True
+
+    def record_note(self, name: str) -> bool:
+        if name not in NOTES:
             return False
         with self._lock:
             finished = self._roll_day()
-            self._funnel[event] += 1
+            self._note[name] += 1
         if finished:
             self._flush_async(finished)
         return True
@@ -177,6 +268,9 @@ class TrafficCounter:
             "day": self._day, "worker": _worker_id(),
             "by": dict(self._by), "ref": dict(self._ref),
             "host": dict(self._host), "funnel": dict(self._funnel),
+            "embed": dict(self._embed), "badge_ids": sorted(self._badge_ids),
+            "mcp": dict(self._mcp), "funnel_bot": dict(self._funnel_bot),
+            "note": dict(self._note),
         }
 
     def snapshot(self) -> dict:
@@ -202,6 +296,54 @@ class TrafficCounter:
                 self._flushing = False
 
         threading.Thread(target=run, daemon=True).start()
+
+
+def usage_summary(snaps) -> dict:
+    """Take-up over a set of per-worker day rows (the values written to app_stats): badges shown
+    on outside sites, and software calling the MCP endpoint. Counts only, no names."""
+    sites, ids, clients, calls, inits, days = set(), set(), set(), 0, 0, set()
+    own, src = 0, Counter()
+    for v in snaps:
+        v = v if isinstance(v, dict) else json.loads(v)
+        days.add(v.get("day"))
+        sites |= set(v.get("embed") or {})
+        ids |= set(v.get("badge_ids") or [])
+        for k, n in (v.get("mcp") or {}).items():
+            kind, _, name = k.partition("|")
+            if kind == "client":
+                inits += int(n)
+                if name not in ("unnamed", "other"):
+                    clients.add(name)
+            elif kind == "tool":
+                calls += int(n)
+            elif kind == "own":
+                own += int(n)
+            elif kind == "src" and name in MCP_SOURCES:
+                src[name] += int(n)
+    # mcp_tool_calls never includes our own jobs' calls; those are reported beside it.
+    return {"days_with_data": len(days - {None}), "badge_embedding_sites": len(sites),
+            "badges_embedded": len(ids), "mcp_client_kinds": len(clients),
+            "mcp_sessions": inits, "mcp_tool_calls": calls,
+            "mcp_tool_calls_by_source": {k: src.get(k, 0) for k in sorted(MCP_SOURCES)},
+            "own_job_tool_calls": own}
+
+
+def read_usage(days: int = 7) -> dict:
+    """usage_summary over the last `days` days of app_stats rows. Read-only, one bounded query."""
+    from sqlalchemy import text
+
+    from .db import SessionLocal
+
+    since = datetime.now(timezone.utc).date().toordinal() - max(1, min(int(days), 90)) + 1
+    keys = [f"traffic:{datetime.fromordinal(since + i).strftime('%Y-%m-%d')}:%" for i in range(max(1, min(int(days), 90)))]
+    out = []
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('statement_timeout', '3000', true)"))
+        for k in keys:
+            out += [r[0] for r in db.execute(
+                text("SELECT value FROM app_stats WHERE key LIKE :k LIMIT 200"), {"k": k}).all()]
+    return {"days": len(keys), **usage_summary(out)}
 
 
 def _write_app_stats(snap: dict) -> None:

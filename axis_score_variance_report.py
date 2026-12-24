@@ -4,6 +4,7 @@ from typing import List, Optional
 import requests
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.read_surface_guard import require_small_corpus
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 import statistics
@@ -56,6 +57,7 @@ def get_axis_score_variance_report(
     variance_threshold: float = 0.05,
     db: Session = Depends(get_session)
 ):
+    require_small_corpus(db)
     try:
         # Get all unique server_id and axis_name combinations
         servers_axes = db.query(

@@ -1,99 +1,126 @@
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
-from typing import Optional, List
 from datetime import datetime
+from typing import List, Optional
 
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 
+import served_tier
 from app.db import get_session
-from app.models import McpServerRegistry, McpLlmAxisScore
+from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import stored_unrated
+from app.read_surface_guard import require_small_corpus
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["scoring"])
 
+
 class AxisData(BaseModel):
     axis_name: str
-    label: str
+    label: Optional[str] = None
+
 
 class TrustOverrideResult(BaseModel):
     triggered: bool
     tier: Optional[str] = None
     reason: Optional[str] = None
 
-class ScoringConsistencyResponse(BaseModel):
-    server_id: str
-    name: str
-    sft_risk_tier: str
-    derived_risk_tier: int
-    overall_risk_axis: AxisData
-    derived_axes: List[AxisData]
-    trust_override: TrustOverrideResult
-    consistency_score: float
 
-class ConsistencyAnomalyItem(BaseModel):
+class ScoringConsistencyResponse(BaseModel):
+    """Does the stored registry tier match the tier the live rule gives the newest labels?
+
+    derived_risk_tier is that published tier as 1 (LOW) to 4 (CRITICAL), 0 when there is
+    none. consistency_score is 1.0 on a match and null when there is nothing to compare.
+    """
     server_id: str
-    name: str
-    sft_risk_tier: str
+    name: Optional[str] = None
+    status: str                      # assessed | unassessed | unrated | under_recalibration
+    sft_risk_tier: Optional[str] = None
     derived_risk_tier: int
     overall_risk_axis: AxisData
     derived_axes: List[AxisData]
     trust_override: TrustOverrideResult
-    consistency_score: float
+    consistency_score: Optional[float] = None
+
+
+class ConsistencyAnomalyItem(ScoringConsistencyResponse):
     derived_severity: str
+
 
 class AnomalyListResponse(BaseModel):
     results: List[ConsistencyAnomalyItem]
     total: int
 
+
 tier_values = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
 
-def convert_to_tier(label: Optional[str]) -> int:
-    return tier_values.get(label, 0)
 
-def compute_consistency(sft_tier: str, derived_tier: int, override_tier: Optional[str]) -> float:
+def convert_to_tier(label: Optional[str]) -> int:
+    return tier_values.get((label or "").lower(), 0)
+
+
+def compute_consistency(sft_tier: Optional[str], derived_tier: int, override_tier: Optional[str]) -> float:
     sft_tier_val = convert_to_tier(sft_tier)
     penalty = min(abs(sft_tier_val - derived_tier) / 3.0, 1.0)
-    override_penalty = 0.2 if override_tier is not None and override_tier != sft_tier else 0.0
+    override_penalty = 0.2 if override_tier is not None and convert_to_tier(override_tier) != sft_tier_val else 0.0
     return max(0.0, 1.0 - penalty - override_penalty)
 
-@router.get("/servers/{server_id}/scoring-consistency", response_model=ScoringConsistencyResponse)
-def get_scoring_consistency(server_id: str, session=Depends(get_session)):
-    stmt = select(McpServerRegistry).where(McpServerRegistry.server_id == server_id)
-    result = session.execute(stmt)
-    server = result.scalar_one_or_none()
-    if not server:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Server not found")
 
-    scores_stmt = select(McpLlmAxisScore).where(McpLlmAxisScore.server_id == server_id)
-    scores_result = session.execute(scores_stmt)
-    all_scores = list(scores_result.scalars().all())
+def _newest_served(scores: list) -> list:
+    """The rows of the model version the public page serves (same pick as _latest_model_version)."""
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        scores = [s for s in scores if s.model_version in allowlist]
+    if not scores:
+        return []
+    newest = max(scores, key=lambda s: (s.scored_at or datetime.min, s.model_version)).model_version
+    return [s for s in scores if s.model_version == newest]
 
-    from trust_gating_override import trust_gate
-    axes_dict = {s.axis_name: s.label for s in all_scores}
-    trust_result = trust_gate(server.url, server.name, axes_dict)
-    override_tier = trust_result[0] if isinstance(trust_result, tuple) else trust_result
 
-    overall_score = next((s for s in all_scores if s.axis_name == 'overall_risk'), None)
-    derived_scores = [s for s in all_scores if s.axis_name != 'overall_risk']
-    derived_tier = max((convert_to_tier(s.label) for s in derived_scores), default=0)
+def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyResponse:
+    scores = _newest_served(all_scores)
+    model_version = scores[0].model_version if scores else None
+    hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
+    # The rating is withheld for too little evidence: nothing to compare, and the label is not shown.
+    unrated = not hidden and stored_unrated(server)
+    if hidden:
+        scores = []
 
-    consistency = compute_consistency(server.risk_tier, derived_tier, override_tier)
-    override_triggered = override_tier is not None and override_tier != server.risk_tier
+    labels = {s.axis_name: s.label for s in scores if s.label}
+    gate = served_tier.gate(server.url, server.name, labels)
+    published = None if unrated else served_tier.published_tier(server.url, server.name, labels, gate)
+    override_tier = published if gate["capped"] and not unrated else None
+    derived_tier = convert_to_tier(published)
+    consistency = (round(compute_consistency(server.risk_tier, derived_tier, override_tier), 2)
+                   if published else None)
 
     return ScoringConsistencyResponse(
         server_id=server.server_id,
         name=server.name,
-        sft_risk_tier=server.risk_tier,
+        status="under_recalibration" if hidden else "unrated" if unrated else "assessed" if published else "unassessed",
+        sft_risk_tier=None if hidden else server.risk_tier,
         derived_risk_tier=derived_tier,
-        overall_risk_axis=AxisData(axis_name=overall_score.axis_name, label=overall_score.label) if overall_score else AxisData(axis_name='overall_risk', label='unknown'),
-        derived_axes=[AxisData(axis_name=s.axis_name, label=s.label) for s in derived_scores],
+        overall_risk_axis=AxisData(axis_name="overall_risk", label="unknown" if unrated else labels.get("overall_risk", "unknown")),
+        derived_axes=[AxisData(axis_name=s.axis_name, label=s.label)
+                      for s in scores if s.axis_name != "overall_risk"],
         trust_override=TrustOverrideResult(
-            triggered=override_triggered,
+            triggered=gate["capped"] and not unrated,
             tier=override_tier,
-            reason=trust_result[1] if isinstance(trust_result, tuple) and len(trust_result) > 1 else None
+            reason=gate["trust_basis"] if gate["capped"] and not unrated else None,
         ),
-        consistency_score=round(consistency, 2)
+        consistency_score=consistency,
     )
+
+
+@router.get("/servers/{server_id}/scoring-consistency", response_model=ScoringConsistencyResponse)
+def get_scoring_consistency(server_id: str, session=Depends(get_session)):
+    server = session.get(McpServerRegistry, server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail="Server not found")
+    scores = session.execute(
+        select(McpLlmAxisScore).where(McpLlmAxisScore.server_id == server_id)).scalars().all()
+    return _assess(server, scores)
+
 
 @router.get("/scoring/consistency-anomalies", response_model=AnomalyListResponse)
 def get_consistency_anomalies(
@@ -101,122 +128,19 @@ def get_consistency_anomalies(
     limit: int = Query(50, ge=1, le=500),
     session=Depends(get_session)
 ):
+    require_small_corpus(session)
     min_severity_tier = convert_to_tier(min_severity)
-    # McpServerRegistry has no `llm_axis_scores` relationship; join to the scores
-    # table on server_id and group the axis scores per server in-process.
-    stmt = select(McpServerRegistry).join(
-        McpLlmAxisScore, McpServerRegistry.server_id == McpLlmAxisScore.server_id
-    ).distinct()
-    result = session.execute(stmt)
-    servers = result.unique().scalars().all()
-
     scores_by_server: dict[str, list] = {}
-    for score in session.execute(select(McpLlmAxisScore)).scalars().all():
+    for score in session.execute(select(McpLlmAxisScore)).scalars():
         scores_by_server.setdefault(score.server_id, []).append(score)
 
-    from trust_gating_override import trust_gate
     anomalies = []
-    for server in servers:
-        all_scores = scores_by_server.get(server.server_id, [])
-        if not all_scores:
-            continue
-        axes_dict = {s.axis_name: s.label for s in all_scores}
-        trust_result = trust_gate(server.url, server.name, axes_dict)
-        override_tier = trust_result[0] if isinstance(trust_result, tuple) else trust_result
-
-        overall_score = next((s for s in all_scores if s.axis_name == 'overall_risk'), None)
-        derived_scores = [s for s in all_scores if s.axis_name != 'overall_risk']
-        derived_tier = max((convert_to_tier(s.label) for s in derived_scores), default=0)
-
-        consistency = compute_consistency(server.risk_tier, derived_tier, override_tier)
-        override_triggered = override_tier is not None and override_tier != server.risk_tier
-
-        if consistency < 1.0 and derived_tier >= min_severity_tier:
+    for server in session.execute(select(McpServerRegistry)).scalars():
+        found = _assess(server, scores_by_server.get(server.server_id, []))
+        if (found.consistency_score is not None and found.consistency_score < 1.0
+                and found.derived_risk_tier >= min_severity_tier):
             anomalies.append(ConsistencyAnomalyItem(
-                server_id=server.server_id,
-                name=server.name,
-                sft_risk_tier=server.risk_tier,
-                derived_risk_tier=derived_tier,
-                overall_risk_axis=AxisData(axis_name=overall_score.axis_name, label=overall_score.label) if overall_score else AxisData(axis_name='overall_risk', label='unknown'),
-                derived_axes=[AxisData(axis_name=s.axis_name, label=s.label) for s in derived_scores],
-                trust_override=TrustOverrideResult(
-                    triggered=override_triggered,
-                    tier=override_tier,
-                    reason=trust_result[1] if isinstance(trust_result, tuple) and len(trust_result) > 1 else None
-                ),
-                consistency_score=round(consistency, 2),
-                derived_severity=overall_score.label if overall_score else 'unknown'
-            ))
+                **found.model_dump(), derived_severity=found.overall_risk_axis.label))
 
     anomalies.sort(key=lambda x: x.consistency_score)
     return AnomalyListResponse(results=anomalies[:limit], total=len(anomalies))
-
-if __name__ == "__main__":
-    from unittest.mock import patch
-    from fastapi.testclient import TestClient
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-    from app.models import Base
-
-    def mock_trust_gate(url, name, axes):
-        if 'override' in name.lower():
-            return ('critical', 'manual override')
-        return ('medium', 'default')
-
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.bind = engine
-    Base.metadata.create_all(engine)
-    TestingSessionLocal = sessionmaker(bind=engine)
-    session = TestingSessionLocal()
-
-    session.add(McpServerRegistry(server_id="srv1", name="ConsistentServer", url="https://consistent.example.com", risk_tier="low"))
-    session.add(McpServerRegistry(server_id="srv2", name="MismatchServer", url="https://mismatch.example.com", risk_tier="low"))
-    session.add(McpServerRegistry(server_id="srv3", name="OverrideServer", url="https://override.example.com", risk_tier="high"))
-
-    now = datetime.utcnow()
-    session.add(McpLlmAxisScore(server_id="srv1", axis_name="overall_risk", label="low", p_top=0.1, p_critical=0.0, escalated=False, scored_at=now))
-    for ax in ["auth_strength", "capability_breadth", "data_sensitivity", "network_egress", "maintainer_trust", "exploit_surface"]:
-        session.add(McpLlmAxisScore(server_id="srv1", axis_name=ax, label="low", p_top=0.1, p_critical=0.0, escalated=False, scored_at=now))
-
-    session.add(McpLlmAxisScore(server_id="srv2", axis_name="overall_risk", label="high", p_top=0.8, p_critical=0.2, escalated=True, scored_at=now))
-    for ax in ["auth_strength", "capability_breadth", "data_sensitivity", "network_egress", "maintainer_trust", "exploit_surface"]:
-        label = "high" if ax == "capability_breadth" else "low"
-        session.add(McpLlmAxisScore(server_id="srv2", axis_name=ax, label=label, p_top=0.1, p_critical=0.0, escalated=False, scored_at=now))
-
-    session.add(McpLlmAxisScore(server_id="srv3", axis_name="overall_risk", label="high", p_top=0.7, p_critical=0.1, escalated=False, scored_at=now))
-    for ax in ["auth_strength", "capability_breadth", "data_sensitivity", "network_egress", "maintainer_trust", "exploit_surface"]:
-        session.add(McpLlmAxisScore(server_id="srv3", axis_name=ax, label="medium", p_top=0.3, p_critical=0.05, escalated=False, scored_at=now))
-
-    session.commit()
-
-    with patch("app.api.scoring_consistency_audit_api.trust_gate", mock_trust_gate):
-        from app.api.scoring_consistency_audit_api import router as api_router
-        from fastapi import FastAPI
-        app = FastAPI()
-        app.include_router(api_router)
-        client = TestClient(app)
-
-        resp1 = client.get("/servers/srv1/scoring-consistency")
-        assert resp1.status_code == 200
-        data1 = resp1.json()
-        assert data1["consistency_score"] == 1.0, f"Server 1: expected 1.0, got {data1['consistency_score']}"
-
-        resp2 = client.get("/servers/srv2/scoring-consistency")
-        assert resp2.status_code == 200
-        data2 = resp2.json()
-        assert data2["consistency_score"] == 0.7, f"Server 2: expected 0.7, got {data2['consistency_score']}"
-
-        resp3 = client.get("/servers/srv3/scoring-consistency")
-        assert resp3.status_code == 200
-        data3 = resp3.json()
-        assert data3["consistency_score"] == 0.8, f"Server 3: expected 0.8, got {data3['consistency_score']}"
-
-        anomalies_resp = client.get("/scoring/consistency-anomalies?min_severity=low&limit=50")
-        assert anomalies_resp.status_code == 200
-        anomalies = anomalies_resp.json()["results"]
-        assert len(anomalies) == 3, f"Expected 3 anomalies, got {len(anomalies)}"
-
-    session.close()
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-    print("PASS")

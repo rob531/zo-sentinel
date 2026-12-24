@@ -57,6 +57,16 @@ jobs:
       - name: Deterministic capmap pull-check (BLOCKING -- fails on schema drift)
         run: python tools/pull_check.py
 
+      - name: Async-blocking gate (BLOCKING -- a mounted async route handler must not block the event loop)
+        # r11-90: GET /dashboard/overview did requests.post inside an async handler and stalled the
+        # whole worker. Stdlib AST scan of the spine-mounted modules; rc 1 lists `path:handler`.
+        run: python scripts/check_async_blocking.py
+
+      - name: Guarded-fallback gate (BLOCKING -- a missing-sibling try/except import must not bind a serving stand-in)
+        # r11-107: services/active/server_cve_search_consumer served fabricated CVEs through exactly this
+        # shape. Stdlib AST scan of services/active + un-vetoed services/staged; rc 1 lists `path:line`.
+        run: python scripts/check_guarded_fallbacks.py
+
       - name: Feature-completeness report (REPORT-ONLY -- renders capmap -> HTML)
         # pull_check above SCANS the capmap and gates on drift; this RENDERS the same
         # capmap into the self-contained feature_completeness.html the tool's docstring

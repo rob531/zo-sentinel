@@ -6,6 +6,7 @@ import base64
 import json
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.rating_view import shown_scores
 from sqlalchemy import func, and_, or_, desc
 from sqlalchemy.orm import Session
 from serving_model_allowlist import serving_model_allowlist
@@ -131,7 +132,7 @@ def get_axis_scores(
     page = results[:limit]
 
     rows = []
-    for result in page:
+    for result in shown_scores(db, page):
         row = AxisScoreRow(
             server_id=result.server_id,
             axis_name=result.axis_name,
@@ -183,7 +184,7 @@ def get_server_axis_scores(
     server_id: str,
     db: Session = Depends(get_session)
 ):
-    results = _get_axis_scores(db, server_id=server_id, limit=200)
+    results = shown_scores(db, _get_axis_scores(db, server_id=server_id, limit=200))
 
     rows = []
     for result in results:
@@ -239,13 +240,15 @@ def get_server_axis_summary(
     ).label("rn")
     sub = (
         db.query(
-            base_sq.c.axis_name, base_sq.c.label, base_sq.c.label_index,
+            base_sq.c.server_id, base_sq.c.axis_name, base_sq.c.label, base_sq.c.label_index,
             base_sq.c.p_top, base_sq.c.p_critical, base_sq.c.p_danger,
-            base_sq.c.escalated, base_sq.c.scored_at, rn,
+            base_sq.c.escalated, base_sq.c.scored_at,
+            base_sq.c.model_version,  # read by shown_scores (held-back pool), not returned
+            rn,
         )
         .subquery()
     )
-    results = db.query(sub).filter(sub.c.rn == 1).all()
+    results = shown_scores(db, db.query(sub).filter(sub.c.rn == 1).all())
 
     rows = []
     for result in results:

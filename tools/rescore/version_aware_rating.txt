@@ -1,0 +1,4 @@
+# Whether a malicious current release floors a listing at CRITICAL (version_floors.py). 1 = on, 0 = off.
+# Read by the registry tier sync, the weekly backfill and the drift guard, never by Fly.
+# Keep equal to VERSION_AWARE_RATING on Fly.
+0

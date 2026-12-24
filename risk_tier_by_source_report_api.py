@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import Dict, List
 from app.db import get_session
 from app.models import McpServerRegistry
+from app.read_surface_guard import arm_statement_timeout, timeout_as_503
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -13,35 +15,19 @@ class RiskTierCounts(BaseModel):
 
 @router.get("/report/risk-tiers-by-source", response_model=List[RiskTierCounts])
 def get_risk_tiers_by_source(db: Session = Depends(get_session)):
+    arm_statement_timeout(db)
     try:
-        # Query the database to get all server registries with their risk tiers
-        registries = db.query(
-            McpServerRegistry.registry_source,
-            McpServerRegistry.risk_tier
-        ).all()
-
-        # Aggregate the results by source and risk tier
-        source_tier_counts = {}
-        for source, tier in registries:
-            if source not in source_tier_counts:
-                source_tier_counts[source] = {}
-            if tier not in source_tier_counts[source]:
-                source_tier_counts[source][tier] = 0
-            source_tier_counts[source][tier] += 1
-
-        # Convert the aggregated data to the response model
-        result = []
-        for source, tiers in source_tier_counts.items():
-            result.append(
-                RiskTierCounts(
-                    source=source,
-                    tier_counts=tiers
-                )
-            )
-
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        rows = db.query(McpServerRegistry.registry_source, McpServerRegistry.risk_tier,
+                        func.count()).group_by(McpServerRegistry.registry_source,
+                                               McpServerRegistry.risk_tier).all()
+    except Exception as exc:
+        raise timeout_as_503(exc)
+    by_source: Dict[str, Dict[str, int]] = {}
+    for source, tier, count in rows:
+        tiers = by_source.setdefault(source or "unknown", {})
+        key = tier or "unassessed"
+        tiers[key] = tiers.get(key, 0) + count
+    return [RiskTierCounts(source=s, tier_counts=t) for s, t in by_source.items()]
 
 if __name__ == "__main__":
     from fastapi.testclient import TestClient

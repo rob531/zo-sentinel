@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import shown_scores
 from clerk_m2m_auth import Principal, get_principal
 
 router = APIRouter(tags=["export"])
@@ -40,7 +41,7 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     writer = csv.writer(output)
     if include_headers:
         writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger"])
-    for score in scores:
+    for score in shown_scores(db, scores):
         writer.writerow([
             score.axis_name,
             score.label,

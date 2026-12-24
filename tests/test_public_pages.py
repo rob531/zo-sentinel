@@ -21,7 +21,7 @@ def test_disclaimer_and_dispute_on_every_page():
     for v in (_view(), _view(tier="CRITICAL"), _view(held_back=True), _view(status="unassessed", tier=None)):
         h = P.render_page(v)
         assert "automated heuristic estimations" in h and "not statements of fact" in h
-        assert "/dispute?server_id=abc123" in h
+        assert "/dispute#server_id=abc123" in h
         assert 'id="ack"' in h  # one-time acknowledgement
 
 
@@ -135,6 +135,47 @@ def test_every_listed_static_page_is_served_indexable_html():
         assert r.status_code == 200, p
         assert "text/html" in r.headers.get("content-type", ""), p
         assert "noindex" not in r.text.lower() and "noindex" not in r.headers.get("x-robots-tag", "").lower(), p
+
+
+def _rfc9309_allowed(body, target):
+    # RFC 9309 2.2.2: the longest matching path prefix wins; on a tie, allow wins.
+    best = (-1, True)
+    for ln in body.splitlines():
+        k, _, v = ln.partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k in ("allow", "disallow") and v and target.startswith(v):
+            cand = (len(v), k == "allow")
+            if cand[0] > best[0] or (cand[0] == best[0] and cand[1]):
+                best = cand
+    return best[1]
+
+
+def test_robots_rules_hold_under_longest_and_first_match_parsers():
+    # r11-74: each /s/<id> page linked /dispute?server_id=<id>, a crawlable duplicate of
+    # the form (its canonical is bare /dispute): 170k of 444k requests on 2026-12-22.
+    # The leading "Allow: /" also voided every Disallow for first-match parsers.
+    import urllib.robotparser
+    body = P.robots().body.decode()
+    assert "disallow:" in body.lower(), "degenerate: robots.txt returned no Disallow rules"
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse(body.splitlines())
+    o = P._origin()
+    blocked = ("/dispute?server_id=61f9b957cf64a3d2009a14dbe8ca5280", "/api/x", "/admin",
+               "/app", "/webhooks/clerk")
+    crawlable = ("/dispute", "/s/61f9b957cf64a3d2009a14dbe8ca5280", "/", "/scan", "/disclaimer")
+    for agent in ("GPTBot", "ClaudeBot", "Googlebot", "*"):
+        for p in blocked:
+            assert not _rfc9309_allowed(body, p), ("rfc9309", agent, p)
+            assert not rp.can_fetch(agent, o + p), ("first-match", agent, p)
+        for p in crawlable:
+            assert _rfc9309_allowed(body, p), ("rfc9309", agent, p)
+            assert rp.can_fetch(agent, o + p), ("first-match", agent, p)
+
+
+def test_server_page_dispute_link_is_nofollow():
+    for v in (_view(), _view(tier="CRITICAL"), _view(held_back=True)):
+        h = P.render_page(v)
+        assert '<a href="/dispute#server_id=abc123" rel="nofollow">' in h
 
 
 def test_sql_held_back_pattern_matches_python():
@@ -300,3 +341,62 @@ def test_server_page_jsonld_injection_safe():  # Pole B: a hostile name cannot b
     g = _json.loads(block)  # parses despite the hostile name
     bl = [n for n in g["@graph"] if n["@type"] == "BreadcrumbList"][0]
     assert "<script>" in bl["itemListElement"][1]["name"]  # decodes to the literal, safely on the wire
+
+
+# --- 2026-12-23: badge and dispute links drew crawlers; a per-network limit, off by default.
+def test_badge_link_is_nofollow_and_badges_are_off_limits_to_crawlers():
+    h = P.render_page(_view())
+    assert '<a href="/badge/abc123.svg" rel="nofollow">' in h
+    assert "/dispute?server_id=" not in h       # one form URL for a crawler, id in the fragment
+    body = P.robots().body.decode()
+    import urllib.robotparser
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse(body.splitlines())
+    o = P._origin()
+    for agent in ("GPTBot", "ClaudeBot", "Googlebot", "*"):
+        assert not _rfc9309_allowed(body, "/badge/abc123.svg")
+        assert not rp.can_fetch(agent, o + "/badge/abc123.svg")
+        assert rp.can_fetch(agent, o + "/s/abc123") and rp.can_fetch(agent, o + "/dispute")
+
+
+class _Req:
+    def __init__(self, ip, ua="Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36"):
+        self.headers = {"fly-client-ip": ip, "user-agent": ua}
+        self.client = None
+
+
+def test_network_groups_neighbouring_addresses():
+    assert P._network("203.0.113.7") == P._network("203.0.113.250") == "203.0.113.0/24"
+    assert P._network("203.0.114.7") != P._network("203.0.113.7")
+    assert P._network("2001:db8:1:2::1") == P._network("2001:db8:1:ffff::9")
+    assert P._network("::ffff:203.0.113.7") == "203.0.113.0/24"
+    assert P._network("not-an-address") == "?"
+
+
+def test_network_limit_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("PUBLIC_NET_LIMIT_PER_MIN", raising=False)
+    monkeypatch.setattr(P, "NET_LIMITER", P._RateLimiter())
+    assert all(P._net_limited(_Req(f"203.0.113.{i % 250}")) is None for i in range(500))
+    assert not P.NET_LIMITER._hits               # off means it does not even count
+
+
+def test_network_limit_observes_then_enforces_and_spares_search_engines(monkeypatch):
+    from app import traffic as T
+    notes = []
+    monkeypatch.setattr(T.COUNTER, "record_note", lambda n: notes.append(n) or True)
+    monkeypatch.setenv("PUBLIC_NET_LIMIT_PER_MIN", "5")
+    monkeypatch.delenv("PUBLIC_NET_LIMIT_ENFORCE", raising=False)
+    monkeypatch.setattr(P, "NET_LIMITER", P._RateLimiter())
+    # observe: a spread-out scrape from one network is counted, never refused
+    assert all(P._net_limited(_Req(f"203.0.113.{i}")) is None for i in range(20))
+    assert notes == ["netlimit_would"] * 15
+    # enforce: the same scrape is refused; another network and a search engine are not
+    monkeypatch.setenv("PUBLIC_NET_LIMIT_ENFORCE", "1")
+    r = P._net_limited(_Req("203.0.113.99"))
+    assert r is not None and r.status_code == 429 and r.headers["retry-after"] == "60"
+    assert notes[-1] == "netlimit_refused"
+    assert P._net_limited(_Req("198.51.100.4")) is None
+    google = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    assert P._net_limited(_Req("203.0.113.99", google)) is None
+    monkeypatch.setenv("PUBLIC_NET_LIMIT_PER_MIN", "junk")
+    assert P._net_limited(_Req("203.0.113.99")) is None

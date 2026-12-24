@@ -82,6 +82,7 @@
   .toggle{margin-top:1rem;text-align:center;font-size:.82rem}
   .footnav{margin-top:1.1rem;display:flex;gap:1rem;flex-wrap:wrap;font-size:.8rem;color:var(--mut)}
 </style>
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Guide for agents (llms.txt)">
 </head>
 <body>
 <main class="card">
@@ -107,6 +108,8 @@
     <p class="toggle" id="toggle"></p>
     <p class="muted" id="fallback"></p>
   </div>
+
+  <p class="muted" id="for-agents"><b>For agents and scripts.</b> Start at <a href="/llms.txt">/llms.txt</a>. Look servers up over MCP at <a href="/mcp"><code>/mcp</code></a> (streamable HTTP, no sign-in; tools <code>search_servers</code> and <code>get_assessment</code>), or search as JSON at <a href="/servers/search?q=filesystem&amp;limit=5"><code>/servers/search?q=&lt;name&gt;</code></a>. Each server has a page at <code>/s/&lt;server_id&gt;</code>.</p>
 
   <nav class="footnav" aria-label="Public links">
     <a href="/scan">Scan config</a>

@@ -1,55 +1,64 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.read_surface_guard import arm_statement_timeout, timeout_as_503
 
 router = APIRouter()
 
 class ServerInfo(BaseModel):
     server_id: str
-    name: str
-    first_seen: datetime
-    registry_source: str
-    days_pending: int
+    name: Optional[str] = None
+    first_seen: Optional[datetime] = None
+    registry_source: Optional[str] = None
+    days_pending: Optional[int] = None
 
 class NeverScoredResponse(BaseModel):
     servers: List[ServerInfo]
-    total_count: int
+    has_more: bool
     as_of: str
 
-def get_never_scored_servers(db: Session) -> List[ServerInfo]:
-    """Get servers present in registry but absent from scores."""
-    subquery = db.query(McpLlmAxisScore.server_id).subquery()
-    servers = (
-        db.query(McpServerRegistry)
-        .filter(~McpServerRegistry.server_id.in_(subquery))
-        .order_by(McpServerRegistry.first_seen.asc())
-        .all()
-    )
+def _aware(ts: datetime) -> datetime:
+    """Registry timestamps carry a time zone on Postgres and none on sqlite."""
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
-    now = datetime.utcnow()
+def get_never_scored_servers(db: Session, limit: int, offset: int = 0) -> List[ServerInfo]:
+    """Servers present in registry but absent from scores, oldest first, one page at a time."""
+    scored = select(McpLlmAxisScore.id).where(
+        McpLlmAxisScore.server_id == McpServerRegistry.server_id).exists()
+    rows = db.query(McpServerRegistry.server_id, McpServerRegistry.name, McpServerRegistry.first_seen,
+                    McpServerRegistry.registry_source).filter(~scored).order_by(
+        McpServerRegistry.first_seen.asc(), McpServerRegistry.server_id).offset(offset).limit(limit).all()
+    now = datetime.now(timezone.utc)
     return [
         ServerInfo(
-            server_id=server.server_id,
-            name=server.name,
-            first_seen=server.first_seen,
-            registry_source=server.registry_source,
-            days_pending=(now - server.first_seen).days,
+            server_id=r.server_id,
+            name=r.name,
+            first_seen=r.first_seen,
+            registry_source=r.registry_source,
+            days_pending=(now - _aware(r.first_seen)).days if r.first_seen else None,
         )
-        for server in servers
+        for r in rows
     ]
 
 @router.get("/servers/never-scored", response_model=NeverScoredResponse)
-def never_scored_backlog(db: Session = Depends(get_session)) -> NeverScoredResponse:
-    servers = get_never_scored_servers(db)
+def never_scored_backlog(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=10000),
+                         db: Session = Depends(get_session)) -> NeverScoredResponse:
+    """One page of the backlog. It carries no total: counting the backlog is a background job."""
+    arm_statement_timeout(db)
+    try:
+        servers = get_never_scored_servers(db, limit + 1, offset)
+    except Exception as exc:
+        raise timeout_as_503(exc)
     return NeverScoredResponse(
-        servers=servers,
-        total_count=len(servers),
+        servers=servers[:limit],
+        has_more=len(servers) > limit,
         as_of=datetime.utcnow().isoformat(),
     )
 
@@ -90,5 +99,5 @@ if __name__ == "__main__":
     assert response.status_code == 200
     data = response.json()
     assert len(data["servers"]) > 0
-    assert data["total_count"] == len(data["servers"])
+    assert data["has_more"] is False
     print("PASS")

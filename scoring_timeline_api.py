@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
 
 router = APIRouter()
@@ -31,7 +33,7 @@ class ScoringTimelineResponse(BaseModel):
 def get_scoring_timeline(
     server_id: str,
     limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_session),
@@ -48,7 +50,7 @@ def get_scoring_timeline(
              .limit(limit).offset(offset).all())
 
     snapshots: dict = {}
-    for r in rows:
+    for r in shown_scores(db, rows):
         key = r.scored_at.isoformat() if r.scored_at else None
         if r.axis_name in AXES:
             snapshots.setdefault(key, {})[r.axis_name] = {"p_top": r.p_top, "label": r.label}

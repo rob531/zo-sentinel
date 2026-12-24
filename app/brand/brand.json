@@ -26,8 +26,8 @@
   ],
   "unknown_word": "Unassayed",
   "unknown_sentence": "Unassayed: not enough evidence yet.",
-  "badge_format": "AssayMark: {tier} · evidence {evidence:.2f}",
-  "attribution": "AssayMark · evidence {evidence:.2f}",
+  "badge_format": "AssayMark: {tier} · model certainty {evidence:.2f}",
+  "attribution": "AssayMark · model certainty {evidence:.2f}",
   "canonical_origin": "https://ai-assaymark.ai",
   "origin_note": "Hosted canonical comes from the Fly CANONICAL_HOST secret (app/main.py); mcprisky.io and the other old domains 301/308 to it after the cutover. /webhooks/ never redirects.",
   "logo": {
@@ -41,7 +41,7 @@
     "Name the product 'AssayMark'. Never 'MCPRisky', 'MCP Risky' or a hyphenated 'ai-assaymark' in user-facing copy.",
     "Say 'agent protocol servers' (or name the protocol) instead of 'MCP servers' unless the page is MCP-specific.",
     "Promise measurement, never safety: 'assessed', 'assayed', 'scored', 'evidence', 'verdict'; never 'safe', 'certified', 'protected', 'guaranteed', 'shield', 'guard'. Verdict DATA labels (TRUSTED_GENERAL etc.) stay as data; don't use 'trust score' in marketing copy.",
-    "Lead with evidence, not adjectives: tier + evidence ('HIGH · evidence 0.72', 'HIGH · 3 evidence axes'); no sensational cyber copy.",
+    "Lead with measurements, not adjectives: tier + model certainty ('HIGH · model certainty 0.72'). Never call model certainty 'evidence': it is how sure the model is of its label, not how much it had to read; no sensational cyber copy.",
     "UNKNOWN is a normal result: write 'Unassayed' with the reason ('Unassayed: not enough evidence yet'), never 'N/A', 'Pending', '0 risk' or a blank.",
     "Sentence case for buttons and headings; no '// comment' prefixes; no emoji in headings.",
     "Wordmark markup is Assay<span>Mark</span> styled by tokens; never inline a colour or glow."

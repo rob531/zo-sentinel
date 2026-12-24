@@ -71,7 +71,7 @@ def get_cadence_job_runs_health(
 
     # Summary aggregation
     total = len(rows)
-    success = sum(1 for r in rows if r.status == "success")
+    success = sum(1 for r in rows if r.status == "ok")
     failed = sum(1 for r in rows if r.status == "failed")
     running = sum(1 for r in rows if r.status == "running")
     error = sum(1 for r in rows if r.status == "error")
@@ -141,7 +141,7 @@ if __name__ == "__main__":
     seed_data = [
         CadenceJobRun(
             job="job_a",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=1),
             finished_at=now - timedelta(hours=1, minutes=30),
             rows_affected=10,
@@ -173,7 +173,7 @@ if __name__ == "__main__":
         ),
         CadenceJobRun(
             job="job_e",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=25),  # outside 24h window
             finished_at=now - timedelta(hours=25, minutes=5),
             rows_affected=7,

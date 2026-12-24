@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import shown_scores
 from trust_gating_override import trust_gate
 
 router = APIRouter(prefix="/api/probes", tags=["probes"])
@@ -115,7 +116,7 @@ def get_axis_attribution(
 
     label_by: dict[tuple[str, str, str], Optional[str]] = {}
     ver_min_scored: dict[str, dict[str, Optional[datetime]]] = {}
-    for sid, ax_name, mv, lbl, sat in score_rows:
+    for sid, ax_name, mv, lbl, sat in shown_scores(db, score_rows):
         label_by[(sid, ax_name, mv)] = lbl
         vm = ver_min_scored.setdefault(sid, {})
         if mv not in vm:

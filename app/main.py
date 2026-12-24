@@ -103,6 +103,17 @@ async def lifespan(app: FastAPI):
             "perspective aggregate refresher not started; route will fall back to live",
             exc_info=True,
         )
+    # r11-114: /servers/axis-distribution default view from a snapshot (two full
+    # scans of mcp_llm_axis_scores per live call). Same best-effort contract.
+    try:
+        from server_axis_score_distribution_api import _snapshot as _AXIS_DIST
+
+        _AXIS_DIST.start()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "axis-distribution refresher not started; route will fall back to live",
+            exc_info=True,
+        )
     # Auto-invite real people from the Clerk waitlist when Clerk is in
     # sign_up_mode=waitlist (idles in public mode). Free Backend API only; filters
     # junk and caps per run. One worker per machine via a file lock. Disable
@@ -163,6 +174,122 @@ class RejectNulMiddleware:
 
 
 app.add_middleware(RejectNulMiddleware)
+
+
+# Unauthenticated routes that parse a request body, and the most each may read
+# (r11-82). Exact paths only; longest-prefix logic would let a new route inherit
+# a small cap by accident. Any path not listed gets _BODY_CAP_DEFAULT below
+# (r11-84). /api/funnel and /api/csp-report cap inside their handlers.
+_BODY_CAPS = {
+    "/mcp": 65536,              # JSON-RPC; a 20-message batch is a few KB
+    "/auth/register": 16384,
+    "/auth/login": 16384,
+    "/auth/refresh": 16384,
+    # Raw bytes read before svix verify (r11-83). Clerk user events are a few KB
+    # (user metadata is capped at 8 KB combined) and 1 MiB is Svixs own payload
+    # ceiling, so a real delivery is never refused, while a 400 MB unsigned POST is no longer
+    # buffered whole into a <1 GB worker just to fail its signature.
+    "/webhooks/clerk": 1048576,
+}
+_BODY_CAP_PREFIXES = (("/auth/oauth/", 16384),)  # /auth/oauth/{provider}/callback
+_BODY_CAP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Every other write path (r11-84). FastAPI reads and parses a pydantic body
+# BEFORE it runs the route's dependencies, so get_principal / require_admin
+# routes (/api/scan, /api/ask, /api/disputes, /api/submit, /api/watchlist,
+# /api/perspectives, /api/admin/*, PUT /servers/{id}/verdict ...) parsed an
+# unauthenticated body of any size and only then answered 401. The largest real
+# body on any of them is an /api/scan config of at most 50 entries (tens of KB),
+# so 1 MiB never refuses a real request. A new route that needs more must add
+# its own row above; the default fails closed, not open.
+_BODY_CAP_DEFAULT = 1048576
+# Beacons that stream-cap inside their handlers and answer 204 to any body;
+# left to their own (smaller) caps so that contract is unchanged.
+_BODY_CAP_SELF = frozenset({"/api/funnel", "/api/csp-report"})
+
+
+def _body_cap_for(path: str):
+    if path in _BODY_CAPS:
+        return _BODY_CAPS[path]
+    for prefix, cap in _BODY_CAP_PREFIXES:
+        if path.startswith(prefix):
+            return cap
+    if path in _BODY_CAP_SELF:
+        return None
+    return _BODY_CAP_DEFAULT
+
+
+class BodyCapMiddleware:
+    """Refuse an oversized body on the unauthenticated routes in _BODY_CAPS (r11-82, r11-83).
+
+    POST /mcp read `await request.body()` with no limit, and the /auth/* routes
+    take pydantic bodies, which the framework reads and parses whole before the
+    handler runs. Nothing else caps a body (gunicorn/uvicorn defaults, no Fly
+    concurrency limit), so one large unauthenticated POST could take a <1 GB worker
+    to OOM, the r11-79 /api/funnel defect on five more routes.
+
+    For a capped path this reads at most cap+1 bytes (a declared Content-Length
+    over the cap is refused before reading anything; a chunked body is counted as
+    it arrives) and answers 413 without calling the app. A body within the cap is
+    replayed to the app unchanged, so handlers see the same bytes. Any other
+    write path gets _BODY_CAP_DEFAULT (r11-84); only the self-capping beacons in
+    _BODY_CAP_SELF and non-write methods pass through with their body unread.
+    """
+
+    _BODY = b'{"detail":"request body too large"}'
+
+    def __init__(self, app):
+        self.app = app
+
+    async def _refuse(self, scope, send):
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(self._BODY)).encode()),
+                                (b"connection", b"close")]})
+        await send({"type": "http.response.body", "body": self._BODY, "more_body": False})
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") not in _BODY_CAP_METHODS:
+            return await self.app(scope, receive, send)
+        path = scope.get("path") or ""
+        root = scope.get("root_path") or ""
+        if root and path.startswith(root):  # ASGI: path includes root_path
+            path = path[len(root):] or "/"
+        cap = _body_cap_for(path)
+        if cap is None:
+            return await self.app(scope, receive, send)
+        for name, value in scope.get("headers") or []:
+            if name.lower() == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    return await self._refuse(scope, send)
+                if declared < 0 or declared > cap:
+                    return await self._refuse(scope, send)
+        buf = bytearray()
+        while True:
+            message = await receive()
+            if message.get("type") == "http.disconnect":
+                # The client is gone; still answer, so an outer BaseHTTPMiddleware
+                # does not raise "No response returned." The send is a no-op.
+                return await self._refuse(scope, send)
+            buf += message.get("body", b"")
+            if len(buf) > cap:
+                return await self._refuse(scope, send)
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(buf), "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
+app.add_middleware(BodyCapMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS or ["*"],
@@ -310,7 +437,8 @@ _NOT_FOUND_HTML = (
     '<a class="brand" href="/">AssayMark</a><h1>Page not found</h1>'
     "<p>There is no page at this address. It may have moved, or the link may be mistyped.</p>"
     '<ul><li><a href="/">Home</a></li><li><a href="/scan">Scan an agent protocol server</a></li>'
-    '<li><a href="/dispute">Dispute or correct a listing</a></li></ul>'
+    '<li><a href="/dispute">Dispute or correct a listing</a></li>'
+    '<li>Agents and scripts: start at <a href="/llms.txt">/llms.txt</a></li></ul>'
     "</main></body></html>"
 )
 
@@ -355,6 +483,8 @@ from . import public_pages as _public_pages
 app.include_router(_public_pages.router)
 from . import mcp_endpoint as _mcp_endpoint  # public read-only MCP lookup at POST /mcp
 app.include_router(_mcp_endpoint.router)
+from . import skill_check as _skill_check  # skill file check sheets; 404 unless SKILL_CHECK=1
+app.include_router(_skill_check.router)
 
 _STATIC = pathlib.Path(__file__).parent / "static"
 
@@ -500,6 +630,29 @@ def static_chrome_css():
     return _serve_static_css(_STATIC_CHROME_CSS)
 
 
+def _combination_warning_on() -> bool:
+    """Scan-page combination check. Off unless COMBINATION_WARNING=1 (switching it on is the owner's call)."""
+    return _os.getenv("COMBINATION_WARNING", "0").strip() == "1"
+
+
+@app.get("/static/combination_warning.js")
+def static_combination_js():
+    """The combination check itself. It runs in the visitor's browser; 404 while switched off."""
+    if not _combination_warning_on():
+        raise HTTPException(status_code=404)
+    return FileResponse(_STATIC / "combination_warning.js", media_type="text/javascript",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/static/combination_roles.json")
+def static_combination_roles():
+    """Public list of what well-known servers' own documentation says they do; 404 while switched off."""
+    if not _combination_warning_on():
+        raise HTTPException(status_code=404)
+    return FileResponse(_STATIC / "combination_roles.json", media_type="application/json",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
 # The Postgres tables the freshness / registry / scoring read routes query.
 _READ_SURFACE_TABLES = ("mcp_server_registry", "mcp_llm_axis_scores", "cadence_job_runs")
 
@@ -606,7 +759,9 @@ def perspectives_page():
 @app.get("/scan", response_class=HTMLResponse)
 def scan_page():
     """Killer feature: paste an mcp.json, get a provenance-cited risk report."""
-    return _render_root("scan_view.html")
+    # Combination check (app/static/combination_warning.js): off unless COMBINATION_WARNING=1.
+    return _render_root("scan_view.html").replace(
+        "__COMBINATION_WARNING__", "1" if _combination_warning_on() else "0")
 
 
 @app.get("/dispute", response_class=HTMLResponse)
@@ -845,10 +1000,33 @@ from .traffic import COUNTER as _TRAFFIC, traffic_middleware as _traffic_middlew
 app.middleware("http")(_traffic_middleware)
 
 
+# The real beacon body is {"event":"<name>"} -- under 40 bytes. Like
+# /api/csp-report, the body is read under a hard cap and never handed to the
+# framework's unbounded JSON parse: this route is unauthenticated and the VM has
+# under 1 GB, so an uncapped body was a one-request worker OOM.
+_FUNNEL_MAX = 1024
+
+
 @app.post("/api/funnel", status_code=204)
-async def funnel_event(payload: dict):
-    """Anonymous landing-funnel beacon. Unknown event names are ignored (204 either way)."""
-    _TRAFFIC.record_funnel(str((payload or {}).get("event", ""))[:40])
+async def funnel_event(request: Request):
+    """Anonymous landing-funnel beacon. Unknown event names, malformed and
+    oversized bodies are all ignored (204 either way)."""
+    try:
+        if int(request.headers.get("content-length") or 0) > _FUNNEL_MAX:
+            return None
+    except ValueError:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _FUNNEL_MAX:
+            return None
+    try:
+        doc = _json.loads(bytes(body).decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None
+    event = doc.get("event", "") if isinstance(doc, dict) else ""
+    _TRAFFIC.record_funnel(str(event)[:40], request.headers.get("user-agent") or "")
     return None
 
 

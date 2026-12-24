@@ -37,7 +37,7 @@
   .nm b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
   .nm span{color:var(--mut);font-size:.74rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
   .badge{font-size:.7rem;font-weight:600;padding:.2rem .5rem;border-radius:6px;border:1px solid currentColor;white-space:nowrap}
-  .b-LOW{color:var(--LOW)} .b-MEDIUM{color:var(--MEDIUM)} .b-HIGH{color:var(--HIGH)} .b-CRITICAL{color:var(--CRITICAL)} .b-UNASSESSED{color:var(--mut);border-color:var(--line)}
+  .b-LOW{color:var(--LOW)} .b-MEDIUM{color:var(--MEDIUM)} .b-HIGH{color:var(--HIGH)} .b-CRITICAL{color:var(--CRITICAL)} .b-UNASSESSED,.b-UNRATED{color:var(--mut);border-color:var(--line)}
   input,select{padding:.6rem .8rem;background:#0d0a16;border:1px solid var(--line);border-radius:8px;color:var(--txt);font-family:inherit;font-size:.9rem}
   input:focus-visible,select:focus-visible,:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   button{padding:.55rem .95rem;background:var(--accent);border:0;border-radius:8px;color:var(--on-accent);font-family:inherit;font-weight:600;cursor:pointer}
@@ -93,8 +93,8 @@
 <script>
 const E=(s)=>document.getElementById(s);
 const esc=(s)=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const RC={LOW:'var(--LOW)',MEDIUM:'var(--MEDIUM)',HIGH:'var(--HIGH)',CRITICAL:'var(--CRITICAL)',UNASSESSED:'var(--mut)'};
-const badge=(r)=>{r=(r||'UNASSESSED').toUpperCase();return `<span class="badge b-${r}">${r}</span>`;};
+const RC={LOW:'var(--LOW)',MEDIUM:'var(--MEDIUM)',HIGH:'var(--HIGH)',CRITICAL:'var(--CRITICAL)',UNASSESSED:'var(--mut)',UNRATED:'var(--mut)'};
+const badge=(r)=>{r=(r||'UNASSESSED').toUpperCase();const t=r==='UNRATED'?' title="Too few of the axes that apply to this kind of server could be checked. Not a good or a bad mark."':'';return `<span class="badge b-${r}"${t}>${r}</span>`;};
 const API_TIMEOUT_MS = 15000;
 
 const SEV_MAP={
@@ -239,11 +239,12 @@ async function viewDashboard(){
     const unassessed=s.unassessed!=null?s.unassessed:Math.max(0,(s.registry_total||0)-(s.scored||0));
     const dist=order.filter(k=>s.risk_distribution[k]).map(k=>{const v=s.risk_distribution[k];const p=Math.round(v/total*100);
       return `<div class="distrow"><div class="k" style="color:${RC[k]}">${k}</div><div class="bar"><i style="width:${p}%;background:${RC[k]}"></i></div><div class="v">${fmt(v)} · ${p}%</div></div>`;}).join('');
+    const unrated=s.risk_distribution.UNRATED||0;
     const top=await j('/api/top?risk=CRITICAL&limit=12');
     const tl=top.locked?'<p class="muted">🔒 Flagged-server lists are insider-only. Open any server from Explore to see its full breakdown (counts toward your daily lookups).</p>':(top.servers.map(x=>rowHtml(x,false)).join('')||'<p class="muted">none</p>');
     const src=s.by_source.map(x=>`<div class="distrow"><div class="k" style="width:auto;flex:1;color:var(--mut);font-weight:600">${esc(x.source)}</div><div class="v">${fmt(x.count)}</div></div>`).join('');
     E('view').innerHTML=`<div class="cards">
-        <div class="stat"><div class="n">${fmt(s.scored)}</div><div class="l">servers scored</div></div>
+        <div class="stat"><div class="n">${fmt(s.scored)}</div><div class="l">servers scored</div></div>${unrated?`<div class="stat"><div class="n" style="color:var(--mut)">${fmt(unrated)}</div><div class="l">unrated</div></div>`:''}
         <div class="stat"><div class="n" style="color:var(--mut)">${fmt(unassessed)}</div><div class="l">unassessed</div></div>
         <div class="stat"><div class="n">${fmt(s.registry_total)}</div><div class="l">in registry</div></div>
         <div class="stat"><div class="n" style="color:var(--CRITICAL)">${fmt(s.risk_distribution.CRITICAL||0)}</div><div class="l">critical</div></div>
@@ -351,6 +352,8 @@ async function viewDetail(id){
       <div class="panel"><div style="display:flex;align-items:center;gap:.6rem"><b style="flex:1;min-width:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.name||v.server_id)}</b>${badge(v.published_overall_risk)}</div>
       <div class="muted" style="font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.url||'')}</div>
       ${v.trusted?`<p class="note" style="color:var(--LOW)">✓ ${esc(v.display_label||'verified / established maintainer')}</p>`:''}
+      ${v.report?`<p class="note"><b>${esc(v.display_label)}</b>. This rating comes from that report. <a href="${esc(v.report.url)}" target="_blank" rel="nofollow noopener">Read the ${esc(v.report.source)} report</a></p>`:''}
+      ${v.rating_evidence?`<p class="note"><b>${esc(v.rating_evidence.kind_label)}</b> · ${esc(v.rating_evidence.summary)}${Object.entries(v.rating_evidence.not_checked).map(([k,w])=>`<br>${esc(k)}: ${esc(w)}`).join('')}${v.rating_evidence.does_not_apply.map(k=>`<br>${esc(k)}: doesn't apply to this kind of server`).join('')}</p>`:''}
       ${bars}
       <p class="note">model ${esc(v.model_version||'')} · assessed ${esc(assessed)} · source ${esc(v.registry_source||'—')} · raw ${esc(v.model_overall_risk||'—')} → published ${esc(v.published_overall_risk||'—')}</p>
       <p class="note"><a href="#dispute" onclick="event.preventDefault();toggleDispute();">⚑ Dispute this score</a> · ${navLink('/app/disputes','My disputes →')}</p>
@@ -367,7 +370,8 @@ async function viewDetail(id){
           <option value="other">Other</option>
         </select>
         <label for="dexp">Explanation (min 10 chars)</label>
-        <input id="dexp" placeholder="What's wrong, and what evidence supports the change?" style="width:100%">
+        <input id="dexp" aria-describedby="dexpHint" placeholder="What's wrong, and what evidence supports the change?" style="width:100%">
+        <p class="note" id="dexpHint">Your explanation will be public. Your account details won't be shown. Please leave out anything private.</p>
         <div style="margin-top:.8rem"><button onclick="doDispute('${esc(v.server_id||id)}')">Submit dispute</button></div>
         <p class="note" id="dmsg">Disputes are recorded and reviewed by an admin; they don't change the published score until accepted.</p>
       </div></div>
@@ -451,10 +455,11 @@ async function viewReports(){
     const unassessed=s.unassessed!=null?s.unassessed:Math.max(0,(s.registry_total||0)-(s.scored||0));
     const dist=order.filter(k=>s.risk_distribution[k]).map(k=>{const v=s.risk_distribution[k];const p=Math.round(v/total*100);
       return `<div class="distrow"><div class="k" style="color:${RC[k]}">${k}</div><div class="bar"><i style="width:${p}%;background:${RC[k]}"></i></div><div class="v">${fmt(v)} · ${p}%</div></div>`;}).join('');
+    const unrated=s.risk_distribution.UNRATED||0;
     const flagged=(s.risk_distribution.HIGH||0)+(s.risk_distribution.CRITICAL||0);
     const src=s.by_source.map(x=>`<div class="distrow"><div class="k" style="width:auto;flex:1;color:var(--mut);font-weight:600">${esc(x.source)}</div><div class="v">${fmt(x.count)}</div></div>`).join('');
     E('view').innerHTML=`<div class="cards">
-        <div class="stat"><div class="n">${fmt(s.scored)}</div><div class="l">tiered servers</div></div>
+        <div class="stat"><div class="n">${fmt(s.scored-unrated)}</div><div class="l">tiered servers</div></div>${unrated?`<div class="stat"><div class="n" style="color:var(--mut)">${fmt(unrated)}</div><div class="l">unrated</div></div>`:''}
         <div class="stat"><div class="n" style="color:var(--mut)">${fmt(unassessed)}</div><div class="l">unassessed</div></div>
         <div class="stat"><div class="n" style="color:var(--HIGH)">${fmt(flagged)}</div><div class="l">flagged HIGH+</div></div>
         <div class="stat"><div class="n">${Math.round(flagged/total*100)}%</div><div class="l">of tiered</div></div>

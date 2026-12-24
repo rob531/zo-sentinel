@@ -20,6 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app import rating_view as _rating
+from rating_evidence import UNRATED
+import served_tier as _served
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
@@ -57,7 +60,7 @@ class VerdictAxisDetailResponse(BaseModel):
     verdict: Optional[str] = None
     axes: Dict[str, AxisDetail]
     derived: DerivedFields
-    risk_tier: str
+    risk_tier: Optional[str] = None  # None = no tier shown (held-back pool)
     scored_at: Optional[datetime] = None
 
 
@@ -126,6 +129,10 @@ def get_verdict_axis_detail(
     mv = _latest_model_version(db, server_id)
     if mv is None:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+    if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
+        # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
+        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=None, axes={},
+                                         derived=DerivedFields(), risk_tier=None, scored_at=None)
 
     rows = (
         db.execute(
@@ -157,16 +164,21 @@ def get_verdict_axis_detail(
 
     gate = trust_gate(url, name, labels)
 
+    published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
+    if _rating.published(db, reg, labels, tier)[0] == UNRATED:
+        verdict = published = tier = UNRATED
+        axes.pop("overall_risk", None)
+
     return VerdictAxisDetailResponse(
         server_id=server_id,
         name=name,
         verdict=verdict,
         axes=axes,
         derived=DerivedFields(
-            published_overall_risk=gate.get("published_overall_risk"),
+            published_overall_risk=published,
             trusted=bool(gate.get("trusted")),
         ),
-        risk_tier=_compute_risk_tier(labels),
+        risk_tier=tier,
         scored_at=scored_at,
     )
 

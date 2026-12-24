@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.read_surface_guard import require_small_corpus
 
 router = APIRouter(prefix="/probes", tags=["probe"])
 
@@ -83,6 +84,7 @@ class CalibrationResponse(BaseModel):
 def calibrate_tiers(db: Session = Depends(get_session)) -> CalibrationResponse:
     """Compare current risk-tier thresholds with the empirical p_top distribution
     per label tier and return suggested calibration adjustments."""
+    require_small_corpus(db)
     axis = "overall_risk"
 
     # Gather distribution stats for each tier

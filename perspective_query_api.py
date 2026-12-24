@@ -30,6 +30,7 @@ import json
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.paging import max_page
 from sqlalchemy import and_, case, exists, false, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -433,7 +434,7 @@ def _page_rows(db: Session, filters: dict, page: int, page_size: int) -> List[di
 
 @router.get("/perspectives/adhoc/servers")
 def adhoc_servers(filters: str = Query("{}", description="facet_filters JSON"),
-                  page: int = Query(1, ge=1),
+                  page: int = Query(1, ge=1, le=max_page(MAX_PAGE_SIZE)),
                   page_size: int = Query(25, ge=1, le=MAX_PAGE_SIZE),
                   db: Session = Depends(get_session),
                   principal: Principal = Depends(get_principal)) -> dict:
@@ -457,7 +458,7 @@ def adhoc_servers(filters: str = Query("{}", description="facet_filters JSON"),
 
 @router.get("/perspectives/{perspective_id}/servers")
 def perspective_servers(perspective_id: str,
-                        page: int = Query(1, ge=1),
+                        page: int = Query(1, ge=1, le=max_page(MAX_PAGE_SIZE)),
                         page_size: int = Query(25, ge=1, le=MAX_PAGE_SIZE),
                         db: Session = Depends(get_session),
                         principal: Principal = Depends(get_principal)) -> dict:

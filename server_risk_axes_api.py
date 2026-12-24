@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Dict, Optional
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.rating_view import shown_scores
 from unauth_access import resolve_unauth_access
 
 router = APIRouter()
@@ -23,14 +24,15 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
     # DB-direct (was an HTTP hop to the :8772 write-service that isn't running in the
     # prod container -> 500 Connection refused, zo-sentinel #12368). Same query, local session.
     q = db.query(
-        McpLlmAxisScore.axis_name, McpLlmAxisScore.label, McpLlmAxisScore.p_top,
+        McpLlmAxisScore.server_id, McpLlmAxisScore.axis_name, McpLlmAxisScore.label, McpLlmAxisScore.p_top,
         McpLlmAxisScore.p_critical, McpLlmAxisScore.p_danger, McpLlmAxisScore.escalated,
+        McpLlmAxisScore.model_version,  # read by shown_scores (held-back pool), not returned
     ).filter(McpLlmAxisScore.server_id == server_id)
     if version:
         q = q.filter(McpLlmAxisScore.decision_rule_version == version)
 
     axes = {}
-    for row in q.all():
+    for row in shown_scores(db, q.all()):
         axes[row.axis_name] = {
             'label': row.label,
             'p_top': row.p_top,

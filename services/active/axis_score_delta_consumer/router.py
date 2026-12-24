@@ -11,7 +11,9 @@ router = APIRouter(prefix="/api", tags=["axis_score_delta_consumer"])
 
 @router.get("/scoring/delta", response_model=AxisScoreDeltaResponse)
 def axis_score_delta(
-    server_id: int = Query(..., description="Target server identifier"),
+    # Registry ids are text. Typed as int, every call compared varchar with integer in
+    # Postgres and answered 500 (seen in prod 2026-12-23).
+    server_id: str = Query(..., min_length=1, max_length=128, description="Target server identifier"),
     db: Session = Depends(get_session),
 ) -> AxisScoreDeltaResponse:
     return get_axis_score_delta(server_id, db)

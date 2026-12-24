@@ -63,7 +63,9 @@ def extract_servers(config_text: str) -> List[dict]:
         if isinstance(spec, dict):
             hint = spec.get("url")
             if not hint:
-                blob = json.dumps(spec)
+                # env and headers hold credentials, never the server's identity: an address
+                # there must not be matched on or echoed back.
+                blob = json.dumps({k: v for k, v in spec.items() if k not in ("env", "headers")})
                 m = _URL_RX.search(blob)
                 hint = m.group(0) if m else None
             if not hint:
@@ -191,6 +193,8 @@ def scan_config(db: Session, config_text: str) -> dict:
         if vulns.get("count"):
             summary["with_vulns"] += 1
         tier = srv.risk_tier or (axes.get("overall_risk", {}) or {}).get("label")
+        if str(tier).upper() == "UNRATED":     # withheld: do not hand the label back through the axes
+            axes.pop("overall_risk", None)
         if tier and tier_rank.get(str(tier).upper(), 0) > \
                 tier_rank.get(str(summary["worst_tier"]).upper(), 0):
             summary["worst_tier"] = tier

@@ -1,36 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpServerRegistry
-from typing import List, Dict
+from app.read_surface_guard import arm_statement_timeout, timeout_as_503
+from typing import Dict
 
 router = APIRouter()
 
-def get_risk_tier_summary(db: Session = Depends(get_session)) -> Dict[str, int]:
+def get_risk_tier_summary(db: Session) -> Dict[str, int]:
     """
     Aggregates risk tier counts across all MCP servers by grouping by risk_tier
     and counting servers in each tier. risk_tier is a column of the server
     registry, so the count is per registered server.
     """
-    results = db.query(
-        McpServerRegistry.risk_tier,
-        McpServerRegistry.server_id
-    ).group_by(
-        McpServerRegistry.risk_tier
-    ).all()
-
-    summary = {}
-    for tier, _ in results:
-        count = db.query(McpServerRegistry).filter(
-            McpServerRegistry.risk_tier == tier
-        ).count()
-        summary[tier] = count
-
+    arm_statement_timeout(db)
+    try:
+        rows = db.query(McpServerRegistry.risk_tier, func.count()).group_by(
+            McpServerRegistry.risk_tier).all()
+    except Exception as exc:
+        raise timeout_as_503(exc)
+    summary: Dict[str, int] = {}
+    for tier, count in rows:
+        key = tier or "unassessed"
+        summary[key] = summary.get(key, 0) + count
     return summary
 
 @router.get("/risk_tier_summary", response_model=Dict[str, int])
-async def risk_tier_summary() -> Dict[str, int]:
-    return get_risk_tier_summary()
+def risk_tier_summary(db: Session = Depends(get_session)) -> Dict[str, int]:
+    return get_risk_tier_summary(db)
 
 if __name__ == "__main__":
     from fastapi.testclient import TestClient

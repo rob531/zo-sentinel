@@ -1,0 +1,4 @@
+{
+  "by": "r11-101 unmount review 2026-12-23",
+  "reason": "This staged twin of the directive-queue health surface (GET /api/directives/health) reads the zo-sentinel directive dirs (directives/pending, directives/proposed). Those dirs live on the build host, not in the Fly image: /home/workspace is absent on the mcplookup machine (flyctl ssh ls, 2026-12-23). In r11-101 the live twin GET /api/directive-queue/health was unregistered because it reported total_pending=0 / total_proposed=0 from the missing dirs, so an unreadable queue read as an empty, healthy one. Remove this veto only for a version that reads a store the Fly app can actually reach, and that answers 503/UNKNOWN (never 0) when the queue cannot be read."
+}

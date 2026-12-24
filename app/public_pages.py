@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import logging
 import re
 import threading
@@ -56,7 +57,19 @@ SHARDS = "0123456789abcdef"
 # derivation shared with the registry writer (tools/rescore/apply_risk_tier_backfill.py). REGISTRY-TIER-RESYNC.
 from served_tier import HELD_BACK_RE, HYBRID_MODEL_VERSIONS, held_back  # noqa: E402,F401
 import served_tier as _served  # noqa: E402
+from . import answer_envelope as _answer_envelope  # noqa: E402
+from . import evidence_basis as _basis  # noqa: E402
 from . import axis_evidence as _axis_evidence  # noqa: E402
+from . import rating_view as _rating  # noqa: E402
+from . import rating_explain as _explain  # noqa: E402
+import rating_evidence as _RE  # noqa: E402
+from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
+from . import compromised_versions as _compromised  # noqa: E402
+
+# The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
+# called it "evidence", which it is not: it says nothing about how much there was to read.
+CERTAINTY_NOTE = ("Model certainty is how sure the model is of its own label, from 0 to 1. "
+                  "It does not measure how much evidence was available.")
 
 HYBRID_NOTE = ("Scored with hybrid model-plus-review scoring: an automated model, with a reviewer floor that keeps "
                "payment servers flagged as spending, signing or holding funds at HIGH or above.")
@@ -229,6 +242,53 @@ def _limited(request: Request) -> Optional[Response]:
                              headers={"Retry-After": "60"})
 
 
+# Per-network limit for server pages. OFF unless PUBLIC_NET_LIMIT_PER_MIN is a positive number.
+# The per-client limit above cannot see a scrape that spreads over many addresses of one
+# network, and every server page costs several database queries. This one counts a whole
+# network (/24 for IPv4, /48 for IPv6) per worker process, so the true ceiling is this number
+# times the number of workers. Search engines are exempt. With the number set and
+# PUBLIC_NET_LIMIT_ENFORCE unset it only counts what it would have refused (traffic "note"),
+# so the effect can be read before anything is refused. Networks are held in memory only.
+NET_LIMITER = _RateLimiter()
+
+
+def _network(addr: str) -> str:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr.strip())
+    except ValueError:
+        return "?"
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ipaddress.ip_network(f"{ip}/{24 if ip.version == 4 else 48}", strict=False))
+
+
+def _net_limited(request: Request) -> Optional[Response]:
+    import os
+    try:
+        limit = int(os.environ.get("PUBLIC_NET_LIMIT_PER_MIN", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        return None
+    try:
+        from .traffic import COUNTER, classify
+        if classify(request.headers.get("user-agent")) == "search":
+            return None
+        NET_LIMITER.limit = limit
+        if NET_LIMITER.allow(_network(_client(request))):
+            return None
+        enforce = os.environ.get("PUBLIC_NET_LIMIT_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
+        COUNTER.record_note("netlimit_refused" if enforce else "netlimit_would")
+        if not enforce:
+            return None
+    except Exception:  # noqa: BLE001 -- a limiter fault must never refuse a reader
+        log.debug("network limit check failed", exc_info=True)
+        return None
+    return PlainTextResponse("Too many requests from this network. Please slow down.",
+                             status_code=429, headers={"Retry-After": "60"})
+
+
 # --------------------------------------------------------------------------- data
 def load_public_view(db, server_id: str) -> Optional[dict]:
     """Everything a public page may show, or None if the server is unknown."""
@@ -246,6 +306,9 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "status": "unassessed", "tier": None, "evidence": None, "axes": {},
         "scored_at": None, "model_version": None, "trusted_cap": False,
         "held_back": held_back(reg.name, reg.description, reg.url),
+        # The four fields the scorer reads, as they are now (app/rating_explain.py).
+        "listing_sha256": _explain.listing_fingerprint(reg.name, reg.registry_source, reg.url,
+                                                       reg.description),
     }
     mv = _latest_model_version(db, server_id)
     if mv is None:
@@ -265,7 +328,23 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "evidence": (overall.p_top if overall and overall.p_top is not None else None),
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
+        "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
+    # A later harvest saw a different listing (mcp_listing_history). Display only.
+    view["listing_changed"] = _explain.listing_change(db, server_id, view["listing_sha256"], ts)
+    if gate.get("report"):
+        # The tier comes from the report, so the model's own overall label and certainty move to the note.
+        view.update(report=gate["report"], model_tier=gate["original_overall_risk"], evidence=None)
+        view["axes"].pop("overall_risk", None)
+    # Too little behind the rating: show no tier (rating_evidence.py). Off unless UNRATED_DISPLAY=1.
+    if not view["held_back"]:
+        shown, ev = _rating.published(db, reg, labels, published)
+        view["rating_evidence"] = ev
+        if shown == _RE.UNRATED:
+            # index_tier keeps the page's search-engine status as it was; it is never shown.
+            view.update(status="unrated", tier=None, evidence=None, trusted_cap=False,
+                        index_tier=published)
+            view["axes"].pop("overall_risk", None)
     # Display-only evidence fill-in, AFTER the tier is fixed above (app/axis_evidence.py).
     if _axis_evidence.enabled():
         obs = _axis_evidence.find_observation(db, server_id, reg.url, reg.meta)
@@ -274,9 +353,67 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     return view
 
 
+def tier_phrase(view: dict) -> str:
+    if view.get("report"):
+        if view["report"].get("kind") == "version_floor":
+            return "Current release reported as compromised"
+        if view["report"].get("kind") == "own_review":
+            return "Rated from our review of its code"
+        return "Named in a public security report"
+    return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
+
+
+def report_note(view: dict) -> str:
+    """Why the tier is what it is, for a repository a published report names. Plain text."""
+    r = view["report"]
+    day = datetime.strptime(r["date"], "%Y-%m-%d")
+    if r.get("kind") == "version_floor":
+        return (f"{r['source']} record {r['advisory']}, published {day.day} {day:%B %Y}, {r['finding']}. "
+                f"This rating comes from that record, last checked {r.get('checked') or 'recently'}, and it "
+                f"ends once a release the record does not list has stood for two weeks. Our model's own "
+                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+    if r.get("kind") == "own_review":
+        return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
+                f"{r['finding']}. This rating comes from that review. Our model's own "
+                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+    return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
+            f"{r['finding']}. This rating comes from that report. Our model's own "
+            f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+
+
 def indexable(view: dict) -> bool:
-    return (view["status"] == "scored" and not view["held_back"]
-            and view["tier"] in INDEXABLE_TIERS)
+    return (view["status"] in ("scored", "unrated") and not view["held_back"]
+            and (view["tier"] or view.get("index_tier")) in INDEXABLE_TIERS)
+
+
+def label_basis_on() -> bool:
+    """Show what each axis label rests on, and which kind of "unknown" an empty one is.
+    Off unless LABEL_BASIS=1. It changes how a rating reads, so switching it on is the owner's call."""
+    return os.getenv("LABEL_BASIS", "0").strip() == "1"
+
+
+def axis_basis(view: dict) -> dict:
+    """{axis: {"basis", "unknown_reason", "line"}} for the axes on the page, or {} when off or unusable.
+    Reads only what the view already holds; changes no label."""
+    if not label_basis_on() or view.get("held_back") or view.get("status") not in ("scored", "unrated"):
+        return {}
+    ts = view.get("scored_at")
+    rec = _basis.page_record(view.get("axes") or {}, as_of=(ts.date() if ts else None),
+                             evidence=view.get("rating_evidence"), overlay_evidence=view.get("axis_evidence"))
+    out = {}
+    for a, r in (rec.get("axes") or {}).items():
+        if a not in (view.get("axes") or {}):
+            continue
+        # The line carries the read date itself, so the older "Observed on ..." line is dropped
+        # while this is on (render_page) and the page cannot say two things about one label.
+        own = r.get("basis") in (_basis.OBSERVED, _basis.VERIFIED)    # the evidence line has its own date
+        when = "" if own else (f" Read {ts:%Y-%m-%d}." if ts else " The read date was not recorded.")
+        if r.get("state") == _basis.ANSWERED:
+            line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}.{when}"
+        else:
+            line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}.{when}"
+        out[a] = {"basis": r.get("basis"), "unknown_reason": r.get("unknown_reason"), "line": line}
+    return out
 
 
 def _is_stale(ts) -> bool:
@@ -310,6 +447,50 @@ th{color:var(--text-3);font-weight:500} td.v{font-family:var(--font-mono)} .help
 """
 
 
+def unassayed_sentence() -> str:
+    """The line for a server never scored. Once "Unrated" is on, "not enough evidence" belongs to it."""
+    if _RE.enabled():
+        return "Unassayed: we haven't scored this server yet."
+    return brand().get("unknown_sentence", "Unassayed: not enough evidence yet.")
+
+
+def _evidence_html(view: dict) -> str:
+    """What was checked, what was not and why, and the key. Plain text first: phones have no hover."""
+    ev = view.get("rating_evidence")
+    if not ev:
+        return ""
+    items = "".join(f"<li>{_esc(AXIS_TITLES[a])}: {_esc(_RE.REASONS[w])}. "
+                    f"<span class=\"help\">We look for {_esc(_RE.SIGNALS[a])}.</span></li>"
+                    for a, w in ev["missing"].items())
+    skipped = "".join(f"<li>{_esc(AXIS_TITLES[a])}: doesn't apply to this kind of server.</li>"
+                      for a in ev["not_applicable"])
+    return (f'<p class="note"><b>{_esc(_RE.KIND_PHRASES[ev["kind"]])}.</b> {_esc(_RE.KIND_HELP[ev["kind"]])} '
+            f'Compare its rating only with servers of the same kind.</p>'
+            + (f'<p class="note">Not checked:</p><ul class="note">{items}{skipped}</ul>'
+               if items or skipped else "")
+            + f'<details class="note"><summary>What "Unrated" means</summary><p>{_esc(_rating.KEY)}</p></details>')
+
+
+def _stated_purpose_html(view: dict) -> str:
+    """The listing's own words that it is security testing tooling, for reviewed listings only."""
+    sp = _stated_purpose(view["server_id"], view["name"], view["description"])
+    if not sp:
+        return ""
+    return (f'<p class="note"><b>{_esc(sp["label"])}.</b> Its {_esc(sp["quoted_from"])} says: '
+            f'&ldquo;{_esc(sp["quote"])}&rdquo;. {_esc(sp["note"])} '
+            f'<a href="/dispute#server_id={_esc(view["server_id"])}" rel="nofollow">Dispute this line</a>.</p>')
+
+
+def _compromised_versions_html(view: dict) -> str:
+    """Dated line on past compromised releases of this exact package. Off unless switched on."""
+    e = _compromised.compromised_versions(view.get("url"))
+    if not e:
+        return ""
+    return (f'<p class="note"><b>{_esc(_compromised.label(e))}.</b> {_esc(_compromised.sentence(e))} '
+            f'<a href="{_esc(e["advisory_url"])}" rel="nofollow noopener">Advisory {_esc(e["advisory"])}</a>. '
+            f'{_esc(_compromised.NOTE)}</p>')
+
+
 def render_page(view: dict) -> str:
     b = brand()
     sid = view["server_id"]
@@ -322,35 +503,70 @@ def render_page(view: dict) -> str:
                      '(x402, AP2, UCP) are being re-scored after we found our model over-rated '
                      'charge-only servers. Their labels are hidden until the new scores are checked.</p>')
         rows_html = ""
-    elif view["status"] != "scored":
+    elif view["status"] not in ("scored", "unrated"):
         tier_html = (f'<div class="tier"><span class="dot" style="background:var(--risk-unknown)"></span>'
-                     f'{_esc(b.get("unknown_sentence", "Unassayed: not enough evidence yet."))}</div>')
+                     f'{_esc(unassayed_sentence())}</div>')
         rows_html = ""
     else:
         t = view["tier"]
-        ev = f" · evidence {view['evidence']:.2f}" if view["evidence"] is not None else ""
+        ev = f" · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else ""
         color = TIER_CSS.get(t, "var(--risk-unknown)")
-        phrase = TIER_PHRASES.get(t, b.get("unknown_word", "Unassayed"))
+        phrase = tier_phrase(view)
         tier_html = (f'<div class="tier"><span class="dot" style="background:{color}"></span>'
                      f'{_esc(t or "")} · {_esc(phrase)}{_esc(ev)}</div>')
+        if ev:
+            tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
+        if view.get("report"):
+            tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
+                          f'rel="nofollow noopener">'
+                          + ("See the file" if view["report"].get("kind") == "own_review" else
+                             f'Read the {_esc(view["report"]["source"])} '
+                             f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
+                          + '</a>.</p>')
+        if view["status"] == "unrated":
+            tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
+                         f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '
+                         f'{_esc(_RE.summary(view["rating_evidence"]))}</div>')
+        elif view.get("rating_evidence"):
+            ev = view["rating_evidence"]
+            tier_html += f'<p class="note">{_esc(_RE.basis(ev))}: {_esc(_RE.summary(ev))}.</p>'
+        tier_html += _evidence_html(view)
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if view["trusted_cap"]:
             tier_html += ('<p class="note">Published by a recognised official publisher, so the '
                           'overall label is capped.</p>')
         rows = []
+        basis = axis_basis(view)
         for a in AXES:
             if a not in view["axes"]:
                 continue
             src = (view.get("axis_evidence") or {}).get(a)
             src_html = f'<div class="help">{_esc(src)}</div>' if src else ""
+            if a in basis:
+                src_html += f'<div class="help">{_esc(basis[a]["line"])}</div>'
+            seen = "" if a in basis else _explain.observed_line(view["scored_at"], src)
+            fix = _explain.fix_for(a, view["axes"][a])
+            src_html += (f'<div class="help">{_esc(seen)}</div>' if seen else "")
+            src_html += (f'<div class="help">How to fix: {_esc(fix)}</div>' if fix else "")
             rows.append(f'<tr><td>{_esc(AXIS_TITLES[a])}<div class="help">{_esc(AXIS_HELP[a])}</div></td>'
                         f'<td class="v">{_esc(_axis_evidence.phrase(a, view.get("axis_evidence")) or label_phrase(a, view["axes"][a]))}{src_html}</td></tr>')
         rows_html = ('<table><tr><th>Axis</th><th>Estimate</th></tr>' + "".join(rows) + '</table>'
+                     f'<p class="note">{_esc(_explain.FIX_NOTE)}</p>'
                      if rows else "")
+        if view.get("listing_changed"):
+            rows_html += f'<p class="note"><b>{_esc(_explain.changed_line(view["listing_changed"]))}</b></p>'
+        if view.get("listing_sha256"):
+            rows_html += (f'<p class="note" style="word-break:break-all">{_esc(_explain.rated_line(view))} '
+                          f'<a href="/evidence/{_esc(sid)}" rel="nofollow">Download the evidence '
+                          f'behind this rating</a> (JSON).</p>')
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
-             if view["status"] == "scored" and _is_stale(view["scored_at"]) else "")
+             if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
+    if view["status"] in ("scored", "unrated") and not stale:
+        _d = _answer_envelope.dated(view["scored_at"], lifetime_days=STALE_DAYS, now=datetime.now(timezone.utc))
+        if _d.get("in_date"):
+            stale = f' Treat as out of date after {_esc(_d["valid_until"][:10])}.'
     desc = (f'<p class="note">The estimates are based on the server\'s public listing, including '
             f'this description:</p><div class="desc">{_esc((view["description"] or "")[:1200])}</div>'
             if view["description"] else "")
@@ -417,13 +633,15 @@ def render_page(view: dict) -> str:
 <div class="meta">{_esc(view['source'] or '')} · {_esc(sid)}</div>
 <div class="meta">{link}</div>
 {tier_html}
+{_stated_purpose_html(view)}
+{_compromised_versions_html(view)}
 {rows_html}
 {desc}
 {_also_listed_html(view)}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
-<p class="note">Maintain this server, or think this is wrong? <a href="/dispute?server_id={_esc(sid)}">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
+<p class="note">Maintain this server, or think this is wrong? <a href="/dispute#server_id={_esc(sid)}" rel="nofollow">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
 {wag_readiness_line()}
-<p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg">Badge</a></p>
+<p class="note"><a href="/">{_esc(b['name'])}</a> · <a href="/disclaimer">Disclaimer</a> · <a href="/badge/{_esc(sid)}.svg" rel="nofollow">Badge</a></p>
 </main>
 <div id="ack" role="dialog" aria-modal="true" aria-labelledby="ackt"><div class="box">
 <h2 id="ackt" style="margin-top:0;font-size:var(--fs-h2)">Before your first lookup</h2>
@@ -474,9 +692,13 @@ def _text_w(s: str) -> int:
 
 def render_badge(view: Optional[dict]) -> str:
     left = brand()["name"]
-    if view and indexable(view):
+    if view and view["status"] == "unrated":
+        # Same badge whatever the withheld tier was, so it cannot be read back from the badge.
+        right, color = f'{_rating.LABEL} · {view["rating_evidence"]["count"]} of ' \
+                       f'{view["rating_evidence"]["of"]} axes checked', "#9CA3AF"
+    elif view and indexable(view):
         t = view["tier"]
-        right = f"{t} · evidence {view['evidence']:.2f}" if view["evidence"] is not None else t
+        right = f"{t} · model certainty {view['evidence']:.2f}" if view["evidence"] is not None else t
         color = TIER_HEX[t]
     else:
         right, color = "view assessment", "#9CA3AF"
@@ -508,6 +730,8 @@ def _arm_timeout(db, ms: int) -> None:
 @router.get("/s/{server_id:path}", response_class=HTMLResponse, include_in_schema=False)
 def server_page(server_id: str, request: Request):
     if (r := _limited(request)) is not None:
+        return r
+    if (r := _net_limited(request)) is not None:
         return r
     if not _SAFE_ID.match(server_id):
         return HTMLResponse(render_not_found(server_id), status_code=404)
@@ -546,6 +770,29 @@ def server_page(server_id: str, request: Request):
     if view is None:
         return HTMLResponse(render_not_found(server_id), status_code=404)
     return HTMLResponse(render_page(view), headers={"Cache-Control": "public, max-age=600"})
+
+
+@router.get("/evidence/{server_id:path}", include_in_schema=False)
+def evidence_download(server_id: str, request: Request):
+    """The evidence behind one rating, as JSON: the listing fields the scorer read, their
+    fingerprint, the method version and each axis label. It shows no more than the server page."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
+    if not _SAFE_ID.match(server_id):
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    from .identity import canonical_info
+    with _session() as db:
+        _arm_timeout(db, 4000)
+        canon, _settled = canonical_info(db, server_id)
+        if canon != server_id and _SAFE_ID.match(canon):
+            server_id = canon                      # one server, one record: same as the page
+        view = load_public_view(db, server_id)
+    if view is None:
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    return JSONResponse(_explain.bundle(view, AXIS_TITLES, view.get("axis_certainty") or {},
+                                        _origin(), DISCLAIMER), headers=headers)
 
 
 def _dot_segment(sid: str) -> bool:
@@ -588,15 +835,53 @@ def badge(server_id: str, request: Request):
                 view = load_public_view(db, canonical_of(db, sid))
         except Exception:  # noqa: BLE001 -- a badge must always render
             log.debug("badge lookup failed", exc_info=True)
+    # noindex keeps badge files out of search results; it does not stop a page showing one.
     return Response(render_badge(view), media_type="image/svg+xml",
-                    headers={"Cache-Control": "public, max-age=3600"})
+                    headers={"Cache-Control": "public, max-age=3600", "X-Robots-Tag": "noindex"})
+
+
+_USAGE: dict = {"at": 0.0, "days": None, "value": None}
+
+
+@router.get("/usage/summary")
+def usage_summary(request: Request, days: int = 7):
+    """Take-up counts for the last 1 to 90 days: how many outside sites show one of our badges, how
+    many badges, and how much software calls the MCP endpoint. Counts only; counting began with the
+    build that added this route, so earlier days read as zero."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    days = max(1, min(int(days), 90))
+    now = time.monotonic()
+    if _USAGE["value"] is None or _USAGE["days"] != days or now - _USAGE["at"] > 600:
+        try:
+            from .traffic import read_usage
+            _USAGE.update(at=now, days=days, value=read_usage(days))
+        except Exception:  # noqa: BLE001 -- a count that cannot be read is not a zero
+            log.warning("usage summary failed", exc_info=True)
+            return JSONResponse({"detail": "Usage counts are not available right now."}, status_code=503)
+    return JSONResponse(_USAGE["value"], headers={"Cache-Control": "public, max-age=600"})
 
 
 @router.get("/robots.txt", include_in_schema=False)
 def robots():
     o = _origin()
-    body = ("User-agent: *\nAllow: /\nAllow: /s/\nDisallow: /api/\nDisallow: /app\n"
-            "Disallow: /admin\nDisallow: /webhooks/\n"
+    # /dispute?server_id=<id> is one crawlable copy of the dispute form per server page
+    # (canonical is bare /dispute). On 2026-12-22 it drew 170k of 444k requests. The rule
+    # keeps bare /dispute crawlable: RFC 9309 prefix matching and urllib.robotparser both
+    # match it on the query variants only. Bare "/dispute?" would not do that, because
+    # robotparser drops the empty query and would then disallow /dispute itself.
+    # Server pages now link the form as /dispute#server_id=<id>, which is one URL to a crawler;
+    # the query rule stays for links already out there.
+    # /badge/ is disallowed because crawlers following the badge link on every server page
+    # made nearly all badge requests. A page that shows a badge is not a crawler and does not
+    # read robots.txt, so embeds are unaffected.
+    # Disallow lines come first. RFC 9309 parsers take the longest match, so order does
+    # not matter to them. First-match parsers (urllib.robotparser and many small crawlers)
+    # stopped at a leading "Allow: /", and so ignored every rule below it.
+    body = ("User-agent: *\nDisallow: /api/\nDisallow: /app\nDisallow: /admin\n"
+            "Disallow: /webhooks/\nDisallow: /dispute?server_id=\nDisallow: /badge/\n"
+            "Allow: /s/\nAllow: /\n"
             f"Sitemap: {o}/sitemap.xml\n")
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 
@@ -616,6 +901,9 @@ Important: {DISCLAIMER}
 {wag_readiness_llms_block()}
 ## Look up a server
 - Server pages: {o}/s/<server_id>
+- Evidence behind a rating (JSON: the listing fields read, their SHA-256 fingerprint, the method
+  version, and each axis label with what it was read from): {o}/evidence/<server_id>
+- Scoring method (JSON): {o}/scoring/axis-criteria
 - Badge: {o}/badge/<server_id>.svg
 - Sitemap of published assessments: {o}/sitemap.xml
 - MCP server: {o}/mcp (streamable HTTP, no auth); official MCP Registry name ai.ai-assaymark/assaymark;
@@ -627,6 +915,7 @@ Important: {DISCLAIMER}
   floor for payment servers that spend, sign or hold funds); other agent-payment servers (AP2, UCP) are still
   being re-scored and their labels stay hidden.
 - Owners can dispute any assessment at {o}/dispute
+- Decided disputes are public (JSON): {o}/disputes/log
 """
     return PlainTextResponse(body, headers={"Cache-Control": "public, max-age=3600"})
 

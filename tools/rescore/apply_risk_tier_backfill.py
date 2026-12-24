@@ -14,7 +14,9 @@ function the page uses (app/public_pages.load_public_view -> served_tier.publish
     (scored_at DESC, restricted to SERVING_FULL_MODEL_ALLOWLIST when that env is armed);
   * trust_gate cap (verified publisher -> MEDIUM), no escalation override (the page has none);
   * no score at all -> 'unassessed';
-  * held-back agent-payments pool (labels hidden publicly, not hybrid-released) -> NOT TOUCHED.
+  * held-back agent-payments pool (labels hidden publicly, not hybrid-released) -> NOT TOUCHED;
+  * too few axes checked (rating_evidence.py) -> 'UNRATED', only while unrated_on(). Off by default:
+    the reads and the result are then exactly as before.
 
 Properties:
   * version-agnostic: --model-version is accepted for the weekly caller and IGNORED;
@@ -46,7 +48,9 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
+from trust_gating_override import reported, reported_server_ids  # noqa: E402
 
 CHUNKS = 48
 # Same bound as the drift guard. 120s was too tight when the live app's own count(*) scans hold the DB
@@ -68,9 +72,11 @@ class TierLockBusy(RuntimeError):
 
 # ---------------------------------------------------------------------------- pure core (unit-tested)
 def plan_row(server_id: str, name, description, url, current: Optional[str],
-             model_version: Optional[str], overall: Optional[str], maintainer: Optional[str]):
+             model_version: Optional[str], overall: Optional[str], maintainer: Optional[str],
+             withhold: bool = False):
     """(target, change) for one registry row. target None = held back (leave untouched);
-    change is (server_id, old, new) when the stored value must change, else None."""
+    change is (server_id, old, new) when the stored value must change, else None.
+    withhold: this server is in withheld(), so a tier becomes UNRATED."""
     labels = {}
     if overall:
         labels["overall_risk"] = overall
@@ -79,6 +85,8 @@ def plan_row(server_id: str, name, description, url, current: Optional[str],
     target = ST.registry_target(model_version, labels, url, name, description)
     if target is None:
         return None, None
+    if withhold and target in ST.TIERS:
+        target = R.UNRATED
     if current == target:          # exact: a lowercase 'high' is rewritten to 'HIGH' (Argon cond. 1)
         return target, None
     return target, (server_id, current, target)
@@ -88,11 +96,12 @@ def transition(old: Optional[str], new: str) -> str:
     return f"{ST.norm_registry_tier(old)}->{ST.norm_registry_tier(new)}"
 
 
-def plan(rows: Iterable[tuple]) -> tuple[list, Counter]:
-    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer)."""
+def plan(rows: Iterable[tuple], held: frozenset = frozenset()) -> tuple[list, Counter]:
+    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer).
+    held: the ids withheld() returned for these rows."""
     changes, stats = [], Counter()
     for r in rows:
-        target, ch = plan_row(*r)
+        target, ch = plan_row(*r, withhold=r[0] in held)
         if target is None:
             stats["held_back_untouched"] += 1
         elif ch is None:
@@ -189,6 +198,101 @@ def _allowlist() -> Optional[list]:
     return env if env is not None else _allowlist_from_file()
 
 
+UNRATED_FILE = Path(__file__).resolve().parent / "unrated_display.txt"
+
+
+def unrated_on(path: Path = UNRATED_FILE) -> bool:
+    """Whether the live site shows "Unrated". The env var when set (same name as on Fly), else the
+    checked-in file, like _allowlist(): the scheduled tasks' environment cannot be edited easily.
+    Fly never reads the file. If the two disagree, the guard's planner_vs_live_mismatch reports it."""
+    if os.environ.get(R.ENV_SWITCH) is not None:
+        return R.enabled()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    return "1" in (line.split("#", 1)[0].strip() for line in lines)
+
+
+_BATCH = 5000
+# Most answers a server can have, out of every axis, and still be too thin under some kind.
+_MAX_THIN = max(n for n in range(len(R.RATED_AXES) + 1) if n / len(R.RATED_AXES) < R.MIN_CONFIDENCE)
+_THIN_SQL = """
+SELECT w.server_id FROM unnest(%s::text[], %s::text[]) AS w(server_id, model_version)
+LEFT JOIN mcp_llm_axis_scores s ON s.server_id = w.server_id AND s.model_version = w.model_version
+  AND s.axis_name = ANY(%s) AND upper(btrim(coalesce(s.label, ''))) <> ALL(%s)
+GROUP BY w.server_id HAVING count(s.server_id) <= %s"""
+_LABELS_SQL = """
+SELECT s.server_id, s.axis_name, s.label FROM unnest(%s::text[], %s::text[]) AS w(server_id, model_version)
+JOIN mcp_llm_axis_scores s ON s.server_id = w.server_id AND s.model_version = w.model_version
+WHERE s.axis_name = ANY(%s) AND s.label IS NOT NULL"""
+
+
+def withheld(cur, rows: Iterable[tuple]) -> frozenset:
+    """The servers in `rows` whose rating the public page withholds. No query unless unrated_on().
+
+    Same answer as app/rating_view.published. A cheap first pass keeps only servers that could be too
+    thin (our own checks can only add to the count), so the details are read for a few percent of rows."""
+    if not unrated_on():
+        return frozenset()
+    from app import axis_evidence as AE, rating_view as RV
+    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS and reported(r[3]) is None}
+    ids, out = sorted(rated), set()
+    axes, blanks = list(R.RATED_AXES), ["", *sorted(set(R.NO_ANSWER.values()))]
+    for i in range(0, len(ids), _BATCH):
+        part = ids[i:i + _BATCH]
+        cur.execute(_THIN_SQL, (part, [rated[s][5] for s in part], axes, blanks, _MAX_THIN))
+        thin = {r[0] for r in cur.fetchall()}
+        thin |= {s for s in part if not R.has_description(rated[s][2], rated[s][1])}
+        if not thin:
+            continue
+        cand = sorted(thin)
+        labels = {s: {} for s in cand}
+        cur.execute(_LABELS_SQL, (cand, [rated[s][5] for s in cand], axes))
+        for sid, axis, label in cur.fetchall():
+            labels[sid][axis] = label
+        cur.execute("SELECT server_id, registry_source, metadata FROM mcp_server_registry "
+                    "WHERE server_id = ANY(%s)", (cand,))
+        reg = {s: (src, meta) for s, src, meta in cur.fetchall()}
+        cur.execute("SELECT server_id, unauth_access FROM mcp_unauth_access WHERE server_id = ANY(%s)", (cand,))
+        exposure = dict(cur.fetchall())
+        endpoints = {s: AE.listing_endpoints(rated[s][3], reg[s][1]) for s in cand if s in reg}
+        cur.execute("SELECT server_id, endpoint, outcome, pkce_s256, observed_at FROM mcp_auth_observations "
+                    "WHERE server_id = ANY(%s) OR endpoint = ANY(%s) ORDER BY observed_at DESC",
+                    (cand, sorted({e for eps in endpoints.values() for e in eps})))
+        by_id, by_endpoint = {}, {}
+        for sid, endpoint, *obs in cur.fetchall():       # newest first, so the first one wins
+            by_id.setdefault(sid, obs)
+            by_endpoint.setdefault(endpoint, obs)
+        for s, eps in endpoints.items():
+            obs = by_id.get(s) or max((by_endpoint[e] for e in eps if e in by_endpoint),
+                                      key=lambda o: o[2], default=None)
+            _, name, description, url = rated[s][:4]
+            if RV.evidence_from(reg[s][0], name, url, description, reg[s][1], labels[s], obs,
+                                exposure.get(s))["too_thin"]:
+                out.add(s)
+    if out:                                              # a confirmed serious fault keeps its tier
+        cur.execute("SELECT DISTINCT l.server_id FROM vuln_links l JOIN vuln_advisories a ON a.id = l.advisory_id "
+                    "WHERE l.server_id = ANY(%s) AND l.match_confidence >= 1.0 AND a.severity = 'CRITICAL'",
+                    (sorted(out),))
+        out -= {r[0] for r in cur.fetchall()}
+    return frozenset(out)
+
+
+def _new_evidence_ids(cur, since: _dt.datetime) -> set:
+    """Servers whose evidence changed since `since` without a new score: a check of ours, a linked
+    advisory, or a sign-in check that has just grown too old to count."""
+    from app.axis_evidence import OBS_MAX_AGE_DAYS
+    old = _dt.timedelta(days=OBS_MAX_AGE_DAYS + 1)
+    now = _dt.datetime.utcnow()
+    cur.execute("SELECT server_id FROM mcp_auth_observations WHERE server_id IS NOT NULL "
+                "AND (observed_at > %s OR observed_at BETWEEN %s AND %s) "
+                "UNION SELECT server_id FROM mcp_unauth_access WHERE updated_at > %s "
+                "UNION SELECT server_id FROM vuln_links WHERE linked_at > %s",
+                (since, since - old, now - old, since, since))
+    return {r[0] for r in cur.fetchall()}
+
+
 _SELECT = """
 WITH reg AS (
   SELECT server_id, name, description, url, risk_tier FROM mcp_server_registry WHERE {where}),
@@ -269,9 +373,13 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     allow = _allowlist()
     mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
     if since_hours is not None:
-        cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s",
-                    (_dt.datetime.utcnow() - _dt.timedelta(hours=since_hours),))
-        ids = sorted(r[0] for r in cur.fetchall())
+        since = _dt.datetime.utcnow() - _dt.timedelta(hours=since_hours)
+        cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s", (since,))
+        # Listings named in a published report change tier without a new score.
+        ids = {r[0] for r in cur.fetchall()} | reported_server_ids()
+        if unrated_on():
+            ids |= _new_evidence_ids(cur, since)
+        ids = sorted(ids)
         for i in range(0, len(ids), 5000):
             cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
                         [ids[i:i + 5000]] + mv_params)
@@ -307,7 +415,7 @@ def _run(a, conn) -> dict:
     cur = conn.cursor()
     changes, stats = [], Counter()
     for batch in iter_rows(cur, a.since_hours):
-        ch, st = plan(batch)
+        ch, st = plan(batch, withheld(cur, batch))
         changes += ch
         stats.update(st)
     if not a.apply:

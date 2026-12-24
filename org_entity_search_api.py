@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpServerRegistry, McpLlmAxisScore, User, Org
+from app.rating_view import shown_scores
 from app.security import Principal, get_principal
 from app.rbac import require_role
 from server_registry_search_api import _like_literal
@@ -86,7 +88,7 @@ def search_servers(
     risk_tier: Optional[str] = Query(None, description="Filter by risk_tier (CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN)"),
     source: Optional[str] = Query(None, description="Filter by registry_source"),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> SearchResponse:
@@ -160,7 +162,7 @@ def get_server_axes(
         q = q.filter(McpLlmAxisScore.model_version == model_version)
 
     rows = q.order_by(McpLlmAxisScore.axis_name).all()
-    return [AxisScoresResponse.model_validate(r) for r in rows]
+    return [AxisScoresResponse.model_validate(r) for r in shown_scores(db, rows)]
 
 
 @router.get("/users", response_model=SearchResponse)
@@ -168,7 +170,7 @@ def search_users(
     q: str = Query("", min_length=0, max_length=256, description="Search query (email)"),
     role: Optional[str] = Query(None, description="Filter by role (admin/member/viewer)"),
     limit: int = Query(20, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> SearchResponse:

@@ -1,6 +1,6 @@
 {
-  "built_at": "2026-12-15T15:10:39+00:00",
-  "built_at_commit": "ec338a611",
+  "built_at": "2026-12-23T16:35:17+00:00",
+  "built_at_commit": "735f1213",
   "models": {
     "ApiKey": {
       "column_meta": {
@@ -173,6 +173,78 @@
       ],
       "table": "freshness_stats"
     },
+    "McpListingHistory": {
+      "column_meta": {
+        "changed_fields": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "description": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "lane": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "listing_sha256": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "name": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "observed_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "registry_source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "url": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "changed_fields",
+        "description",
+        "id",
+        "lane",
+        "listing_sha256",
+        "name",
+        "observed_at",
+        "registry_source",
+        "server_id",
+        "url"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "listing_sha256",
+        "server_id"
+      ],
+      "table": "mcp_listing_history"
+    },
     "McpLlmAxisScore": {
       "column_meta": {
         "adapter_sha256": {
@@ -308,6 +380,11 @@
           "nullable": false,
           "primary_key": false
         },
+        "public_reason": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
         "reason_category": {
           "has_default": false,
           "nullable": false,
@@ -341,6 +418,7 @@
         "id",
         "proposed_axes",
         "proposed_overall_risk",
+        "public_reason",
         "reason_category",
         "resolved_at",
         "server_id",

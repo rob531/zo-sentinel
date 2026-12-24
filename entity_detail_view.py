@@ -1,74 +1,82 @@
-from fastapi import APIRouter, Depends, HTTPException
-from typing import List, Dict, Optional
 from datetime import datetime
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from app.db import get_session
-from app.models import McpServerRegistry, McpLlmAxisScore
 from sqlalchemy.orm import Session
+
+import served_tier
+from app.db import get_session
+from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import shown_scores, stored_unrated
+from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter(prefix="/entity", tags=["entity"])
 
+
 class AxisScore(BaseModel):
     axis_name: str
-    label: str
-    label_index: int
-    p_top: float
-    p_critical: float
-    escalated: bool
-    scored_at: datetime
+    label: Optional[str] = None
+    label_index: Optional[int] = None
+    p_top: Optional[float] = None
+    p_critical: Optional[float] = None
+    escalated: Optional[bool] = None
+    scored_at: Optional[datetime] = None
+
 
 class EntityDetail(BaseModel):
     server_id: str
-    name: str
-    registry_source: str
-    trust_score: float
-    verdict: str
-    risk_tier: str
-    last_assessed: datetime
-    scan_count: int
+    name: Optional[str] = None
+    registry_source: Optional[str] = None
+    status: str                      # assessed | unassessed | under_recalibration
+    trust_score: Optional[float] = None
+    verdict: Optional[str] = None
+    risk_tier: Optional[str] = None
+    last_assessed: Optional[datetime] = None
+    scan_count: Optional[int] = None
     axes: List[AxisScore]
     meta: Dict[str, Optional[str]]
 
+
 @router.get("/{server_id}", response_model=EntityDetail)
 def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> EntityDetail:
-    # Fetch server registry data
-    server = db.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first()
-    if not server:
+    """One server with the axis scores of its newest served model version.
+
+    Most registry rows have no trust score, verdict or assessment time, so those are null
+    rather than an error. Labels the public page hides are hidden here too.
+    """
+    server = db.get(McpServerRegistry, server_id)
+    if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
 
-    # Fetch axis scores
-    axis_scores = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()
-
-    # Prepare response
-    axes = [
-        AxisScore(
-            axis_name=score.axis_name,
-            label=score.label,
-            label_index=score.label_index,
-            p_top=score.p_top,
-            p_critical=score.p_critical,
-            escalated=score.escalated,
-            scored_at=score.scored_at
-        )
-        for score in axis_scores
-    ]
+    model_version = _latest_model_version(db, server_id)
+    hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
+    scores = []
+    if model_version is not None and not hidden:
+        scores = (db.query(McpLlmAxisScore)
+                  .filter(McpLlmAxisScore.server_id == server_id,
+                          McpLlmAxisScore.model_version == model_version)
+                  .order_by(McpLlmAxisScore.axis_name).all())
 
     return EntityDetail(
         server_id=server.server_id,
         name=server.name,
         registry_source=server.registry_source,
-        trust_score=server.trust_score,
-        verdict=server.verdict,
-        risk_tier=server.risk_tier,
+        status="under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",
+        trust_score=None if hidden else server.trust_score,
+        verdict=None if hidden else server.verdict,
+        risk_tier=None if hidden else server.risk_tier,
         last_assessed=server.last_assessed,
         scan_count=server.scan_count,
-        axes=axes,
+        axes=[AxisScore.model_validate(s, from_attributes=True) for s in shown_scores(db, scores)],
         meta={
             "source": "mcp_server_registry",
             "scores_source": "mcp_llm_axis_scores",
-            "timestamp": datetime.utcnow().isoformat()
-        }
+            "model_version": None if hidden else model_version,
+            "timestamp": datetime.utcnow().isoformat(),
+        },
     )
+
 
 if __name__ == "__main__":
     from fastapi.testclient import TestClient

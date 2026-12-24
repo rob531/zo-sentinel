@@ -5,7 +5,8 @@ Backed by the app.db session and the McpServerRegistry model.
 from __future__ import annotations
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -65,8 +66,8 @@ def get_server_verdict(
 
 @router.get("/verdicts", response_model=list[ServerVerdictResponse])
 def list_server_verdicts(
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     sess: Session = Depends(get_session),
     principal: Principal = Depends(get_principal)
 ):

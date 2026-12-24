@@ -65,7 +65,14 @@
   .vuln a{color:var(--acc);text-decoration:none;font-weight:700}
   .vuln .prov{color:var(--dim);font-size:.74rem;margin-top:3px}
   .unknown{color:var(--dim);font-style:italic;font-size:.82rem;margin-top:.4rem}
+  .combo{border:1px solid var(--high);border-radius:12px;padding:1rem;margin-top:.85rem;background:var(--panel)}
+  .combo h3{margin:0 0 .5rem;font-size:.98rem}
+  .combo dl{margin:0;display:grid;grid-template-columns:minmax(8.5rem,auto) 1fr;gap:.35rem .9rem;font-size:.84rem}
+  .combo dt{color:var(--dim)} .combo dd{margin:0}
+  .combo p,.combo-quiet{color:var(--dim);font-size:.8rem;margin:.6rem 0 0}
+  @media(max-width:560px){.combo dl{grid-template-columns:1fr}}
 </style>
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Guide for agents (llms.txt)">
 </head>
 <body>
 <header>
@@ -82,6 +89,8 @@
   <p class="sub">Paste your <code>mcp.json</code> (Claude Desktop / any MCP client). Every server
      gets a risk report — verdict tier, the seven axes, and any known vulnerabilities — each with
      provenance. Where we haven't scored a server, you get an honest <b>UNKNOWN</b>, never a guess.</p>
+  <p class="sub">Your keys stay in this browser: we only send each server's name and its public
+     repository, package or host.</p>
   <label for="cfg" class="sr-only">MCP client config JSON</label>
   <textarea id="cfg" aria-label="MCP client config JSON" spellcheck="false" placeholder='{ "mcpServers": { "inspector": { "command": "npx", "args": ["-y", "github.com/anthropics/mcp-inspector"] } } }'></textarea>
   <div class="bar">
@@ -91,7 +100,10 @@
     <span id="status" role="status" aria-live="polite"></span>
   </div>
   <div id="summary"></div>
+  <p id="comboStanding" class="combo-quiet" hidden>We also look for one risky combination across your servers. A notice appears below only if we find it. No notice is not a finding: we cannot read many servers, and we do not test your setup. Your client's own tools, such as web fetch and shell, can also bring text in or send data out, and a config file does not show them.</p>
+  <div id="combo" aria-live="polite"></div>
   <div id="results"></div>
+  <p class="sub" id="for-agents" style="font-size:.85em"><b>For agents and scripts.</b> Start at <a href="/llms.txt">/llms.txt</a>. Look servers up over MCP at <a href="/mcp"><code>/mcp</code></a> (streamable HTTP, no sign-in; tools <code>search_servers</code> and <code>get_assessment</code>), or search as JSON at <a href="/servers/search?q=filesystem&amp;limit=5"><code>/servers/search?q=&lt;name&gt;</code></a>. Each server has a page at <code>/s/&lt;server_id&gt;</code>.</p>
 </main>
 <script>
 async function tok(){try{return (window.Clerk&&window.Clerk.session)?await window.Clerk.session.getToken():null}catch(e){return null}}
@@ -116,7 +128,7 @@ function axisChips(axes){
 }
 function vulnRows(r){
   if(r.vulns_status==='disabled') return '<div class="prov unknown">vulnerability surface disabled for this query</div>';
-  if(!r.vulns||!r.vulns.length) return '<div class="prov" style="color:var(--low)">✓ no known advisories linked</div>';
+  if(!r.vulns||!r.vulns.length) return '<div class="prov">No advisories linked to this server in our data. That is not a finding that it is safe.</div>';
   return r.vulns.map(v=>'<div class="vuln"><a href="'+esc(v.source_url)+'" target="_blank" rel="noopener">'+esc(v.id)+'</a> '+
     '<b style="color:var(--hi)">'+esc(v.severity)+'</b> — '+esc((v.summary||'').slice(0,140))+
     '<div class="prov">source: '+esc(v.source_url)+' · fetched '+esc((v.fetched_at||'').slice(0,10))+
@@ -142,13 +154,86 @@ function render(d){
       '<div class="axes">'+axisChips(r.axes)+'</div>'+vulnRows(r)+'</div>';
   }).join('') || '<div class="unknown">No servers found in config.</div>';
 }
+// Combination check: off unless the server renders COMBINATION_WARNING=1. It runs in this browser on
+// the pasted config and a public role list, and sends nothing. It never changes a rating.
+const COMBINATION_WARNING="__COMBINATION_WARNING__"==="1";
+// The standing line is there before any scan and never changes with the result, so a quiet result
+// cannot be told apart from no result.
+if(COMBINATION_WARNING) $('comboStanding').hidden=false;
+let comboRoles=null;
+function comboHtml(a){
+  // Speaks only when it finds a chain resting on hand-read entries. No result here is ever an all-clear.
+  if(!a||a.servers<2) return '';
+  const n=a.unrecognised.length;
+  const names=esc(a.unrecognised.slice(0,6).join(', '))+(n>6?', …':'');
+  if(a.level!=='warning'){
+    return n?'<p class="combo-quiet">We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so we did not check how your servers combine.</p>':'<p class="combo-quiet">No combination notice for this config. That is not a finding.</p>';
+  }
+  const s=a.statement;
+  const solo=a.kind==='spread'&&a.solo.length
+    ? '<p class="combo-quiet">On '+(a.solo.length>1?'their':'its')+' own, '+esc(a.solo.map(x=>x.name).join(', '))+' can take in outside text, read private data and send data out. That is part of what '+(a.solo.length>1?'those servers are':'that server is')+' for; a read-only mode, where there is one, narrows it.</p>'
+    : '';
+  return '<div class="combo" role="note"><h3>These servers are riskier together than apart</h3><dl>'+
+    '<dt>Attack</dt><dd>'+esc(s.attack)+'</dd>'+
+    '<dt>Target</dt><dd>'+esc(s.target)+'</dd>'+
+    '<dt>Protection observed</dt><dd>'+esc(s.protection_observed)+'</dd>'+
+    '<dt>Confidence</dt><dd>'+esc(s.confidence)+'</dd></dl>'+
+    '<p>'+esc(s.next_step)+'</p>'+
+    '<p>This is about the set, not any one server, and it changes no rating. It was worked out in your browser.'+
+    (n?' We could not read what '+n+' of your '+a.servers+' servers do ('+names+'), so they are not part of this.':'')+'</p></div>'+solo;
+}
+let comboRun=0;
+async function combination(cfgText){
+  const run=++comboRun;
+  $('combo').innerHTML='';
+  if(!COMBINATION_WARNING) return;
+  try{
+    if(!window.CombinationWarning) await new Promise((ok,no)=>{
+      const sc=document.createElement('script');sc.src='/static/combination_warning.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc);});
+    if(!comboRoles) comboRoles=await (await fetch('/static/combination_roles.json')).json();
+    const html=comboHtml(window.CombinationWarning.assess(JSON.parse(cfgText),comboRoles));
+    if(run===comboRun) $('combo').innerHTML=html;      // a newer scan owns the panel
+  }catch(e){ /* an extra: its failure must not hide the report */ }
+}
+// A config holds API keys (env, headers, args, URL paths and queries). Only each server's name and its
+// public identity leave the browser: owner/repo, npm package, or the bare host of any other address.
+const GIT_RX=/(?:^|[\/@.])(github\.com|gitlab\.com|bitbucket\.org)[\/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i;
+const NPM_RX=/^@[a-z0-9_.~-]+\/[a-z0-9_.~-]+/i;
+function identityOf(spec){
+  const parts=[spec.url,spec.serverUrl,spec.command].concat(Array.isArray(spec.args)?spec.args:[])
+    .filter(x=>typeof x==='string');
+  let host='';
+  for(const p of parts){
+    const g=GIT_RX.exec(p.split(/[?#]/)[0]);
+    if(g) return 'https://'+g[1].toLowerCase()+'/'+g[2]+'/'+g[3].replace(/\.git$/i,'');
+    const n=NPM_RX.exec(p);
+    if(n) return n[0];
+    if(!host&&/^https?:\/\//i.test(p)){
+      try{const u=new URL(p);host=u.protocol+'//'+u.host;}catch(e){}
+    }
+  }
+  return host;
+}
+function identitiesOnly(text){
+  const data=JSON.parse(text)||{};
+  const blocks=data.mcpServers||data.servers||{};
+  const items=Array.isArray(blocks)?blocks.map((b,i)=>[(b&&b.name)||'server_'+i,b])
+    :(blocks&&typeof blocks==='object'?Object.entries(blocks):[]);
+  return JSON.stringify({mcpServers:items.map(([name,spec])=>{
+    const id=identityOf(spec&&typeof spec==='object'?spec:{});
+    return id?{name:String(name),url:id}:{name:String(name)};
+  })});
+}
 async function scan(){
   const cfg=$('cfg').value.trim();
   const st=$('status');
   st.classList.remove('err');
   if(!cfg){st.textContent='paste a config first';return;}
+  let safe;
+  try{safe=identitiesOnly(cfg);}
+  catch(e){st.classList.add('err');st.textContent='That is not valid JSON, so nothing was sent.';return;}
   $('scanBtn').disabled=true;
-  st.textContent='loading scan…'; $('summary').innerHTML=''; $('results').innerHTML='';
+  st.textContent='loading scan…'; $('summary').innerHTML=''; comboRun++; $('combo').innerHTML=''; $('results').innerHTML='';
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(), SCAN_TIMEOUT_MS);
   try{
@@ -157,14 +242,14 @@ async function scan(){
       method:'POST',
       signal:ctrl.signal,
       headers:Object.assign({'Content-Type':'application/json'},t?{Authorization:'Bearer '+t}:{}),
-      body:JSON.stringify({config:cfg})
+      body:JSON.stringify({config:safe})
     });
     if(!r.ok){
       st.classList.add('err');
       st.textContent='error '+r.status+': '+(await r.text()).slice(0,200);
       return;
     }
-    st.textContent=''; render(await r.json());
+    st.textContent=''; render(await r.json()); combination(cfg);
   }catch(e){
     st.classList.add('err');
     st.textContent=(e&&e.name==='AbortError')

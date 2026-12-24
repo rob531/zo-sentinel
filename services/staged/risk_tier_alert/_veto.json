@@ -1,0 +1,4 @@
+{
+  "by": "r11-107 / AC02 guarded-fallback gate 2026-12-24",
+  "reason": "services/staged/risk_tier_alert/router.py guards `from .logic import queue_risk_tier_alert` but the service ships no logic.py, so its except branch binds a stand-in async def that answers {'status': 'queued', ...} without queueing anything. Promoted as-is it would tell callers an alert was queued when none was (the r11-99b server_cve_search_consumer shape, sent back to staged in #17909). Remove this veto only together with a real logic.py that implements the queueing."
+}

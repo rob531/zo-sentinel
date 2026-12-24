@@ -58,8 +58,8 @@ def get_cadence_job_sla(
     job_slas: List[CadenceJobSLA] = []
     for job_name, runs in jobs_dict.items():
         total = len(runs)
-        success = sum(1 for r in runs if r.status == "success")
-        failure = sum(1 for r in runs if r.status == "failure")
+        success = sum(1 for r in runs if r.status == "ok")
+        failure = sum(1 for r in runs if r.status == "failed")
         sla_pass_rate = success / total if total else 0.0
 
         durations = [
@@ -134,7 +134,7 @@ if __name__ == "__main__":
             db.add(
                 CadenceJobRun(
                     job="job_a",
-                    status="success",
+                    status="ok",
                     started_at=now - datetime.timedelta(hours=2 + i),
                     finished_at=now - datetime.timedelta(hours=1 + i),
                     rows_affected=10,
@@ -155,7 +155,7 @@ if __name__ == "__main__":
         db.add(
             CadenceJobRun(
                 job="job_c",
-                status="success",
+                status="ok",
                 started_at=now - datetime.timedelta(hours=8),
                 finished_at=now - datetime.timedelta(hours=7, minutes=30),
                 rows_affected=7,

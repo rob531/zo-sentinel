@@ -1,0 +1,4 @@
+{
+  "by": "r11-109 unmount review 2026-12-24",
+  "reason": "The live GET /scoring/waves/summary (root scoring_wave_summary_api.py) was unregistered in r11-109. It counted cadence_job_runs rows whose job is score_wave* or scoring_batch, and no shipped code writes a row with either name: cadence_admin_api writes only ask_corpus_drift and perspective_snapshots. So prod returned total_waves 0 and servers_scored 0 on every call, while /freshness reported 449413 scored rows. This staged twin points at a services.active router that does not exist. Remove this veto only for a version whose job names have a real writer in the shipped image, and that answers UNKNOWN (not 0) when no wave run is recorded."
+}

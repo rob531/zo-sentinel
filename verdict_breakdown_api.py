@@ -23,6 +23,7 @@ import jwt
 import requests
 from jwt import PyJWKClient
 from fastapi import APIRouter, Depends, HTTPException
+from app.paging import MAX_OFFSET
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import select, or_, and_, func, text, exists
@@ -32,6 +33,8 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app import rating_view as _rating
+from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
@@ -199,12 +202,14 @@ class Verdict(BaseModel):
     axes: Dict[str, AxisScore]
     model_overall_risk: Optional[str] = None       # raw model overall_risk label
     published_overall_risk: Optional[str] = None    # after trust_gating_override (capped)
+    report: Optional[dict] = None                    # published malware report naming this exact repository
     trusted_override: bool = False                   # trust_gate applied an override
     override_reason: Optional[str] = None           # basis string when override applied
     trusted: bool = False
     trust_basis: Optional[str] = None
     masquerade_flag: bool = False
     display_label: str = "Automated heuristic assessment"
+    rating_evidence: Optional[dict] = None          # what was checked; None unless UNRATED_DISPLAY=1
 
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
@@ -323,25 +328,40 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         except Exception:
             pass  # never fail the request on an audit-log failure
 
+    model_overall = gate.get("original_overall_risk") or labels.get("overall_risk")
+    shown, ev = _rating.published(db, reg, labels,
+                                  gate.get("published_overall_risk") or labels.get("overall_risk"))
+    if shown == UNRATED:
+        # Withhold every route back to the tier: raw label, its axis row and the publisher cap.
+        model_overall, trusted_override, override_reason = None, False, None
+        axes.pop("overall_risk", None)
+
     return Verdict(
         server_id=server_id,
         name=name,
         url=url,
         registry_source=(reg.registry_source if reg else None),
         description=(reg.description if reg else None),
-        status="scored",
+        status="unrated" if shown == UNRATED else "scored",
         scored_at=scored_at,
         model_version=mv,
         axes=axes,
-        model_overall_risk=gate.get("original_overall_risk") or labels.get("overall_risk"),
-        published_overall_risk=gate.get("published_overall_risk") or labels.get("overall_risk"),
+        model_overall_risk=model_overall,
+        published_overall_risk=shown,
+        rating_evidence=_rating.public_evidence(ev, _axis_titles()),
         trusted_override=trusted_override,
         override_reason=override_reason,
         trusted=trusted,
         trust_basis=trust_basis,
         masquerade_flag=masquerade_flag,
         display_label=gate.get("display_label", "Automated heuristic assessment"),
+        report=gate.get("report"),
     )
+
+
+def _axis_titles() -> dict:
+    from app.public_pages import AXIS_TITLES   # imported late: public_pages imports this module
+    return AXIS_TITLES
 
 
 class SubmitMCP(BaseModel):
@@ -381,7 +401,8 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
-            "published_overall_risk": gate.get("published_overall_risk") or lab.get("overall_risk"),
+            "published_overall_risk": (UNRATED if _rating.stored_unrated(r) else
+                                       gate.get("published_overall_risk") or lab.get("overall_risk")),
             "trusted": bool(gate.get("trusted")), "hidden": False,
         })
     return out
@@ -401,7 +422,7 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination."""
     charge_lookup(db, principal)   # a search counts as a lookup
     reveal = _reveal(principal)
-    limit = max(1, min(limit, 100)); offset = max(0, offset)
+    limit = max(1, min(limit, 100)); offset = max(0, min(offset, MAX_OFFSET))
     conds = []
     if q.strip():
         # q is caller text: match it literally (r11-29). Imported here because
@@ -415,7 +436,8 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
         conds.append(McpServerRegistry.registry_source == source.strip())
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)
         want = risk.strip().upper()
-        conds.append(
+        # UNRATED is a registry value, never an axis label.
+        conds.append(McpServerRegistry.risk_tier == UNRATED if want == UNRATED else
             exists(
                 select(McpLlmAxisScore.id).where(
                     and_(

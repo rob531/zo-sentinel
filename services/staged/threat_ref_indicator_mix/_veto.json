@@ -1,0 +1,4 @@
+{
+  "by": "promotion review 2026-12-23",
+  "reason": "Counts threat_intel_refs without checking the vuln.otx_enabled kill switch, which is off by default, and makes public what /api/vuln/threat_refs keeps admin-only. That table was loaded once, on 2026-07-04, and the default 30-day window answers with zero rows. Remove this veto when the feed is switched on and refreshed, and the router honours the switch."
+}

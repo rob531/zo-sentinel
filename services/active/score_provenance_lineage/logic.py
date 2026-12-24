@@ -78,7 +78,8 @@ def score_provenance_lineage(
         for version, _rule, _at, rows in ordered if version == served_version
         for row in rows if row.label
     }
-    result["risk_tier"] = published_tier(server.url, server.name, labels)
+    from app.rating_view import published
+    result["risk_tier"] = published(db, server, labels, published_tier(server.url, server.name, labels))[0]
     latest = ordered[0][2]
     result["stale"] = latest is not None and latest < (
         datetime.now(timezone.utc) - timedelta(days=stale_days))

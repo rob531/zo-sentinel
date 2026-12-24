@@ -1,0 +1,4 @@
+{
+  "by": "r11-99 unmount review 2026-12-23",
+  "reason": "The live GET /servers/{server_id}/scorecard (root server_scorecard_api.py) was unregistered in r11-99: it answered 500 on every input in prod, because it types server_id as int while mcp_llm_axis_scores.server_id is varchar (psycopg UndefinedFunction: character varying = bigint), and its response model also types server_id as int. It also derived its own 'elevated'/'standard' verdict from the escalated flags rather than the served risk_tier. This staged twin points at a services.active router that does not exist. Remove this veto only for a version that takes the registry's string server_id (path converter), serves the canonical risk_tier, and is not a duplicate of /servers/{server_id}/axis-scores-summary or /verdict/{server_id}/detail."
+}

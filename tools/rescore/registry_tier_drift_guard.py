@@ -75,6 +75,8 @@ def live_tier(origin: str, server_id: str, timeout: float = 15.0):
         return None, True
     if status == "unassessed":
         return ST.UNASSESSED, True
+    if status == "unrated":
+        return B.R.UNRATED, True
     if status == "assessed":
         return (sc.get("tier") or ST.UNASSESSED), True
     return None, False
@@ -177,9 +179,11 @@ def sample(conn, n: int, origin: str) -> dict:
             mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow])
         cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
                     [canon_ids] + mv_params)
-        for r in cur.fetchall():
+        rows = cur.fetchall()
+        held = B.withheld(cur, rows)
+        for r in rows:
             registry[r[0]] = r[4]
-            target, _ = B.plan_row(*r)
+            target, _ = B.plan_row(*r, withhold=r[0] in held)
             planned[r[0]] = target
     out = {"checked": len(live), "errors": errors}
     out.update(compare_live(live, cmap, registry, planned))
@@ -230,12 +234,17 @@ def transient_cutoff(now, window_hours, cadence_hours):
     return now - _dt.timedelta(hours=max(0.0, window_hours - cadence_hours))
 
 
-def age_split(cur, drifted_ids, window_hours, cadence_hours=1.0, now=None):
+def age_split(cur, drifted_ids, window_hours, cadence_hours=1.0, now=None, since=None):
     """Split the drifted set into sync-reachable (transient lag) vs stranded (a leak the hourly
     cure cannot reach, or will not reach before the row leaves its window). Report-only.
-    Newest score is taken over ANY axis, the same prefilter the sync uses (_iter_rows), not one axis."""
+    Newest score is taken over ANY axis, the same prefilter the sync uses (_iter_rows), not one axis.
+    since (naive UTC, optional): also count drifted rows scored STRICTLY AFTER it as
+    `post_last_sync`. Pass the hourly cure's last run time: a drifted row scored BEFORE that run
+    was already offered to the cure and is still wrong, so it is not lag (Argon-4, 2026-12-23)."""
     out = {"window_hours": window_hours, "cadence_hours": cadence_hours,
            "transient": 0, "stranded": 0, "stranded_examples": []}
+    if since is not None:
+        out["post_last_sync"], out["last_sync_at"] = 0, since.isoformat() + "Z"
     ids = list(drifted_ids)
     if not ids:
         return out
@@ -248,7 +257,153 @@ def age_split(cur, drifted_ids, window_hours, cadence_hours=1.0, now=None):
     transient, stranded = bucket_by_age([(sid, newest.get(sid)) for sid in ids], cutoff)
     out["transient"], out["stranded"] = transient, len(stranded)
     out["stranded_examples"] = [{"server_id": s, "newest_score": str(newest.get(s))} for s in stranded[:10]]
+    if since is not None:
+        out["post_last_sync"], _ = bucket_by_age([(sid, newest.get(sid)) for sid in ids], since)
     return out
+
+
+def _parse_utc(s):
+    """'2026-12-23T11:17:11Z' (runs.jsonl) or ISO WITH an offset -> naive UTC. None if unparsable
+    OR offset-less: a naive stamp could be local time and would bypass staleness (Argon-4 12-23)."""
+    try:
+        d = _dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d.astimezone(_dt.timezone.utc).replace(tzinfo=None) if d.tzinfo else None
+
+
+def _naive_utc(d):
+    return d.astimezone(_dt.timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+
+
+def read_last_sync_run(path, tail_bytes=16384):
+    """Last JSON row of the hourly sync's runs.jsonl (#17356), or None if absent/unreadable.
+    Reads only the file's tail (the log is append-only). None is UNKNOWN, and page_decision
+    treats UNKNOWN as 'page' (never as a healthy cure)."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - tail_bytes))
+            lines = [ln for ln in fh.read().decode("utf-8", "replace").splitlines() if ln.strip()]
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _n(x):
+    """Strict non-negative int, else None (bool and str are NOT counts)."""
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+
+
+PAGE_MODES = ("any", "stranded")
+
+
+def page_decision(summary, mode, sync_last=None, now=None, cadence_hours=1.0, min_live=10):
+    """PURE core (self-tested). Should a DRIFT verdict open/comment the alert issue?
+
+    mode 'any' (default) = page on every drift, as before this flag (the JSON now also carries a
+    `page` field). mode 'stranded' stays SILENT only when every one of these is proven:
+      * no measurement error, live sample checked >= min_live, live + planner mismatch == 0;
+      * age_split present with integer counts, transient + stranded == drift_rows, stranded == 0;
+      * post_last_sync == drift_rows: every drifted row was scored AFTER the hourly cure's last
+        run, so none was already offered to the cure and left wrong (the cure has not missed it);
+      * that last run has rc == 0 (int), a tz-designated `at`, and is no older than 1.25
+        cadences and not in the future (> 5 min ahead).
+    Anything else, including an unknown mode, PAGES. Transient-only drift with a live cure is lag
+    the next hourly tick heals: 6 such pages in 9 days (#17086..#17220, #17739), each cured
+    with no human act. Verdict and rc are DRIFT/2 in both modes; only the page is gated.
+    Residual (documented, not covered): a cure whose WRITE path broke but still exits rc 0 with
+    rows_seen 0 -- those rows strand within 2h and the next daily guard pages them as stranded.
+    Returns (page: bool, reason: str)."""
+    if mode not in PAGE_MODES:
+        return True, f"unknown page mode {mode!r} (fail-safe)"
+    if mode == "any":
+        return True, "page-on=any"
+    if summary.get("error"):
+        return True, "measurement error"
+    ls = summary.get("live_sample")
+    if not isinstance(ls, dict) or (_n(ls.get("checked")) or 0) < min_live:
+        return True, "live sample missing or too small (fail-safe)"
+    mm, pvl = _n(ls.get("mismatch")), _n(ls.get("planner_vs_live_mismatch"))
+    if mm is None or pvl is None or mm or pvl:
+        return True, f"live sample mismatch={ls.get('mismatch')} planner_vs_live={ls.get('planner_vs_live_mismatch')}"
+    full = summary.get("full") or {}
+    asp = full.get("age_split")
+    if not isinstance(asp, dict):
+        return True, "no age_split basis (fail-safe)"
+    drift, tr, st = _n(full.get("drift_rows")), _n(asp.get("transient")), _n(asp.get("stranded"))
+    if None in (drift, tr, st) or tr + st != drift:
+        return True, f"age_split does not account for the drift (drift={drift} transient={tr} stranded={st})"
+    if st > 0:
+        return True, f"stranded={st}: the hourly cure cannot reach these rows"
+    post = _n(asp.get("post_last_sync"))
+    if post is None:
+        return True, "no post_last_sync basis (pass --sync-runs)"
+    if post != drift:
+        return True, (f"{drift - post} drifted rows predate the cure's last run "
+                      f"({asp.get('last_sync_at')}): it was offered them and left them wrong")
+    if not isinstance(sync_last, dict):
+        return True, "hourly cure liveness UNKNOWN (no readable runs.jsonl row)"
+    rc = sync_last.get("rc")
+    if not isinstance(rc, int) or isinstance(rc, bool) or rc != 0:
+        return True, f"hourly cure last run rc={rc!r}"
+    at = _parse_utc(sync_last.get("at"))
+    now = _naive_utc(now or _dt.datetime.now(_dt.timezone.utc))
+    if at is None:
+        return True, f"hourly cure last run time unparsable/offset-less ({sync_last.get('at')!r})"
+    age = now - at
+    if age > _dt.timedelta(hours=1.25 * cadence_hours) or age < -_dt.timedelta(minutes=5):
+        return True, f"hourly cure last run stale or in the future ({sync_last.get('at')})"
+    return False, (f"transient-only ({drift} rows, all scored after the cure's last run, stranded 0, "
+                   f"live mismatch 0 of {ls.get('checked')}); hourly cure alive "
+                   f"(last {sync_last.get('at')} rc=0) heals it next tick")
+
+
+def _self_test_page() -> None:
+    """NEGATIVE CONTROL for page_decision: each fail-safe branch must PAGE, and only the one
+    fully-proven transient case may stay silent."""
+    now = _dt.datetime(2026, 12, 23, 11, 50)
+    ok_run = {"at": "2026-12-23T11:17:11Z", "rc": 0}
+
+    def base():
+        return {"full": {"drift_rows": 1877,
+                         "age_split": {"transient": 1877, "stranded": 0, "post_last_sync": 1877}},
+                "live_sample": {"checked": 200, "mismatch": 0, "planner_vs_live_mismatch": 0}}
+
+    def pages(s=None, run=ok_run, mode="stranded", at=now):
+        return page_decision(base() if s is None else s, mode, run, at)[0]
+
+    assert pages(mode="any") is True
+    assert pages() is False                                                  # the one silent case
+    assert pages(at=now.replace(tzinfo=_dt.timezone.utc)) is False           # aware now accepted
+    assert pages(mode="Stranded") is True                                    # unknown mode
+    for path, val in [(("full", "age_split", "stranded"), 1),
+                      (("full", "age_split", "stranded"), None),
+                      (("full", "age_split", "stranded"), "0"),
+                      (("full", "age_split", "transient"), 1000),            # split != drift
+                      (("full", "age_split", "post_last_sync"), 1876),       # cure already missed one
+                      (("full", "age_split", "post_last_sync"), None),
+                      (("live_sample", "mismatch"), 1),
+                      (("live_sample", "planner_vs_live_mismatch"), 1),
+                      (("live_sample", "checked"), 0),
+                      (("live_sample", "checked"), None)]:
+        s = base(); d = s
+        for k in path[:-1]:
+            d = d[k]
+        d[path[-1]] = val
+        assert pages(s) is True, path
+    s = base(); del s["full"]["age_split"]; assert pages(s) is True
+    s = base(); del s["live_sample"]; assert pages(s) is True
+    s = base(); s["error"] = "x"; assert pages(s) is True
+    assert pages(run=None) is True                                           # liveness unknown
+    assert pages(run={"at": ok_run["at"], "rc": 1}) is True
+    assert pages(run={"at": ok_run["at"], "rc": False}) is True              # bool is not rc 0
+    assert pages(run={"at": ok_run["at"]}) is True
+    assert pages(run={"at": "2026-12-23T10:17:02Z", "rc": 0}) is True        # missed one tick (93 min)
+    assert pages(run={"at": "2026-12-23T12:17:02Z", "rc": 0}) is True        # in the future
+    assert pages(run={"at": "2026-12-23T11:17:11", "rc": 0}) is True         # offset-less
+    assert pages(run={"at": "garbage", "rc": 0}) is True
 
 
 def _self_test() -> int:
@@ -273,8 +428,10 @@ def _self_test() -> int:
     tr5, st5 = bucket_by_age([("2.5h", _dt.datetime(2026, 1, 1, 9, 30))], cut)
     assert tr5 == 0 and st5 == ["2.5h"], "a 2.5h-old row is NOT guaranteed reachable by a 3h/1h sync"
     assert transient_cutoff(now, 1.0, 2.0) == now                       # cadence >= window: clamp
+    _self_test_page()
     print("self-test OK: fresh->transient, old/none->stranded, cutoff-shift flips 'old', "
-          "aware->UTC, window-minus-cadence margin (control)")
+          "aware->UTC, window-minus-cadence margin (control); page-on=stranded pages on every "
+          "fail-safe branch and is silent only for proven transient + live cure")
     return 0
 
 
@@ -300,6 +457,13 @@ def main(argv=None) -> int:
     ap.add_argument("--sync-cadence-hours", type=float, default=1.0,
                     help="how often the sync re-runs (hourly task); transient = younger than "
                          "window - cadence, the age the next tick is guaranteed to still select")
+    ap.add_argument("--page-on", choices=("any", "stranded"), default="any",
+                    help="with --alert: 'any' (default, unchanged) pages on every DRIFT; 'stranded' "
+                         "pages only when stranded>0, a live mismatch, no age_split basis, or the "
+                         "hourly cure is not proven alive via --sync-runs. Verdict/rc unchanged.")
+    ap.add_argument("--sync-runs", default=None,
+                    help="the hourly sync's runs.jsonl (#17356); --page-on stranded reads its last "
+                         "row to prove the cure is alive (missing/unreadable => page)")
     ap.add_argument("--self-test", action="store_true",
                     help="run the age-split negative control offline (no DB) and exit")
     a = ap.parse_args(argv)
@@ -309,6 +473,10 @@ def main(argv=None) -> int:
         ap.error("--dsn-file is required")
 
     summary = {"at": _dt.datetime.utcnow().isoformat() + "Z", "guard": "registry_tier_drift_guard"}
+    # Read the cure's last run BEFORE the full pass, so age_split can count drifted rows scored
+    # after it (post_last_sync). Only --sync-runs adds that key; without it the output is as before.
+    sync_last = read_last_sync_run(a.sync_runs) if a.sync_runs else None
+    sync_since = _parse_utc(sync_last.get("at")) if isinstance(sync_last, dict) else None
     rc = 0
     try:
         ba = B.parse_args(["--dsn-file", a.dsn_file, "--host", a.host, "--port", str(a.port)]
@@ -326,7 +494,7 @@ def main(argv=None) -> int:
             st = Counter()
             drifted_ids = []
             for batch in B.iter_rows(cur, None):
-                ch, s = B.plan(batch)
+                ch, s = B.plan(batch, B.withheld(cur, batch))
                 st.update(s)
                 drifted_ids.extend(sid for sid, _old, _new in ch)
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],
@@ -336,7 +504,7 @@ def main(argv=None) -> int:
             # Report-only: is the drift normal sub-sync-interval lag, or a stranded tail the hourly
             # --since-hours cure can never reach? (verdict/alert below are unchanged.)
             summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours,
-                                                   a.sync_cadence_hours)
+                                                   a.sync_cadence_hours, since=sync_since)
         summary["live_sample"] = sample(conn, a.sample, a.origin)
         conn.close()
     except Exception as e:  # noqa: BLE001
@@ -356,11 +524,15 @@ def main(argv=None) -> int:
             summary["verdict"] = "OK"
     else:
         summary["verdict"] = "UNKNOWN (measurement failed)"
+    page = False
+    if rc == 2 and a.alert:
+        page, why = page_decision(summary, a.page_on, sync_last, cadence_hours=a.sync_cadence_hours)
+        summary["page"] = {"mode": a.page_on, "paged": page, "reason": why}
     if a.status_out:
         Path(a.status_out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.status_out).write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
     print(json.dumps(summary, indent=1, default=str))
-    if rc == 2 and a.alert:
+    if page:
         alert(summary)
     return rc
 

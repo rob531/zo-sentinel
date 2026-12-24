@@ -17,12 +17,14 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from . import answer_envelope
 from . import public_pages as P
 from .brand import brand
 
@@ -82,6 +84,12 @@ def _tool_text(text: str, data: Optional[dict] = None, is_error: bool = False) -
     return out
 
 
+def _axes(view: dict) -> dict:
+    return {P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
+                               or P.label_phrase(a, view["axes"][a]))
+            for a in P.AXES if a in view["axes"]}
+
+
 def assessment_payload(view: dict) -> dict:
     o = P._origin()
     sid = view["server_id"]
@@ -91,39 +99,69 @@ def assessment_payload(view: dict) -> dict:
     if view["held_back"]:
         base.update(status="under_recalibration", tier=None, axes={},
                     note="Agent-payments servers (x402, AP2, UCP) are being re-scored; labels hidden.")
+    elif view["status"] == "unrated":
+        ev = P._rating.public_evidence(view["rating_evidence"], P.AXIS_TITLES)
+        base.update(status="unrated", tier=None, axes=_axes(view), rating_evidence=ev,
+                    note=f"{P._rating.LABEL}: {ev['summary']}. {P._rating.KEY}",
+                    assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None))
     elif view["status"] != "scored":
         base.update(status="unassessed", tier=None, axes={},
-                    note=brand().get("unknown_sentence", "Unassayed: not enough evidence yet."))
+                    note=P.unassayed_sentence())
     else:
         base.update(
             status="assessed", tier=view["tier"],
-            summary=P.TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed")),
+            summary=P.tier_phrase(view),
             evidence=(round(view["evidence"], 2) if view["evidence"] is not None else None),
-            axes={P.AXIS_TITLES[a]: (P._axis_evidence.phrase(a, view.get("axis_evidence"))
-                                     or P.label_phrase(a, view["axes"][a]))
-                  for a in P.AXES if a in view["axes"]},
+            # Same number under its right name. `evidence` stays for clients that already read it.
+            model_certainty=(round(view["evidence"], 2) if view["evidence"] is not None else None),
+            model_certainty_note=P.CERTAINTY_NOTE,
+            axes=_axes(view),
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
             stale=P._is_stale(view["scored_at"]),
             official_publisher_cap=view["trusted_cap"],
         )
+        if view.get("rating_evidence"):
+            base["rating_evidence"] = P._rating.public_evidence(view["rating_evidence"], P.AXIS_TITLES)
         if view.get("axis_evidence"):
             base["axis_sources"] = {P.AXIS_TITLES[a]: e for a, e in view["axis_evidence"].items()
                                     if a in P.AXIS_TITLES}
+        if view.get("report"):
+            base.update(note=P.report_note(view), report=dict(view["report"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
+    if base["status"] in ("assessed", "unrated"):
+        # Dated pair beside assessed_at/stale (which stay for clients that read them). valid_until is the
+        # day the page's own staleness rule starts to apply; it adds no new promise.
+        base.update(answer_envelope.dated(view["scored_at"], lifetime_days=P.STALE_DAYS,
+                                          now=datetime.now(timezone.utc)))
+    basis = P.axis_basis(view)      # {} unless LABEL_BASIS=1
+    if basis:
+        base["axis_basis"] = {P.AXIS_TITLES[a]: b for a, b in basis.items() if a in P.AXIS_TITLES}
+    purpose = P._stated_purpose(sid, view["name"], view.get("description"))
+    if purpose:
+        base["stated_purpose"] = purpose
     return base
 
 
 def _assessment_text(p: dict) -> str:
     lines = [f"{p['name']} ({p['server_id']})"]
     if p["status"] == "assessed":
-        ev = f", evidence {p['evidence']:.2f}" if p.get("evidence") is not None else ""
+        ev = f", model certainty {p['model_certainty']:.2f}" if p.get("model_certainty") is not None else ""
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
+        if p.get("report"):
+            lines.append(f"{p['note']} Report: {p['report']['url']}")
         lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
         lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"
                      + (" (may be out of date)" if p.get("stale") else ""))
     else:
         lines.append(p.get("note", ""))
+        for k, why in (p.get("rating_evidence") or {}).get("not_checked", {}).items():
+            lines.append(f"- {k} not checked: {why}")
+    if p.get("stated_purpose"):
+        sp = p["stated_purpose"]
+        lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")
+    if p.get("in_date") and p.get("valid_until"):
+        lines.append(f"Treat as out of date after {p['valid_until'][:10]}.")
     lines += [f"Page: {p['page']}", f"Dispute: {p['dispute']}", f"Notice: {p['disclaimer']}"]
     return "\n".join(lines)
 
@@ -188,7 +226,7 @@ def _scored_candidates(like: str, limit: int) -> list:
 
 
 def _has_tier(risk_tier) -> bool:
-    return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unknown", "")
+    return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unrated", "unknown", "")
 
 
 def rank_search_rows(cands, q: str) -> list:
@@ -301,7 +339,31 @@ def call_tool(name: str, args: dict) -> dict:
     return _tool_text(f"Unknown tool {name}.", is_error=True)
 
 
-def handle(msg: Any) -> Optional[dict]:
+def _count(kind: str, name) -> None:
+    """Usage count for the integrations measure (app/traffic.py). Never fails a call."""
+    try:
+        from .traffic import COUNTER
+        COUNTER.record_mcp(kind, name)
+    except Exception:  # noqa: BLE001
+        log.debug("mcp usage count failed", exc_info=True)
+
+
+def call_source(request: Request) -> str:
+    """Where a call came from, for the take-up counts only: "own" (one of our scheduled checks,
+    which name themselves in the User-Agent), "space" (a visitor using our lookup page on
+    Hugging Face), "browser" (another web page) or "client" (software calling the endpoint)."""
+    from .traffic import is_own
+    h = request.headers
+    if is_own(h.get("user-agent")):
+        return "own"
+    origin = h.get("origin") or ""
+    # Our lookup page on Hugging Face calls from its own server and names itself.
+    if PUBLIC_MCP_ORIGIN_RE.fullmatch(origin) or "assaymark-space" in (h.get("user-agent") or "").lower():
+        return "space"
+    return "browser" if origin else "client"
+
+
+def handle(msg: Any, source: str = "client") -> Optional[dict]:
     """One JSON-RPC message in, one response out (None for notifications)."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _rpc_error(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
@@ -311,6 +373,9 @@ def handle(msg: Any) -> Optional[dict]:
     if method == "initialize":
         asked = params.get("protocolVersion")
         ver = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
+        if source != "own":
+            _count("client", (params.get("clientInfo") or {}).get("name")
+                   if isinstance(params.get("clientInfo"), dict) else None)
         return _rpc_result(mid, {
             "protocolVersion": ver,
             "capabilities": {"tools": {"listChanged": False}},
@@ -327,6 +392,11 @@ def handle(msg: Any) -> Optional[dict]:
         args = params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS} or not isinstance(args, dict):
             return _rpc_error(mid, -32602, f"Unknown tool or bad arguments: {name}")
+        if source == "own":
+            _count("own", name)
+        else:
+            _count("tool", name)
+            _count("src", source)
         try:
             return _rpc_result(mid, call_tool(name, args))
         except Exception:  # noqa: BLE001 -- a tool failure is a tool result, not a 500
@@ -343,6 +413,7 @@ async def mcp_post(request: Request):
         body = json.loads(await request.body() or b"null")
     except ValueError:
         return JSONResponse(_rpc_error(None, -32700, "Parse error"), status_code=400)
+    source = call_source(request)
     if isinstance(body, list):  # batch (2025-03-26)
         msgs = body[:20]
         calls = sum(1 for m in msgs if isinstance(m, dict) and m.get("method") == "tools/call")
@@ -355,9 +426,9 @@ async def mcp_post(request: Request):
                 return PlainTextResponse("Too many requests. Please slow down.", status_code=429,
                                          headers={"Retry-After": "60"})
         # DB work runs off the event loop so a slow lookup never stalls the worker.
-        out = [x for x in await run_in_threadpool(lambda: [handle(m) for m in msgs]) if x is not None]
+        out = [x for x in await run_in_threadpool(lambda: [handle(m, source) for m in msgs]) if x is not None]
         return JSONResponse(out) if out else Response(status_code=202)
-    res = await run_in_threadpool(handle, body)
+    res = await run_in_threadpool(handle, body, source)
     if res is None:
         return Response(status_code=202)
     return JSONResponse(res)

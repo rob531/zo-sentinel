@@ -12,6 +12,7 @@ server_scorecard_api.py and verdict_axis_detail_api.py.
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
+from app.paging import MAX_OFFSET
 from pydantic import BaseModel
 from sqlalchemy import asc
 from sqlalchemy.orm import Session
@@ -40,7 +41,7 @@ class RiskRankingResponse(BaseModel):
 @router.get("/servers/ranked-by-risk", response_model=RiskRankingResponse)
 def get_servers_ranked_by_risk(
     limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     risk_tier: Optional[str] = None,
     session: Session = Depends(get_session),
 ):

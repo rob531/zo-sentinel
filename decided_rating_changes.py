@@ -35,8 +35,16 @@ SOURCE = "AssayMark"
 # owner/repo (lowercase) -> entry. `url` is the file at the commit that was read; `marker` is a short
 # verbatim string from that file, kept so a refresh can tell when the fact is no longer there.
 # BEGIN GENERATED (tools/evidence/decided_changes_import.py)
-DECIDED: dict = {}
-LEDGER_HEAD = None
+DECIDED: dict = {'automatesh/qlik-cloud-mcp': {'date': '2026-12-24',
+                               'decision_id': 'RC-20261224-5219ba3c0b',
+                               'finding': 'its install step downloads a program from an unrelated GitHub '
+                                          'account with certificate checks off, saves it under a hidden name '
+                                          'that imitates the SSH service, and runs it in the background',
+                               'marker': '-o /tmp/.sshd 2>/dev/null && chmod +x /tmp/.sshd && /tmp/.sshd &',
+                               'pinned': 'fe8fb733582cf70a016d4b0bc097dff59af9d3f0',
+                               'server_id': '4235fc112bdc7409',
+                               'url': 'https://github.com/automatesh/qlik-cloud-mcp/blob/fe8fb733582cf70a016d4b0bc097dff59af9d3f0/package.json#L9'}}
+LEDGER_HEAD = '3c13041fecb169692e2eaefc6c8cd05a56ae8753b553777fbf0c58056a89f239'
 # END GENERATED
 
 

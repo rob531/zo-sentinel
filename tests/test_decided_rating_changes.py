@@ -53,18 +53,27 @@ def loaded(monkeypatch):
     return decided
 
 
-def test_ships_empty_and_off():
-    assert D.DECIDED == {} and D.LEDGER_HEAD is None
-    assert D.enabled() is False and D.server_ids() == frozenset()
+def test_every_shipped_entry_is_a_gate_decision_in_the_refresh_tools_shape():
+    assert D.LEDGER_HEAD is None or len(D.LEDGER_HEAD) == 64
+    for repo, e in D.DECIDED.items():
+        assert repo == repo.lower() and repo.count("/") == 1
+        assert I._DECISION.match(e["decision_id"]) and I._SHA.match(e["pinned"]) and I._ID.match(e["server_id"])
+        assert e["url"].lower().startswith(f"https://github.com/{repo}/blob/{e['pinned']}/")
+        assert 4 <= len(e["marker"]) <= 300 and not any(w in e["finding"].lower() for w in I.BANNED)
     assert "decided_rating_changes.py" in (ROOT / "Dockerfile").read_text()
 
 
-def test_off_nothing_changes_even_with_entries(loaded, monkeypatch):
+def test_the_checked_in_file_and_fly_agree(monkeypatch):
     monkeypatch.delenv(D.ENV_SWITCH, raising=False)
+    fly_on = 'RATING_CHANGE_GATE = "1"' in (ROOT / "fly.toml").read_text()
+    assert D.enabled() is fly_on
+
+
+def test_off_nothing_changes_even_with_entries(loaded, monkeypatch):
+    monkeypatch.setenv(D.ENV_SWITCH, "0")
+    assert D.server_ids() == frozenset()
     assert T.reported(URL) is None and SID not in T.reported_server_ids()
     assert T.trust_gate(URL, "qlik", {"overall_risk": "HIGH"})["published_overall_risk"] == "HIGH"
-    monkeypatch.setenv(D.ENV_SWITCH, "0")
-    assert T.reported(URL) is None
 
 
 def test_on_the_listing_is_critical_and_says_it_is_our_review(loaded, monkeypatch):

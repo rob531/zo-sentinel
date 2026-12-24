@@ -1,4 +1,4 @@
 # Whether rating changes decided by the rating-change gate are published (decided_rating_changes.py). 1 = on, 0 = off.
 # Read by the registry tier sync, the weekly backfill and the drift guard, never by Fly.
 # Keep equal to RATING_CHANGE_GATE on Fly. Setting 1 needs the owner's standing yes.
-0
+1

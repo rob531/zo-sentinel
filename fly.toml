@@ -26,6 +26,9 @@ primary_region = "ewr" # Or your preferred region
   # Compromised-versions line on listing pages (app/compromised_versions.py). Robin said yes
   # to the preview on 2026-12-23. Off again: delete this line, or set it to "0".
   COMPROMISED_VERSIONS_NOTE = "1"
+  # Rating changes decided by the rating-change gate are published (decided_rating_changes.py).
+  # Robin's standing yes 2026-12-24. Undo: remove this line and set tools/rescore/rating_change_gate.txt to 0.
+  RATING_CHANGE_GATE = "1"
   # Per-network limit on server pages (app/public_pages.py), COUNTING ONLY: it records how many
   # requests it would refuse (traffic "note.netlimit_would") and refuses nothing. It refuses only
   # if PUBLIC_NET_LIMIT_ENFORCE = "1" is added, which is Robin's call after reading the counts.

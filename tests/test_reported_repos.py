@@ -72,7 +72,8 @@ def test_hourly_sync_revisits_them_without_a_new_score(monkeypatch):
         def fetchall(self):
             return []
     list(B._iter_rows(Cur(), 3))
-    assert set(seen[-1][0]) == T.REPORTED_SERVER_IDS
+    import decided_rating_changes as DRC
+    assert set(seen[-1][0]) == T.REPORTED_SERVER_IDS | DRC.server_ids()
 
 
 @pytest.fixture()

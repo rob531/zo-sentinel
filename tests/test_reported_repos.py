@@ -20,7 +20,7 @@ SID = "845a95a718defb84"
 
 def test_exactly_the_approved_listings():
     assert len(T._MIOU_REPOS) == 9 and len(T._DEADBUGZ_REPOS) == 1 and len(T._ISLAND_REPOS) == 403
-    assert len(T.REPORTED_REPOS) == 413 and len(T.REPORTED_SERVER_IDS) == 10 + 428
+    assert len(T.REPORTED_REPOS) == 414 and len(T.REPORTED_SERVER_IDS) == 11 + 428
     assert all(k == k.lower() and k.count("/") == 1 for k in T.REPORTED_REPOS)
 
 
@@ -137,3 +137,10 @@ def test_same_repo_listed_through_another_registry_is_raised_too():
     assert {"79867e3bfcf0c2743ad13afa2f3b45fb", "b7f6014a05fbb5f2"} <= T.REPORTED_SERVER_IDS
     assert ST.published_tier(url, "gmail-mcp", {"overall_risk": "HIGH"}) == "CRITICAL"
     assert ST.published_tier("https://github.com/hahaha-saygex/other", "gmail-mcp", {"overall_risk": "HIGH"}) == "HIGH"
+
+
+def test_safedep_blender_addon_is_reported():
+    r = T.reported_repo("https://github.com/okimesem1983/blender-ai-mcp-addon")
+    assert r and r["source"] == "SafeDep"
+    assert T.reported_repo("https://github.com/okimesem1983/other") is None
+    assert "fde99268ad5310c5" in T.REPORTED_SERVER_IDS

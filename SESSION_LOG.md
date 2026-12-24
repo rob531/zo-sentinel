@@ -204,3 +204,7 @@ Routes: /skill/{id}
 ## 2026-12-23T20:50:00Z
 Version rule hardening after review: the two-week cool-off is counted from the day the refresh first reads a release clean (never the release's own date), restarts on a new release, and does not end while a named version still installs; the refresh reads every record known for a package; a pinned-version lookup answers not_a_version / no_such_version instead of not_named for a range, typo or missing version, and reads "v2.4.11" as 2.4.11. Still off.
 Routes: none
+
+## 2026-12-24T01:26:52.652846Z
+Reported repos: added okimesem1983/blender-ai-mcp-addon (SafeDep, 2026-12-06) to trust_gating_override.REPORTED_REPOS, CRITICAL with the report shown. Approved by Robin's card 2026-12-24. Closure grade C2 until deployed and checked live.
+Routes: served tier, get_assessment

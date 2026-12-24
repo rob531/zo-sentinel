@@ -219,3 +219,9 @@ which scans the OSV export by package name); page section and JSON in app/versio
 one-version answer in app/version_lookup.py. An independent review's faults are fixed with tests.
 Undo: revert the commit; nothing reads the data while the switch is off.
 Routes: GET /versions/{server_id} (?version=), /s/{id} (section), MCP get_assessment (version argument)
+
+## 2026-12-24T15:34:30Z
+tools/evidence/own_review_refresh.py: for a rating that rests on our own reading of a repository's
+code, re-read the pinned file at the repository's head and say whether the fact still shows.
+Report-only; writes a flag file for the rating-change gate and changes no rating.
+Undo: delete the tool and tests/test_own_review_refresh.py; nothing refers to them.

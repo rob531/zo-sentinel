@@ -87,15 +87,36 @@ def _is_main_guard(node: ast.AST) -> bool:
 def missing_model_attrs(src: str, models: dict[str, type]) -> list[tuple[int, str, str | None]]:
     """(line, 'Model.attr', enclosing top-level def or None) for every attr the model lacks."""
     tree = ast.parse(src)
+    # Local name -> model class name. `from app.models import McpServerRegistry as R`
+    # binds R; a bare name still resolves to itself.
+    names = {n: n for n in models}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "app.models":
+            for a in n.names:
+                if a.asname and a.name in models:
+                    names[a.asname] = a.name
+
+    def _model_of(v: ast.AST) -> str | None:
+        if isinstance(v, ast.Name) and v.id in names:
+            return names[v.id]
+        if isinstance(v, ast.Attribute) and v.attr in models:  # models.McpServerRegistry / app.models.X
+            return v.attr
+        return None
+
     hits = []
     for top in tree.body:
         if _is_main_guard(top):
             continue
         owner = top.name if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
         for n in ast.walk(top):
-            if (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
-                    and n.value.id in models and not hasattr(models[n.value.id], n.attr)):
-                hits.append((n.lineno, "%s.%s" % (n.value.id, n.attr), owner))
+            attr, model = None, None
+            if isinstance(n, ast.Attribute):
+                model, attr = _model_of(n.value), n.attr
+            elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr"
+                    and len(n.args) >= 2 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str)):
+                model, attr = _model_of(n.args[0]), n.args[1].value
+            if model is not None and not hasattr(models[model], attr):
+                hits.append((n.lineno, "%s.%s" % (model, attr), owner))
     return hits
 
 
@@ -113,6 +134,13 @@ def test_census_detects_the_shape():
     assert [h[1] for h in missing_model_attrs(bad, models)] == ["McpServerRegistry.org_id"]
     assert missing_model_attrs(guarded, models), "a hasattr guard does not make a missing column exist"
     assert not missing_model_attrs(main_only, models), "a __main__ self-test is not served"
+    aliased = ("from app.models import McpServerRegistry as R\n"
+               "def f(db, o):\n    return db.query(R).filter(R.org_id == o)\n")
+    via_module = "import app.models as models\ndef f():\n    return models.McpServerRegistry.org\n"
+    via_getattr = "def f():\n    return getattr(McpServerRegistry, 'org_id')\n"
+    for shape in (aliased, via_module, via_getattr):
+        assert missing_model_attrs(shape, models), "census missed shape:\n" + shape
+    assert not missing_model_attrs("from app.models import McpServerRegistry as R\nx = R.server_id\n", models)
     assert not missing_model_attrs(ok, models)
 
 
@@ -125,7 +153,8 @@ def test_no_spine_module_reads_a_missing_model_attr():
         rel = g.relative_to(ROOT).as_posix()
         try:
             hits = missing_model_attrs(g.read_text(encoding="utf-8", errors="replace"), models)
-        except SyntaxError:
+        except SyntaxError as exc:  # fail closed: an unparseable served file is unaudited, not clean
+            offenders.append("%s: unparseable (%s)" % (rel, exc.msg))
             continue
         for line, ref, owner in hits:
             want = KNOWN_UNSERVED.get((rel, ref))

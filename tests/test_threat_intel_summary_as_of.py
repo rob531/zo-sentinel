@@ -46,7 +46,7 @@ def _client(seed):
 
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
-    monkeypatch.setattr(T, "_FEED_CACHE", {"at": None, "value": None}, raising=False)
+    monkeypatch.setattr(T, "_FEED_CACHE", {"bind": None, "at": None, "value": None}, raising=False)
 
 
 def _both_feeds(s):
@@ -101,3 +101,70 @@ def test_feed_times_are_cached_not_rescanned_per_call(monkeypatch):
     monkeypatch.setattr(T, "func", None)  # any MAX query now would raise
     second = c.get("/servers/srv/threat-intel-summary").json()["fetched_at"]
     assert first == second
+
+
+def test_one_database_never_answers_for_another():
+    """Argon A4: an empty engine's null must not be served for a seeded engine (no reset between)."""
+    empty = _client(lambda s: None).get("/servers/srv/threat-intel-summary").json()
+    assert empty["fetched_at"] is None
+    seeded = _client(_both_feeds).get("/servers/srv/threat-intel-summary").json()
+    assert _parse(seeded["fetched_at"]) == OTX_AT.replace(tzinfo=timezone.utc), seeded
+
+
+class _Bind:
+    pass
+
+
+class _SlowDB:
+    """Counts MAX reads; each read sleeps so concurrent callers overlap."""
+    def __init__(self, bind, stamps, delay):
+        self._bind, self._stamps, self._delay = bind, list(stamps), delay
+        self.calls = 0
+        self._lock = __import__("threading").Lock()
+
+    def get_bind(self):
+        return self._bind
+
+    def execute(self, _stmt):
+        import time as _t
+        with self._lock:
+            self.calls += 1
+            v = self._stamps[min(self.calls - 1, len(self._stamps) - 1)]
+        _t.sleep(self._delay)
+        return type("R", (), {"scalar": staticmethod(lambda: v)})()
+
+
+def test_cold_cache_is_single_flight_under_concurrency():
+    """Argon A5: 6 concurrent cold callers must run ONE pair of MAX reads, not six."""
+    import threading
+    db = _SlowDB(_Bind(), [OTX_AT, OSV_AT], 0.2)
+    barrier = threading.Barrier(6)
+    out = []
+
+    def go():
+        barrier.wait()
+        out.append(T._feed_as_of(db))
+
+    ts = [threading.Thread(target=go) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert db.calls == 2, db.calls
+    assert len(out) == 6 and all(o == out[0] for o in out)
+
+
+def test_a_slow_older_read_never_overwrites_a_newer_one(monkeypatch):
+    """Argon A6: refreshes are serialized and stamped at completion; the last write is the newest read."""
+    import threading
+    bind = _Bind()
+    old = _SlowDB(bind, [datetime(2026, 1, 1)] * 2, 0.4)
+    new = _SlowDB(bind, [datetime(2026, 12, 24)] * 2, 0.0)
+    a = threading.Thread(target=lambda: T._feed_as_of(old))
+    a.start()
+    import time as _t
+    _t.sleep(0.05)
+    monkeypatch.setattr(T, "_FEED_TTL_SECONDS", 0.0)  # force B to refresh rather than reuse A's value
+    b = threading.Thread(target=lambda: T._feed_as_of(new))
+    b.start()
+    a.join(); b.join()
+    assert new.calls == 2  # B waited for A, then read
+    assert T._FEED_CACHE["value"]["threat_intel_refs"].startswith("2026-12-24"), T._FEED_CACHE

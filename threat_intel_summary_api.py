@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Dict, Literal, Optional
 
@@ -71,8 +72,9 @@ THREAT_LEVEL_ORDER = ("none", "low", "medium", "high", "critical")
 # The feeds' newest fetch moves only when an ingestor runs, so one MAX per table every
 # few minutes is enough on an unauthenticated route (shared-cpu prod, r11-74).
 _FEED_TTL_SECONDS = 300.0
-_FEED_CACHE: dict = {"at": None, "value": None}
-_FEED_LOCK = threading.Lock()
+_FEED_CACHE: dict = {"bind": None, "at": None, "value": None}
+_FEED_LOCK = threading.Lock()      # guards _FEED_CACHE reads/writes (never held over a query)
+_REFRESH_LOCK = threading.Lock()   # single-flight: one MAX pair at a time, not one per caller
 
 
 def _iso(v) -> Optional[str]:
@@ -85,18 +87,35 @@ def _iso(v) -> Optional[str]:
     return None  # an unparseable driver value is unknown, not a time
 
 
-def _feed_as_of(db: Session) -> Dict[str, Optional[str]]:
-    now = time.monotonic()
+def _cached(bind) -> Optional[Dict[str, Optional[str]]]:
     with _FEED_LOCK:
-        if _FEED_CACHE["value"] is not None and now - _FEED_CACHE["at"] < _FEED_TTL_SECONDS:
+        ref = _FEED_CACHE["bind"]
+        if (ref is not None and ref() is bind and _FEED_CACHE["value"] is not None
+                and time.monotonic() - _FEED_CACHE["at"] < _FEED_TTL_SECONDS):
             return dict(_FEED_CACHE["value"])
-    value = {
-        "threat_intel_refs": _iso(db.execute(select(func.max(ThreatIntelRef.fetched_at))).scalar()),
-        "vuln_advisories": _iso(db.execute(select(func.max(VulnAdvisory.fetched_at))).scalar()),
-    }
-    with _FEED_LOCK:
-        _FEED_CACHE.update(at=now, value=value)
-    return dict(value)
+    return None
+
+
+def _feed_as_of(db: Session) -> Dict[str, Optional[str]]:
+    # Keyed on the engine itself (a weakref, not id(): a freed engine's id can be reused),
+    # so one database's feed times never answer for another.
+    bind = db.get_bind()
+    hit = _cached(bind)
+    if hit is not None:
+        return hit
+    with _REFRESH_LOCK:
+        hit = _cached(bind)  # another caller refreshed while we waited
+        if hit is not None:
+            return hit
+        value = {
+            "threat_intel_refs": _iso(db.execute(select(func.max(ThreatIntelRef.fetched_at))).scalar()),
+            "vuln_advisories": _iso(db.execute(select(func.max(VulnAdvisory.fetched_at))).scalar()),
+        }
+        with _FEED_LOCK:
+            # Stamped when the read finished; refreshes are serialized, so an older read
+            # can never land after a newer one.
+            _FEED_CACHE.update(bind=weakref.ref(bind), at=time.monotonic(), value=value)
+        return dict(value)
 
 
 def _evidence_as_of(feeds: Dict[str, Optional[str]]) -> Optional[str]:

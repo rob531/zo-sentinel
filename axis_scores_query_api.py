@@ -45,6 +45,9 @@ class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
 
+_MAX_CURSOR_LEN = 1024
+
+
 def _decode_cursor(cursor: str) -> dict:
     """Decode a ?cursor= value minted by get_axis_scores, or raise 400.
 
@@ -56,6 +59,10 @@ def _decode_cursor(cursor: str) -> dict:
     NULL-scored_at row); anything else is a 400, matching /servers/search ?after=.
     """
     try:
+        # A minted cursor is < 300 chars (server_id is String(128)). The cap also stops
+        # deep-nesting JSON (RecursionError) and oversized-cursor work before decoding.
+        if len(cursor) > _MAX_CURSOR_LEN:
+            raise ValueError('cursor too long')
         data = json.loads(base64.b64decode(cursor, validate=True).decode('utf-8'))
         if not isinstance(data, dict):
             raise ValueError('cursor is not an object')
@@ -63,12 +70,19 @@ def _decode_cursor(cursor: str) -> dict:
         server_id = data['server_id']
         if not isinstance(server_id, str):
             raise ValueError('server_id is not a string')
+        # json.loads yields lone surrogates (\ud800) and NULs (\u0000) as str; both fail
+        # later at the DB bind (UnicodeEncodeError / psycopg 'cannot contain NUL'), i.e.
+        # outside this guard. Reject them here.
+        if '\x00' in server_id:
+            raise ValueError('NUL in server_id')
+        server_id.encode('utf-8')
         if scored_at is not None:
             if not isinstance(scored_at, str):
                 raise ValueError('scored_at is not a string')
             scored_at = datetime.fromisoformat(scored_at)
-    except (ValueError, KeyError, TypeError, UnicodeDecodeError):
-        # binascii.Error and json.JSONDecodeError are both ValueError subclasses.
+    except (ValueError, KeyError, TypeError, UnicodeError, RecursionError):
+        # binascii.Error, json.JSONDecodeError and UnicodeError are all ValueError
+        # subclasses; RecursionError is a backstop under the length cap.
         raise HTTPException(status_code=400, detail='invalid ?cursor= value')
     return {'scored_at': scored_at, 'server_id': server_id}
 

@@ -90,6 +90,12 @@ BAD_CURSORS = [
     _b64({"scored_at": "2026-12-01T00:00:00"}),  # missing server_id
     base64.b64encode(b"\xff\xfe\xfd").decode(),  # base64 of invalid utf-8
     "%%%%",
+    # Argon QA-20261224T230900Z-2144 escapes (each a 500 on the first fix):
+    base64.b64encode(("[" * 2000 + "]" * 2000).encode()).decode(),   # deep JSON
+    base64.b64encode(b'{"scored_at":null,"server_id":"\\ud800"}').decode(),  # surrogate
+    base64.b64encode(b'{"scored_at":null,"server_id":"a\\u0000b"}').decode(),  # NUL (PG)
+    base64.b64encode(("{\"a\":" * 300 + "1" + "}" * 300).encode()).decode(),  # deep, under cap
+    "A" * 5000,                                  # oversized
 ]
 
 

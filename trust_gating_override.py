@@ -672,26 +672,36 @@ def github_org(url: str | None) -> str | None:
 
 def reported_repo(url: str | None) -> dict | None:
     """The published report that names this exact GitHub repository, or None."""
+    key = _repo_key(url)
+    return REPORTED_REPOS.get(key) if key else None
+
+
+def _repo_key(url: str | None) -> str | None:
+    """owner/repo in lowercase when the link is exactly one GitHub repository, else None."""
     if github_org(url) is None:
         return None
     parts = _parse_http_url(url, allow_schemeless_github=True)[1].strip("/").split("/")
     if len(parts) != 2:
         return None
-    return REPORTED_REPOS.get("/".join(parts).lower().removesuffix(".git"))
+    return "/".join(parts).lower().removesuffix(".git")
 
 
 def reported(url: str | None) -> dict | None:
     """What sets this listing's tier from outside the model: a published report that names the
-    repository, or a malicious-package record on the package's current release (version_floors.py,
-    None while that switch is off)."""
+    repository, a malicious-package record on the package's current release (version_floors.py,
+    None while that switch is off), or a change the rating-change gate decided
+    (decided_rating_changes.py, None while that switch is off)."""
+    import decided_rating_changes
     import version_floors
-    return reported_repo(url) or version_floors.floor_for(url)
+    return (reported_repo(url) or version_floors.floor_for(url)
+            or decided_rating_changes.review_for(_repo_key(url)))
 
 
 def reported_server_ids() -> frozenset:
     """Listings whose tier can change without a new score."""
+    import decided_rating_changes
     import version_floors
-    return REPORTED_SERVER_IDS | version_floors.server_ids()
+    return REPORTED_SERVER_IDS | version_floors.server_ids() | decided_rating_changes.server_ids()
 
 
 def host_of(url: str | None) -> str | None:

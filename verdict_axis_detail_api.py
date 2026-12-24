@@ -56,9 +56,20 @@ def _probs(v):
     """probs as stored when it is a list or dict; None for any other/unreadable shape."""
     if isinstance(v, dict):
         return v
-    if isinstance(v, list) and all(x is None or (isinstance(x, (int, float)) and not isinstance(x, bool)) for x in v):
+    if isinstance(v, list) and all(x is None or _num(x) for x in v):
         return v
     return None
+
+
+def _num(x) -> bool:
+    """A JSON number the float field can hold (an int past float range would 500)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return False
+    try:
+        float(x)
+    except OverflowError:
+        return False
+    return True
 
 
 class DerivedFields(BaseModel):

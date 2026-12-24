@@ -65,8 +65,8 @@ def test_dict_probs_still_served():
 
 
 def test_unreadable_probs_is_none_not_500():
-    c = _client({"bad": ["x", "y"], "num": 0.5})
-    for sid in ("bad", "num"):
+    c = _client({"bad": ["x", "y"], "num": 0.5, "big": [10 ** 400, 0.1], "nest": [[0.1, 0.2]]})
+    for sid in ("bad", "num", "big", "nest"):
         r = c.get(f"/verdict/{sid}/detail")
         assert r.status_code == 200, (sid, r.text)
         assert all(d["probs"] is None for d in r.json()["axes"].values()), (sid, r.json())

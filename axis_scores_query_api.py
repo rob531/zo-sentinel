@@ -81,11 +81,19 @@ def _decode_cursor(cursor: str) -> dict:
             if not isinstance(scored_at, str):
                 raise ValueError('scored_at is not a string')
             scored_at = datetime.fromisoformat(scored_at)
+        # `id` is the unique tiebreak (r11-143). Cursors minted before it have no `id`;
+        # they keep the old two-column keyset. bool is an int subclass: reject it.
+        row_id = data.get('id')
+        if row_id is not None:
+            if isinstance(row_id, bool) or not isinstance(row_id, int):
+                raise ValueError('id is not an integer')
+            if not (-(2 ** 63) <= row_id < 2 ** 63):
+                raise ValueError('id out of BIGINT range')
     except (ValueError, KeyError, TypeError, UnicodeError, RecursionError):
         # binascii.Error, json.JSONDecodeError and UnicodeError are all ValueError
         # subclasses; RecursionError is a backstop under the length cap.
         raise HTTPException(status_code=400, detail='invalid ?cursor= value')
-    return {'scored_at': scored_at, 'server_id': server_id}
+    return {'scored_at': scored_at, 'server_id': server_id, 'id': row_id}
 
 def _get_axis_scores(
     db: Session,
@@ -127,6 +135,24 @@ def _get_axis_scores(
         # boundary (common on prod, where batch scoring stamps rows with the same
         # func.now()) the tied rows after the cursor were dropped and an already-seen row
         # could reappear. Use `>` to walk the tie in ascending server_id order.
+        #
+        # (scored_at, server_id) is NOT unique: one scoring batch stamps all of a server's
+        # axes with the same scored_at, so a page that ended mid-server skipped that
+        # server's remaining axes (prod, limit=3: 113 of 201 rows lost; r11-143). The
+        # primary key `id` is the final tiebreak (ORDER BY below). The tie predicate is
+        # "same (scored_at, server_id) and a higher id"; a cursor minted before `id` was
+        # added (no 'id') keeps the old predicate, so an in-flight cursor still works.
+        cursor_id = cursor_data['id']
+
+        def _same_server_after():
+            if cursor_id is None:
+                return McpLlmAxisScore.server_id > cursor_data['server_id']
+            return or_(
+                McpLlmAxisScore.server_id > cursor_data['server_id'],
+                and_(McpLlmAxisScore.server_id == cursor_data['server_id'],
+                     McpLlmAxisScore.id > cursor_id),
+            )
+
         if cursor_scored_at is None:
             # next_cursor mints scored_at=None when the page ends on a NULL-scored_at
             # row. `scored_at < None` is not SQL (SQLAlchemy raises ArgumentError -> 500),
@@ -137,7 +163,7 @@ def _get_axis_scores(
                 or_(
                     and_(
                         McpLlmAxisScore.scored_at.is_(None),
-                        McpLlmAxisScore.server_id > cursor_data['server_id']
+                        _same_server_after()
                     ),
                     McpLlmAxisScore.scored_at.is_not(None)
                 )
@@ -149,7 +175,7 @@ def _get_axis_scores(
                     McpLlmAxisScore.scored_at < cursor_scored_at,
                     and_(
                         McpLlmAxisScore.scored_at == cursor_scored_at,
-                        McpLlmAxisScore.server_id > cursor_data['server_id']
+                        _same_server_after()
                     )
                 )
             )
@@ -157,7 +183,8 @@ def _get_axis_scores(
     # NULLS FIRST is Postgres's default for DESC (so prod ordering is unchanged); stating
     # it makes sqlite agree, which the NULL-cursor keyset above relies on.
     query = query.order_by(desc(McpLlmAxisScore.scored_at).nulls_first(),
-                           McpLlmAxisScore.server_id)
+                           McpLlmAxisScore.server_id,
+                           McpLlmAxisScore.id)
     # Fetch one lookahead row beyond the page so the caller can detect "has more" and
     # anchor the cursor on the last RETURNED row. Trimming to the page happens uniformly
     # on every page in get_axis_scores; the single-page sibling endpoints read the full
@@ -222,7 +249,8 @@ def get_axis_scores(
             # json.dumps raise -> a 500 on EVERY default request once total rows > limit
             # (always true on prod). ISO string matches the row-output contract above.
             'scored_at': last_result.scored_at.isoformat() if last_result.scored_at else None,
-            'server_id': last_result.server_id
+            'server_id': last_result.server_id,
+            'id': last_result.id,
         }
         next_cursor = base64.b64encode(json.dumps(cursor_data).encode('utf-8')).decode('utf-8')
 

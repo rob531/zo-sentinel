@@ -108,7 +108,7 @@ def test_pole_b_missing_logic_sibling_is_left_alone(repo: Path) -> None:
     # The live majority (154/298 on 2026-12-24): router imports a .logic nobody built.
     head = stranded(repo, {f"{SVC}/router.py": REAL, f"{SVC}/service.toml": TOML_PR}, scaffold())
     v = rpr.classify(str(repo), "main", head)
-    assert v.cls == "missing_sibling" and v.missing == ["logic"]
+    assert v.cls == "missing_sibling" and v.missing == [".logic"]
 
 
 def test_pole_b_conflict_outside_staged_dir_is_left_alone(repo: Path) -> None:
@@ -120,3 +120,93 @@ def test_pole_b_conflict_outside_staged_dir_is_left_alone(repo: Path) -> None:
 def test_clean_merge_is_not_touched(repo: Path) -> None:
     head = stranded(repo, {f"{SVC}/router.py": REAL_NO_LOGIC}, {"other.txt": "y\n"})
     assert rpr.classify(str(repo), "main", head).cls == "clean_merge"
+
+
+# --- Argon referee holes (QA 2026-12-24): each must be refused -------------------------
+
+def _cls(repo: Path, pr_files: dict[str, str], main_files: dict[str, str] | None = None) -> rpr.Verdict:
+    head = stranded(repo, pr_files, main_files or scaffold())
+    return rpr.classify(str(repo), "main", head)
+
+
+def test_hole_from_dot_import_bare_sibling(repo: Path) -> None:
+    v = _cls(repo, {f"{SVC}/router.py": "from . import logic\nrouter = None\n"})
+    assert v.cls == "missing_sibling" and v.missing == [".logic"]
+
+
+def test_hole_nested_or_conditional_import(repo: Path) -> None:
+    src = "router = None\ndef f():\n    from .logic \\\n        import g\n"
+    assert _cls(repo, {f"{SVC}/router.py": src}).cls == "missing_sibling"
+
+
+def test_hole_parent_relative_import_refused(repo: Path) -> None:
+    v = _cls(repo, {f"{SVC}/router.py": "from ..other import h\nrouter = None\n"})
+    assert v.cls == "missing_sibling" and v.missing == ["..other"]
+
+
+def test_hole_absolute_self_import_must_exist(repo: Path) -> None:
+    src = "from services.staged.demo_svc.logic import f\nrouter = None\n"
+    assert _cls(repo, {f"{SVC}/router.py": src}).cls == "missing_sibling"
+
+
+def test_hole_real_router_mentioning_marker_is_not_placeholder(repo: Path) -> None:
+    real_main = ('"""Placeholder router co-emitted -- replaced by the real one."""\n'
+                 "from fastapi import APIRouter\nrouter = APIRouter(prefix='/z')\n")
+    v = _cls(repo, {f"{SVC}/router.py": REAL_NO_LOGIC}, scaffold(router=real_main))
+    assert v.cls == "real_router_on_main"
+
+
+def test_hole_semantic_manifest_diff_refused(repo: Path) -> None:
+    v = _cls(repo, {f"{SVC}/router.py": REAL_NO_LOGIC,
+                    f"{SVC}/service.toml": 'name = "demo_svc"\nprefix = "/api/v1"\n'})
+    assert v.cls == "manifest_diff"
+
+
+def test_hole_nonempty_init_diff_refused(repo: Path) -> None:
+    v = _cls(repo, {f"{SVC}/router.py": REAL_NO_LOGIC, f"{SVC}/__init__.py": "X = 1\n"},
+             {**scaffold(), f"{SVC}/__init__.py": "Y = 2\n"})
+    assert v.cls == "init_diff"
+
+
+def test_hole_unparseable_router_refused(repo: Path) -> None:
+    assert _cls(repo, {f"{SVC}/router.py": "import .logic\n"}).cls == "pr_router_unparseable"
+
+
+def test_hole_router_without_symbol_refused(repo: Path) -> None:
+    assert _cls(repo, {f"{SVC}/router.py": "x = 1\n"}).cls == "pr_router_no_symbol"
+
+
+def test_hole_nested_dir_refused(repo: Path) -> None:
+    sub = f"{SVC}/sub"
+    head = stranded(repo, {f"{sub}/router.py": REAL_NO_LOGIC},
+                    {f"{sub}/router.py": PLACEHOLDER})
+    assert rpr.classify(str(repo), "main", head).cls == "other_conflict"
+
+
+def test_hole_push_never_recreates_deleted_branch(repo: Path, tmp_path: Path) -> None:
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    head = stranded(repo, {f"{SVC}/router.py": REAL_NO_LOGIC, f"{SVC}/service.toml": TOML_PR},
+                    scaffold())
+    g(repo, "remote", "add", "o", str(remote))
+    g(repo, "push", "-q", "o", "main")  # PR branch deliberately absent on the remote
+    v = rpr.classify(str(repo), "main", head)
+    assert v.cls == rpr.RELANDABLE
+    with pytest.raises(RuntimeError):
+        rpr.reland(str(repo), "main", head, "pr", v, push_remote="o")
+    assert subprocess.run(["git", "-C", str(remote), "rev-parse", "--verify", "-q", "refs/heads/pr"],
+                          capture_output=True).returncode != 0
+    # and a failed attempt leaves no merge in progress
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+
+
+def test_push_fast_forwards_existing_branch(repo: Path, tmp_path: Path) -> None:
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    head = stranded(repo, {f"{SVC}/router.py": REAL_NO_LOGIC, f"{SVC}/service.toml": TOML_PR},
+                    scaffold())
+    g(repo, "remote", "add", "o", str(remote))
+    g(repo, "push", "-q", "o", "main", f"{head}:refs/heads/pr")
+    v = rpr.classify(str(repo), "main", head)
+    sha = rpr.reland(str(repo), "main", head, "pr", v, push_remote="o")
+    assert g(remote, "rev-parse", "refs/heads/pr") == sha

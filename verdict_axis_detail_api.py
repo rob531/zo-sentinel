@@ -11,7 +11,7 @@ Mounted by app.main via _OPTIONAL_ROUTERS (exposes `router`).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -46,7 +46,19 @@ class AxisDetail(BaseModel):
     p_top: Optional[float] = None
     p_critical: Optional[float] = None
     p_danger: Optional[float] = None
-    probs: Optional[Dict] = None
+    # The scorer writes probs as a JSON ARRAY (one probability per label index); a
+    # dict-only type failed validation on every scored server -> 500 (r11-139). Accept
+    # both stored shapes; any other shape is served as None via _probs(), never a 500.
+    probs: Optional[Union[List[Optional[float]], Dict]] = None
+
+
+def _probs(v):
+    """probs as stored when it is a list or dict; None for any other/unreadable shape."""
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, list) and all(x is None or (isinstance(x, (int, float)) and not isinstance(x, bool)) for x in v):
+        return v
+    return None
 
 
 class DerivedFields(BaseModel):
@@ -155,7 +167,7 @@ def get_verdict_axis_detail(
             p_top=r.p_top,
             p_critical=r.p_critical,
             p_danger=r.p_danger,
-            probs=r.probs,
+            probs=_probs(r.probs),
         )
         if r.label:
             labels[r.axis_name] = r.label

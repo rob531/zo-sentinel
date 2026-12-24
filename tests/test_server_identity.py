@@ -231,7 +231,7 @@ def test_public_surfaces_resolve_through_identity():
     assert 'not_alias_sql("r.server_id")' in pp, "sitemap must exclude alias listings"
     assert "canonical_of(" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
     assert "alias_tier_counts(" in mn, "landing scored count must be per server"
-    assert "alias_tier_counts(" in ds, "dashboard counts must be per server"
+    assert "alias_tier_source_counts(" in ds, "dashboard counts + source list must be per server, one snapshot"
     # counts must stay off the request path (v177: an anti-join on every page load)
     assert "BackgroundValue(" in mn and "BackgroundValue(" in ds
 

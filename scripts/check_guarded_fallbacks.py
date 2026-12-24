@@ -15,6 +15,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 TIERS = ("services/active", "services/staged")
+TRY = tuple(c for c in (ast.Try, getattr(ast, "TryStar", None)) if c)
 CATCHERS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 
 
@@ -61,7 +62,7 @@ def _stand_ins(body) -> list[str]:
             out += _targets(n.target)
         elif isinstance(n, (ast.If, ast.With)):
             stack.extend(getattr(n, "body", []) + getattr(n, "orelse", []))
-        elif isinstance(n, ast.Try):
+        elif isinstance(n, TRY):
             stack.extend(n.body + n.orelse + [s for h in n.handlers for s in h.body])
     return [x for x in out if not (x.startswith("__") and x.endswith("__"))]
 
@@ -70,7 +71,7 @@ def _module_trys(t: ast.Module):
     stack = list(t.body)
     while stack:
         n = stack.pop(0)
-        if isinstance(n, ast.Try):
+        if isinstance(n, TRY):
             yield n
             stack.extend(n.body + n.orelse + n.finalbody + [s for h in n.handlers for s in h.body])
         elif isinstance(n, ast.If):
@@ -98,6 +99,8 @@ def _init_names(base: PurePosixPath, root: Path, files: set[str]) -> set[str]:
             elif isinstance(n, ast.Assign):
                 for tg in n.targets:
                     names.update(_targets(tg))
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                names.update(_targets(n.target))
             elif isinstance(n, (ast.Import, ast.ImportFrom)):
                 names.update(a.asname or a.name.split(".")[0] for a in n.names)
     except (SyntaxError, ValueError, RecursionError):
@@ -119,7 +122,7 @@ def _missing(path: str, imp: ast.ImportFrom, files: set[str], root: Path) -> lis
 def _vetoed(root: Path, svc: str) -> bool:
     try:
         return bool(json.loads((root / svc / "_veto.json").read_text(encoding="utf-8").lstrip("\ufeff")))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return False
 
 

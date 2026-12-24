@@ -30,6 +30,8 @@ BAD = [
     ("nested_in_if", {"services/active/s4/router.py": "if True:\n    " + (TRY % "    f = [1]").replace("\n", "\n    ").rstrip() + "\n"}, "f"),
     ("nested_handler_try", {"services/active/s5/router.py": "try:\n    from .a import f\nexcept ImportError:\n    try:\n        from .b import f\n    except (ValueError, ImportError):\n        f = lambda: 1\n"}, "f"),
     ("parent_relative", {"services/active/s6/sub/router.py": "try:\n    from ..logic import f\nexcept Exception:\n    def f():\n        return 2\n"}, "f"),
+    ("try_star", {"services/active/s9/router.py": "try:\n    from .nope import f\nexcept* ImportError:\n    def f():\n        return {}\n"}, "f"),
+    ("deep_veto_not_exempt", {"services/staged/s10/router.py": TRY % "    f = {}", "services/staged/s10/_veto.json": "[" * 200000}, "f"),
     ("vetoed_empty_dict_still_scanned", {"services/staged/s7/router.py": TRY % "    f = {}", "services/staged/s7/_veto.json": "{}"}, "f"),
     ("unparseable_veto_still_scanned", {"services/staged/s8/router.py": TRY % "    f = {}", "services/staged/s8/_veto.json": "nope"}, "f"),
 ]
@@ -41,6 +43,7 @@ GOOD = [
     ("raise_only_def", {"services/active/g5/router.py": TRY % "    def f():\n        raise RuntimeError('x')"}),
     ("class_and_scalar", {"services/active/g6/router.py": TRY % "    class f:\n        pass\n    __version__ = {'a': 1}\n    K = 'x'\n    T = (1, 2)"}),
     ("from_dot_import_defined_in_init", {"services/active/g7/__init__.py": "logic = 1\n", "services/active/g7/router.py": "try:\n    from . import logic\nexcept Exception:\n    def f():\n        return 1\n"}),
+    ("annassign_in_init", {"services/active/g11/__init__.py": "logic: int = 3\n", "services/active/g11/router.py": "try:\n    from . import logic\nexcept ImportError:\n    logic = {}\n"}),
     ("non_import_handler", {"services/active/g8/router.py": "try:\n    from .logic import f\nexcept KeyError:\n    f = {}\n"}),
     ("absolute_import", {"services/active/g9/router.py": "try:\n    from app.x import f\nexcept Exception:\n    f = {}\n"}),
     ("unparseable_file_no_traceback", {"services/active/g10/router.py": "def (:\n"}),

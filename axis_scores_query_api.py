@@ -45,7 +45,7 @@ class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
 
-_MAX_CURSOR_LEN = 1024
+_MAX_CURSOR_LEN = 2048
 
 
 def _decode_cursor(cursor: str) -> dict:
@@ -59,7 +59,8 @@ def _decode_cursor(cursor: str) -> dict:
     NULL-scored_at row); anything else is a 400, matching /servers/search ?after=.
     """
     try:
-        # A minted cursor is < 300 chars (server_id is String(128)). The cap also stops
+        # A minted cursor is <= 252 chars for an ASCII String(128) server_id and <= 1104
+        # for a worst-case non-ASCII one (json.dumps escapes to \\uXXXX). The cap stops
         # deep-nesting JSON (RecursionError) and oversized-cursor work before decoding.
         if len(cursor) > _MAX_CURSOR_LEN:
             raise ValueError('cursor too long')

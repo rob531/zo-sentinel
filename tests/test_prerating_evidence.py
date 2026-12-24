@@ -34,10 +34,9 @@ def all_text(out):
 
 # ------------------------------------------------------------------ (a) held listings
 @pytest.mark.parametrize("decision,seen", [
-    ("hold_empty", "the repository was empty"),
+    ("hold_empty", "the repository was empty or held only placeholder files"),
     ("hold_gone", "the repository could not be found"),
     ("hold_not_a_server", "the repository did not contain a server we could identify"),
-    ("not_read", "we could not read the repository"),
 ])
 def test_held_sentence_per_decision(decision, seen):
     out = P.describe(rec(decision))
@@ -50,17 +49,29 @@ def test_held_sentence_per_decision(decision, seen):
 
 def test_held_exact_wording():
     assert P.held_sentence(rec("hold_empty")) == (
-        "Not rated: when we looked on 2026-12-24 the repository was empty. "
+        "Not rated: when we looked on 2026-12-24 the repository was empty or held only placeholder files. "
         "Its listing text alone is not enough to rate it.")
 
 
 def test_every_held_decision_has_a_test_row():
-    assert set(P.HELD_DECISIONS) == {"hold_empty", "hold_gone", "hold_not_a_server", "not_read"}
+    assert set(P.HELD_DECISIONS) == {"hold_empty", "hold_gone", "hold_not_a_server"}
 
 
-def test_not_read_does_not_read_as_empty_or_gone():
-    s = P.held_sentence(rec("not_read"))
-    assert "empty" not in s and "not be found" not in s and "nothing is stated" in s
+def test_a_failed_read_is_not_a_hold():
+    """A read that failed on our side must not label the listing "Not rated"."""
+    r = rec("not_read", evidence_for_axes=ev())
+    out = P.describe(r)
+    assert out["kind"] == P.NOT_READ and out["as_of"] == DAY and out["lines"] == []
+    assert out["sentence"] == ("When we looked on 2026-12-24 we could not read enough of the repository to "
+                               "describe it, so nothing is stated here about what it contains.")
+    assert "Not rated" not in out["sentence"] and "not enough to rate" not in out["sentence"]
+    assert "empty" not in out["sentence"] and "not be found" not in out["sentence"]
+    assert P.held_sentence(r) is None and P.evidence_lines(r) == {}
+
+
+def test_hold_empty_does_not_claim_more_than_the_record_says():
+    """The record does not say whether the repository had no files or only placeholder ones."""
+    assert "empty or held only placeholder files" in P.held_sentence(rec("hold_empty", reasons=["placeholder_only"]))
 
 
 def test_held_ignores_evidence_block():
@@ -94,6 +105,102 @@ def test_tool_count(code, words):
     out = P.describe(rec("rate_with_evidence", evidence_for_axes=ev(code, "tool_definition", "capability_breadth")))
     (x,) = out["lines"]
     assert x["code"] == "tool_count" and x["line"].endswith(f": {words}.")
+
+
+# ------------------------------------------------------------------ the writer's notes and extra blocks
+NOTE = " (stated fact only; no label is suggested here)"
+LOCAL_NOTE = "local_stdio_no_network_auth: a note from the writer that runs well past eighty characters in length"
+
+
+@pytest.mark.parametrize("because,words", [
+    ("auth_stated:oauth" + NOTE, "sign-in with OAuth is described"),
+    ("auth_stated:api_key (" + HOSTILE + ")", "sign-in with an API key is described"),
+    (LOCAL_NOTE, P.FACT_WORDS["local_stdio_no_network_auth"]),
+    ("auth_stated:api_key (weakest of several stated: api_key,bearer_token,oauth_pkce)",
+     "more than one way to sign in is described: an API key; a bearer token; OAuth using PKCE"),
+    ("auth_stated:none_remote (weakest of several stated: none_remote,mtls)",
+     "more than one way to sign in is described: no sign-in on the remote endpoint; "
+     "a client certificate (mutual TLS)"),
+    ("auth_stated:basic (weakest of several stated: basic)", P.FACT_WORDS["auth_stated:basic"]),
+    (LOCAL_NOTE + "; also stated: auth_stated:api_key,auth_stated:oauth",
+     "the server is described as running locally over standard input and output; "
+     "sign-in is also described, with: an API key; OAuth"),
+    ("transport:http;binds_all_interfaces" + NOTE,
+     "the server is described as reached over HTTP; the server is set up to listen on all network interfaces"),
+])
+def test_note_after_the_code_is_tolerated_and_never_shown(because, words):
+    out = P.describe(rec("rate_with_evidence", evidence_for_axes=ev(because)))
+    assert out["kind"] == P.EVIDENCE
+    assert out["lines"][0]["line"] == f"From the repository's README, read on {DAY}: {words}."
+    blob = repr(out)
+    assert "note" not in blob and "script" not in blob and "suggest" not in blob and "weakest" not in blob
+
+
+def test_local_server_that_also_describes_sign_in_is_not_said_to_have_none():
+    line = P.evidence_lines(rec("rate_with_evidence", evidence_for_axes=ev(
+        LOCAL_NOTE + "; also stated: auth_stated:api_key")))["auth_strength"]
+    assert "no network sign-in" not in line and line.endswith("with: an API key.")
+
+
+@pytest.mark.parametrize("because", [
+    "auth_stated:api_key (weakest of several stated: api_key,made_up)",     # a method outside the vocabulary
+    "auth_stated:api_key (weakest of several stated: bearer_token,oauth)",  # the code is not in its own list
+    "auth_stated:api_key (weakest of several stated: api_key, " + HOSTILE + ")",
+    "auth_stated:api_key (weakest of several stated: )",
+    "auth_stated:api_key (several stated)",
+    "transport:http (weakest of several stated: api_key,oauth)",
+    LOCAL_NOTE + "; also stated: auth_stated:made_up",
+    LOCAL_NOTE + "; also stated: " + HOSTILE,
+    "auth_stated:api_key: x; also stated: auth_stated:oauth",
+    "auth_stated:api_key;auth_stated:api_key",                              # the same code twice
+    "auth_stated:api_key;made_up",
+    "auth_stated:api_key;" * 6 + "auth_stated:oauth",
+    "auth_stated:api_key(" + HOSTILE + ")", "auth_stated:api_key:" + HOSTILE, "auth_stated:api_key\t(x)",
+    " auth_stated:api_key", "(auth_stated:api_key)", "not auth_stated:api_key",
+    "auth_stated:api_key (\u00e9)", "auth_stated:api_key (" + "x" * 5000 + ")",
+])
+def test_half_understood_because_gives_no_line(because):
+    out = P.describe(rec("rate_with_evidence", evidence_for_axes=ev(because)))
+    assert out["kind"] == P.NONE and out["lines"] == [] and out["sentence"] is None
+
+
+EXTRA = {"suggests": None, "because": "transport:http;binds_all_interfaces" + NOTE, "basis": "readme"}
+EXTRA2 = {"suggests": None, "because": "tool_surface:writes;tool_count:7" + NOTE, "basis": "tool_definition"}
+
+
+@pytest.mark.parametrize("shape", [
+    {"evidence_for_axes": {**ev(), "network_exposure": EXTRA, "tool_surface": EXTRA2}},
+    {"evidence_for_axes": {**ev(), "other_evidence": {"network_exposure": EXTRA, "tool_surface": EXTRA2}}},
+    {"evidence_for_axes": ev(), "other_evidence": {"network_exposure": EXTRA, "tool_surface": EXTRA2}},
+    {"evidence_for_axes": ev(), "other_evidence": [HOSTILE, None, {"network_exposure": 7}]},
+    {"evidence_for_axes": ev(), "other_evidence": HOSTILE},
+], ids=["beside_the_axes", "nested_in_the_block", "top_level", "odd_list", "odd_text"])
+def test_extra_evidence_blocks_are_accepted_in_either_shape_and_shown_in_neither(shape):
+    plain = P.describe(rec("rate_with_evidence", evidence_for_axes=ev()))
+    out = P.describe(rec("rate_with_evidence", **shape))
+    assert out == plain and out["kind"] == P.EVIDENCE and [x["axis"] for x in out["lines"]] == ["auth_strength"]
+
+
+@pytest.mark.parametrize("shape", [
+    {"evidence_for_axes": {"network_exposure": EXTRA, "tool_surface": EXTRA2}},
+    {"evidence_for_axes": {"other_evidence": {"network_exposure": EXTRA, "tool_surface": EXTRA2}}},
+    {"evidence_for_axes": {}, "other_evidence": {"network_exposure": EXTRA, "tool_surface": EXTRA2}},
+])
+def test_extra_evidence_alone_says_nothing(shape):
+    out = P.describe(rec("rate_with_evidence", **shape))
+    assert out["kind"] == P.NONE and out["lines"] == [] and out["sentence"] is None
+
+
+def test_unknown_fields_of_any_type_never_break_a_record():
+    odd = {"new_field": {"a": [1, {"b": None}]}, "inputs": [1, 2], "reasons": {"x": HOSTILE}, "notes": b"\x00\xff",
+           "confidence": float("nan"), "server_id": None, "repo": 12, "decision_detail": "x" * 100000}
+    for d, kind in (("hold_gone", P.HELD), ("not_read", P.NOT_READ), ("rate", P.NONE)):
+        assert P.describe(rec(d, **odd)) == P.describe(rec(d)) and P.describe(rec(d))["kind"] == kind
+    deep = cur = {}
+    for _ in range(5000):
+        cur["auth_strength"] = {}
+        cur = cur["auth_strength"]
+    assert P.describe(rec("rate_with_evidence", evidence_for_axes=deep))["kind"] == P.NONE
 
 
 def test_axes_in_fixed_order_and_bounded():
@@ -177,7 +284,7 @@ BROKEN = [
 def test_broken_record_is_unreadable_and_never_raises(bad):
     out = P.describe(bad)
     assert out["kind"] == P.UNREADABLE and out["as_of"] is None and out["lines"] == []
-    assert out["sentence"] == P.UNREADABLE_SENTENCE and "nothing is stated" in out["sentence"]
+    assert out["sentence"] is None  # no undated sentence: an unreadable record states nothing at all
     assert P.held_sentence(bad) is None and P.evidence_lines(bad) == {}
 
 
@@ -214,9 +321,12 @@ def test_free_text_in_a_record_is_never_echoed():
 def test_output_uses_only_this_files_words():
     """Every sentence is rebuilt from the tables: only the date and a tool count vary."""
     block = {**ev(), **ev("tool_count:3", "tool_definition", "capability_breadth")}
-    outs = [P.describe(rec(d)) for d in P.HELD_DECISIONS] + [P.describe(rec("rate_with_evidence", evidence_for_axes=block))]
-    table = " ".join(list(P._HELD_SEEN.values()) + list(P.BASIS_WORDS.values()) + list(P.FACT_WORDS.values())
-                     + [P._HELD_TAIL, "Not rated From read on tools are defined"])
+    several = ev("auth_stated:api_key (weakest of several stated: api_key,oauth)")
+    also = ev("local_stdio_no_network_auth: x; also stated: auth_stated:mtls")
+    outs = ([P.describe(rec(d)) for d in P.HELD_DECISIONS + ("not_read",)]
+            + [P.describe(rec("rate_with_evidence", evidence_for_axes=b)) for b in (block, several, also)])
+    table = " ".join(ALL_FIXED + ["Not rated From read on tools are defined", "more than one way to sign in is "
+                                  "described", "sign-in is also described, with"])
     known = set(re.findall(r"[A-Za-z']+", table))
     for out in outs:
         words = set(re.findall(r"[A-Za-z']+", all_text(out)))
@@ -237,14 +347,14 @@ def test_input_is_not_modified():
 
 
 # ------------------------------------------------------------------ wording rules
+ALL_FIXED = (list(P._HELD_SEEN.values()) + list(P.BASIS_WORDS.values()) + list(P.FACT_WORDS.values())
+             + list(P.METHOD_WORDS.values()) + [P._HELD_TAIL, P._NOT_READ_SENTENCE, P._LOCAL_PLAIN])
 VERDICT_WORDS = ("malicious", "scam", "unsafe", "safe", "trustworthy", "untrustworthy", "dangerous", "harmless",
                  "secure", "insecure", "fraud", "fake", "legitimate", "suspicious", "clean", "abandoned")
 
 
 def test_no_verdict_words_in_any_fixed_string():
-    strings = (list(P._HELD_SEEN.values()) + list(P.BASIS_WORDS.values()) + list(P.FACT_WORDS.values())
-               + [P._HELD_TAIL, P.UNREADABLE_SENTENCE])
-    for s in strings:
+    for s in ALL_FIXED:
         found = [w for w in VERDICT_WORDS if re.search(rf"\b{w}\b", s, re.I)]
         assert not found, (s, found)
 
@@ -252,9 +362,19 @@ def test_no_verdict_words_in_any_fixed_string():
 def test_every_sentence_that_states_an_observation_is_dated():
     for d in P.HELD_DECISIONS:
         assert DAY in P.held_sentence(rec(d))
+    assert DAY in P.describe(rec("not_read"))["sentence"]
     for line in P.evidence_lines(rec("rate_with_evidence", evidence_for_axes=ev())).values():
         assert f"read on {DAY}" in line
-    assert not re.search(r"\d", P.UNREADABLE_SENTENCE)
+    for r in BROKEN + [rec("rate"), rec("made_up_decision")]:  # no date, or nothing seen: no sentence at all
+        assert P.describe(r)["sentence"] is None
+
+
+def test_only_decisions_and_evidence_are_named_in_these_files():
+    """Only decisions and evidence appear in these two files; no other part of a record is named."""
+    for path in (SRC, pathlib.Path(__file__)):
+        text = path.read_text(encoding="utf-8").lower()
+        for word in ("fl" + "ag", "rev" + "iew"):
+            assert word not in text, (path.name, word)
 
 
 def test_never_claims_a_rating_change():
@@ -264,7 +384,7 @@ def test_never_claims_a_rating_change():
 
 
 def test_site_disclaimer_is_not_repeated_or_reworded():
-    strings = " ".join(list(P._HELD_SEEN.values()) + list(P.FACT_WORDS.values()) + [P._HELD_TAIL, P.UNREADABLE_SENTENCE])
+    strings = " ".join(ALL_FIXED)
     assert "heuristic" not in strings.lower() and "estimation" not in strings.lower()
 
 

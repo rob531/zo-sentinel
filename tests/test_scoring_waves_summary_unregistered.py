@@ -3,7 +3,7 @@
 The route (root scoring_wave_summary_api.py) totals cadence_job_runs rows whose
 job is `score_wave*` or `scoring_batch`. No shipped code writes a row with
 either name. The only writer of cadence_job_runs, cadence_admin_api.py, writes
-ask_corpus_drift, perspective_snapshots and the drift job. So on prod the route
+only ask_corpus_drift and perspective_snapshots. So on prod the route
 answered `total_waves 0, servers_scored 0` on every call, while /freshness
 reported 449413 scored rows. That is a control-(a) false zero: an unreadable
 source served as a measured nothing.
@@ -76,10 +76,17 @@ def test_census_shape_self_check(tmp_path):
         "r = CadenceJobRun(job='score_wave_7', status='ok')\n"
         "_start_run(db, 'scoring_batch')\n"
         "db.execute(\"INSERT INTO cadence_job_runs (job) VALUES ('score_wave_2')\")\n"
+        "JOB_WAVE = 'score_wave_1'\n"
+        "CadenceJobRun(job=f'score_wave_{n}', status='ok')\n"
+        "insert(CadenceJobRun).values(job='scoring_batch')\n"
+        "CJR(**{'job': 'scoring_batch', 'status': 'ok'})\n"
+        "CadenceJobRun(job='perspective_snapshots', status='ok')\n"
         "if __name__ == '__main__':\n"
         "    CadenceJobRun(job='scoring_batch', status='ok')\n",
         encoding="utf-8")
-    assert _writes_reader_job(planted) == [2, 3, 4]
+    # helper / raw SQL / constant / f-string / Core insert / **kwargs+alias found;
+    # an unrelated job name and a __main__ self-test are not.
+    assert _writes_reader_job(planted) == [2, 3, 4, 5, 6, 7, 8]
 
 
 def test_no_shipped_writer_of_the_reader_job_names():
@@ -96,7 +103,8 @@ def test_waves_summary_unregistered_and_twin_vetoed():
     assert all(m["name"] != "scoring_wave_summary_api" for m in mounts)
     assert all(m["import_path"] != "scoring_wave_summary_api" for m in mounts)
     assert not (ROOT / "services/active/scoring_wave_summary_api/service.toml").exists()
-    veto = ROOT / "services/staged/scoring_wave_summary/_veto.json"
-    assert veto.exists()
-    v = json.loads(veto.read_text(encoding="utf-8"))
-    assert v.get("by") and "r11-109" in v["by"] and v.get("reason")
+    for twin in ("scoring_wave_summary", "scoring_wave_summary_api"):
+        veto = ROOT / "services/staged" / twin / "_veto.json"
+        assert veto.exists(), f"staged twin {twin} is not vetoed"
+        v = json.loads(veto.read_text(encoding="utf-8"))
+        assert v.get("by") and "r11-109" in v["by"] and v.get("reason")

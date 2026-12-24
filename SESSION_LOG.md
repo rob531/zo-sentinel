@@ -208,3 +208,14 @@ Routes: none
 ## 2026-12-24T01:26:52.652846Z
 Reported repos: added okimesem1983/blender-ai-mcp-addon (SafeDep, 2026-12-06) to trust_gating_override.REPORTED_REPOS, CRITICAL with the report shown. Approved by Robin's card 2026-12-24. Closure grade C2 until deployed and checked live.
 Routes: served tier, get_assessment
+
+## 2026-12-24T14:43:21.601792Z
+Per-version ratings, switched off (VERSION_RATINGS=1 turns them on). A release of a package gets the
+listing's rating plus what public advisories say about that exact release: reported as compromised
+(CRITICAL for that version), reported vulnerable (rating unchanged), not settled by the advisory (no
+rating), or no advisory read (listing rating, never worded as reassurance). Release code is not read.
+Rules in version_ratings.py; generated data app/version_ratings.json (tools/evidence/version_ratings_refresh.py,
+which scans the OSV export by package name); page section and JSON in app/version_ratings_page.py;
+one-version answer in app/version_lookup.py. An independent review's faults are fixed with tests.
+Undo: revert the commit; nothing reads the data while the switch is off.
+Routes: GET /versions/{server_id} (?version=), /s/{id} (section), MCP get_assessment (version argument)

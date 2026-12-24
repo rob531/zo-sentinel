@@ -65,6 +65,8 @@ from . import rating_explain as _explain  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
 from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
 from . import compromised_versions as _compromised  # noqa: E402
+from . import version_lookup as _version_lookup  # noqa: E402
+from . import version_ratings_page as _versions  # noqa: E402
 
 # The number beside a tier is the scorer's probability for its own label. Until 2026-12-22 the pages
 # called it "evidence", which it is not: it says nothing about how much there was to read.
@@ -635,6 +637,7 @@ def render_page(view: dict) -> str:
 {tier_html}
 {_stated_purpose_html(view)}
 {_compromised_versions_html(view)}
+{_versions.section_html(view)}
 {rows_html}
 {desc}
 {_also_listed_html(view)}
@@ -793,6 +796,37 @@ def evidence_download(server_id: str, request: Request):
         return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
     return JSONResponse(_explain.bundle(view, AXIS_TITLES, view.get("axis_certainty") or {},
                                         _origin(), DISCLAIMER), headers=headers)
+
+
+@router.get("/versions/{server_id:path}", include_in_schema=False)
+def versions_download(server_id: str, request: Request, version: Optional[str] = None):
+    """What public advisories say about each release of the package a listing links to, as JSON;
+    with ?version=<exact release>, the answer for that one release. 404 unless VERSION_RATINGS=1."""
+    from fastapi.responses import JSONResponse
+    if (r := _limited(request)) is not None:
+        return r
+    if not _version_lookup.enabled():
+        # Off: the same answer an unknown path gives, never cached, and no database read.
+        return JSONResponse({"detail": "Not Found"}, status_code=404, headers={"Cache-Control": "no-store"})
+    headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
+    if not _SAFE_ID.match(server_id):
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    from .identity import canonical_info
+    with _session() as db:
+        _arm_timeout(db, 4000)
+        canon, _settled = canonical_info(db, server_id)
+        if canon != server_id and _SAFE_ID.match(canon):
+            server_id = canon
+        view = load_public_view(db, server_id)
+    if view is None:
+        return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
+    if version is not None:
+        body = _version_lookup.answer(view, version)
+    else:
+        body = _versions.versions_payload(view)
+    if body is None:
+        return JSONResponse({"detail": "No version record for this listing"}, status_code=404, headers=headers)
+    return JSONResponse({**body, "server_id": server_id, "disclaimer": DISCLAIMER}, headers=headers)
 
 
 def _dot_segment(sid: str) -> bool:

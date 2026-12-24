@@ -6,8 +6,14 @@ from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
 from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter()
+
+
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
 
 class AxisScoreSummary(BaseModel):
     axis_name: str
@@ -32,7 +38,23 @@ class ServerAxisScoresSummary(BaseModel):
 def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
     # DB-direct (was an HTTP hop + f-string SQL to the :8772 write-service that isn't
     # running in prod -> 500, zo-sentinel #12368). Parameterized ORM, no injection.
-    rows = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()
+    # A SUMMARY: the newest row per axis, the same pick as GET /axis-scores/summary/{id}
+    # (axis_scores_query_api). This used to return EVERY stored row, unordered: retired
+    # v3.0 / v3.4 scores beside the served one, so one server showed overall_risk HIGH,
+    # HIGH and CRITICAL in one response and a first-match reader got a retired verdict.
+    # The operator serving allowlist (SERVING_FULL_MODEL_ALLOWLIST, default OFF) is
+    # honoured before the pick, as in the sibling route (POSTMORTEM_20261030). History
+    # stays at /axis-scores/servers/{id} and /servers/{id}/scoring-timeline.
+    q = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id)
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        q = q.filter(McpLlmAxisScore.model_version.in_(allowlist))
+    newest = {}
+    for r in q.all():
+        cur = newest.get(r.axis_name)
+        if cur is None or _recency(r) > _recency(cur):
+            newest[r.axis_name] = r
+    rows = [newest[k] for k in sorted(newest)]
     axes = [
         AxisScoreSummary(
             axis_name=r.axis_name,

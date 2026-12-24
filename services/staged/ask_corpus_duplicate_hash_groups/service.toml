@@ -1,0 +1,11 @@
+[service]
+name = "ask_corpus_duplicate_hash_groups"
+import_path = "services.active.ask_corpus_duplicate_hash_groups.router"
+prefix = "/api"
+tag = "ask_corpus_duplicate_hash_groups"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by tools/service_decomposer.py. import_path names services.ACTIVE
+# because that is where router.py lives AFTER promotion.

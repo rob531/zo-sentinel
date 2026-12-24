@@ -103,6 +103,17 @@ async def lifespan(app: FastAPI):
             "perspective aggregate refresher not started; route will fall back to live",
             exc_info=True,
         )
+    # r11-114: /servers/axis-distribution default view from a snapshot (two full
+    # scans of mcp_llm_axis_scores per live call). Same best-effort contract.
+    try:
+        from server_axis_score_distribution_api import _snapshot as _AXIS_DIST
+
+        _AXIS_DIST.start()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "axis-distribution refresher not started; route will fall back to live",
+            exc_info=True,
+        )
     # Auto-invite real people from the Clerk waitlist when Clerk is in
     # sign_up_mode=waitlist (idles in public mode). Free Backend API only; filters
     # junk and caps per run. One worker per machine via a file lock. Disable

@@ -45,6 +45,33 @@ class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
 
+def _decode_cursor(cursor: str) -> dict:
+    """Decode a ?cursor= value minted by get_axis_scores, or raise 400.
+
+    The cursor is client-supplied. It used to be decoded inline with no guard, so any
+    value that was not base64 of a JSON object with an ISO `scored_at` and a string
+    `server_id` raised inside the handler: an unauthenticated `?cursor=garbage` was a
+    500 on prod. A malformed cursor is a client error. Return the decoded keys with
+    `scored_at` already parsed to a datetime (or None, as next_cursor mints for a
+    NULL-scored_at row); anything else is a 400, matching /servers/search ?after=.
+    """
+    try:
+        data = json.loads(base64.b64decode(cursor, validate=True).decode('utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError('cursor is not an object')
+        scored_at = data['scored_at']
+        server_id = data['server_id']
+        if not isinstance(server_id, str):
+            raise ValueError('server_id is not a string')
+        if scored_at is not None:
+            if not isinstance(scored_at, str):
+                raise ValueError('scored_at is not a string')
+            scored_at = datetime.fromisoformat(scored_at)
+    except (ValueError, KeyError, TypeError, UnicodeDecodeError):
+        # binascii.Error and json.JSONDecodeError are both ValueError subclasses.
+        raise HTTPException(status_code=400, detail='invalid ?cursor= value')
+    return {'scored_at': scored_at, 'server_id': server_id}
+
 def _get_axis_scores(
     db: Session,
     server_id: Optional[str] = None,
@@ -69,7 +96,7 @@ def _get_axis_scores(
         query = query.filter(McpLlmAxisScore.escalated == escalated)
 
     if cursor:
-        cursor_data = json.loads(base64.b64decode(cursor).decode('utf-8'))
+        cursor_data = _decode_cursor(cursor)
         # Compare scored_at as a real timestamp, not as text. The cursor carries an ISO
         # string (JSON-serializable); binding a parsed datetime makes the keyset `<`
         # strict on BOTH Postgres (identical to the prior implicit string->timestamp
@@ -78,8 +105,6 @@ def _get_axis_scores(
         # wrongly re-admitted the cursor row on the next page). scored_at is nullable; a
         # None cursor key keeps the prior direct comparison.
         cursor_scored_at = cursor_data['scored_at']
-        if cursor_scored_at is not None:
-            cursor_scored_at = datetime.fromisoformat(cursor_scored_at)
         # Keyset "after the cursor" must match the ORDER BY below:
         # desc(scored_at), server_id (ASC). So a later row has a LOWER scored_at, or the
         # SAME scored_at and a HIGHER server_id. The server_id comparison was `<`, the
@@ -87,17 +112,37 @@ def _get_axis_scores(
         # boundary (common on prod, where batch scoring stamps rows with the same
         # func.now()) the tied rows after the cursor were dropped and an already-seen row
         # could reappear. Use `>` to walk the tie in ascending server_id order.
-        query = query.filter(
-            or_(
-                McpLlmAxisScore.scored_at < cursor_scored_at,
-                and_(
-                    McpLlmAxisScore.scored_at == cursor_scored_at,
-                    McpLlmAxisScore.server_id > cursor_data['server_id']
+        if cursor_scored_at is None:
+            # next_cursor mints scored_at=None when the page ends on a NULL-scored_at
+            # row. `scored_at < None` is not SQL (SQLAlchemy raises ArgumentError -> 500),
+            # so this path never worked. Under DESC NULLS FIRST the rows after a NULL
+            # cursor are the remaining NULL rows (higher server_id) and then every
+            # non-NULL row.
+            query = query.filter(
+                or_(
+                    and_(
+                        McpLlmAxisScore.scored_at.is_(None),
+                        McpLlmAxisScore.server_id > cursor_data['server_id']
+                    ),
+                    McpLlmAxisScore.scored_at.is_not(None)
                 )
             )
-        )
+        else:
+            # NULL rows sort first, so `NULL < x` (unknown -> excluded) is correct here.
+            query = query.filter(
+                or_(
+                    McpLlmAxisScore.scored_at < cursor_scored_at,
+                    and_(
+                        McpLlmAxisScore.scored_at == cursor_scored_at,
+                        McpLlmAxisScore.server_id > cursor_data['server_id']
+                    )
+                )
+            )
 
-    query = query.order_by(desc(McpLlmAxisScore.scored_at), McpLlmAxisScore.server_id)
+    # NULLS FIRST is Postgres's default for DESC (so prod ordering is unchanged); stating
+    # it makes sqlite agree, which the NULL-cursor keyset above relies on.
+    query = query.order_by(desc(McpLlmAxisScore.scored_at).nulls_first(),
+                           McpLlmAxisScore.server_id)
     # Fetch one lookahead row beyond the page so the caller can detect "has more" and
     # anchor the cursor on the last RETURNED row. Trimming to the page happens uniformly
     # on every page in get_axis_scores; the single-page sibling endpoints read the full
@@ -110,8 +155,11 @@ def _get_axis_scores(
 def get_axis_scores(
     server_id: Optional[str] = Query(None),
     axis_name: Optional[str] = Query(None),
-    min_p_top: Optional[float] = Query(None),
-    max_p_top: Optional[float] = Query(None),
+    # p_top is a probability. Bound it: an unbounded float let `nan` (accepted by the
+    # float parser) through as `p_top >= 'NaN'`, a full-table scan plus a full count
+    # (17.8s on prod) for an always-empty answer. ge AND le reject nan and +/-inf.
+    min_p_top: Optional[float] = Query(None, ge=0.0, le=1.0),
+    max_p_top: Optional[float] = Query(None, ge=0.0, le=1.0),
     escalated: Optional[bool] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     cursor: Optional[str] = Query(None),

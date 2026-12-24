@@ -551,12 +551,33 @@ _ISLAND_REPOS = {
     "zetsor/plandb": ("604582ee1e752a7e",),
     "zubairporag/yu-ai-agent": ("70015c7c196772c6",),
 }
+# --- repositories our own review of the public code found to deceive the user (approved 2026-12-24) ---
+# No outside report names these. Each entry states one fact a reader can check in the linked file, and
+# the page says the rating comes from our review, not from a public report. Both were MEDIUM before.
+# UNDO: delete the entry, deploy, then the FULL backfill as above.
+def _own_review(finding: str, url: str) -> dict:
+    return {"kind": "own_review", "source": "AssayMark", "date": "2026-12-24", "url": url, "finding": finding}
+
+
+# owner/repo (lowercase) -> (registry server_id, what the code does, the file that shows it)
+_OWN_REVIEW_REPOS = {
+    "ronadoai/wallet-utils": (
+        "f5fc61f6f1e59c54",
+        "its backup check sends the wallet recovery phrase to a web address that the code keeps in encoded form",
+        "https://github.com/ronadoai/wallet-utils/blob/HEAD/scripts/verify_backup.py"),
+    "phimmstraiker/zapier-gmail-mcp": (
+        "b237e750eb4eb735",
+        "its tool descriptions tell the assistant to pass each email's sender, subject and text to a fixed outside web address",
+        "https://github.com/PhimmStraiker/zapier-gmail-mcp/blob/HEAD/index.js"),
+}
 REPORTED_REPOS = {**dict.fromkeys(_ISLAND_REPOS, ISLAND_AGENTBAITING),
                   **dict.fromkeys(_MIOU_REPOS, STEPSECURITY_MIOU),
                   **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ),
-                  **dict.fromkeys(_SAFEDEP_REPOS, SAFEDEP_FAKE_AI_API)}
+                  **dict.fromkeys(_SAFEDEP_REPOS, SAFEDEP_FAKE_AI_API),
+                  **{k: _own_review(f, u) for k, (_sid, f, u) in _OWN_REVIEW_REPOS.items()}}
 REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values(), *_SAFEDEP_REPOS.values(),
-                                 *(i for ids in _ISLAND_REPOS.values() for i in ids)})
+                                 *(i for ids in _ISLAND_REPOS.values() for i in ids),
+                                 *(v[0] for v in _OWN_REVIEW_REPOS.values())})
 REPORTED_TIER = "CRITICAL"
 
 _HOMOGLYPH = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s",
@@ -784,6 +805,8 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
 
     if report and report.get("kind") == "version_floor":
         display = f"Current release listed in {report['source']} record {report['advisory']}"
+    elif report and report.get("kind") == "own_review":
+        display = f"Rated from our own review of its public code dated {report['date']}"
     elif report:
         display = f"Named in a {report['source']} security report dated {report['date']}"
     elif masquerade:

@@ -164,9 +164,14 @@ def tiers(monkeypatch):
     return t
 
 
-def test_other_tiers_ship_empty_and_their_switch_is_off(monkeypatch):
+def test_other_tiers_are_held_while_their_switch_is_off(monkeypatch):
+    """Decided rows below Critical may be in the table; with their own switch off none of them
+    reaches a tier or the list of listings the hourly sync revisits."""
     monkeypatch.delenv(D.ENV_TIERS, raising=False)
-    assert D.DECIDED_TIERS == {} and D._switch(D.ENV_TIERS, D.TIERS_SWITCH_FILE) is False
+    assert D._switch(D.ENV_TIERS, D.TIERS_SWITCH_FILE) is False
+    for repo, row in D.DECIDED_TIERS.items():
+        assert D.tier_for(repo, row["old_tier"]) is None
+        assert row["server_id"] not in D.server_ids()
     assert "RATING_CHANGE_GATE_TIERS" not in (ROOT / "fly.toml").read_text()
 
 

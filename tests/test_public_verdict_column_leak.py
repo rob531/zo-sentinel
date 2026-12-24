@@ -9,18 +9,12 @@ SITES:
    `verdict` field was `reg.verdict` (legacy column). The response already carries a
    separate computed `risk_tier` field, so the `verdict` KEY is kept but repopulated
    from the live `reg.risk_tier` column.
-2. services/active/org_risk_summary/logic.py -- GET /api/org/{org_id}/risk_summary (no auth)
-   `recent_verdicts[]` entries carried `verdict = getattr(srv, "verdict", None)` alongside
-   an existing `risk_tier`. The `verdict` KEY is kept but repopulated from `risk_tier`.
+2. (retired r11-126) services/active/org_risk_summary -- GET /api/org/{org_id}/risk_summary.
+   Unregistered: McpServerRegistry has no org column, so it was 500 on every call.
 
 SEED (both poles): a server with registry.verdict='unknown' but risk_tier='MEDIUM'.
   RED  (pre-fix): response exposes 'unknown'.
   GREEN (post-fix): response exposes 'MEDIUM' (risk_tier) and never the raw 'unknown'.
-
-Note on site 2: McpServerRegistry has no org column in the current model (the service's
-`_org_column()` org-resolution is a separate, pre-existing concern). To isolate THIS test to
-the verdict-leak behavior, `_org_column` is pointed at an existing column (registry_source)
-so the real `compute_org_risk_summary` code path -- including the leaking line -- runs.
 
 Hermetic: in-memory sqlite, no network. Mirrors tests/test_freshness_never_scored_antijoin.py.
 """
@@ -35,7 +29,6 @@ from datetime import datetime
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
-sys.path.insert(0, str(_ROOT / "services" / "active" / "org_risk_summary"))
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,7 +40,6 @@ from app.db import Base, get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 
 import verdict_axis_detail_api
-import logic as org_risk_summary_logic  # services/active/org_risk_summary/logic.py
 
 
 def _engine_with_server():
@@ -123,38 +115,13 @@ def test_verdict_axis_detail_does_not_leak_legacy_unknown():
     assert "unknown" not in json.dumps(body).lower(), body
 
 
-def test_org_risk_summary_does_not_leak_legacy_unknown(monkeypatch):
-    # Point org resolution at an existing column so the real code path runs (see docstring).
-    monkeypatch.setattr(
-        org_risk_summary_logic,
-        "_org_column",
-        lambda: McpServerRegistry.registry_source,
-    )
-    eng, TS = _engine_with_server()
-    client = _client(org_risk_summary_logic.router, TS)
-    r = client.get("/api/org/test_org/risk_summary")
-    assert r.status_code == 200, r.text
-    body = r.json()
-
-    assert body["total_servers"] == 1, body
-    recent = body["recent_verdicts"]
-    assert len(recent) == 1, body
-    entry = recent[0]
-    # GREEN: the `verdict` KEY is surfaced from the live risk_tier, not the legacy column.
-    assert entry["verdict"] == "MEDIUM", entry
-    assert entry["risk_tier"] == "MEDIUM", entry
-    # RED guard: no 'unknown' leak anywhere in the payload.
-    assert "unknown" not in json.dumps(body).lower(), body
+# Site 2 (GET /api/org/{org_id}/risk_summary) was unregistered in r11-126: McpServerRegistry
+# has no org column, so the route answered 500 on every call. Its unregister and the vetoes on
+# its staged twins are asserted in tests/test_spine_model_attrs_exist.py.
 
 
 if __name__ == "__main__":
-    # Minimal monkeypatch shim for direct execution (no pytest).
-    class _MP:
-        def setattr(self, obj, name, val):
-            setattr(obj, name, val)
-
     test_verdict_axis_detail_does_not_leak_legacy_unknown()
-    test_org_risk_summary_does_not_leak_legacy_unknown(_MP())
     print("PASS")
 
 

@@ -1,6 +1,6 @@
 {
-  "built_at": "2026-12-23T16:35:17+00:00",
-  "built_at_commit": "735f1213",
+  "built_at": "2026-12-24T16:41:32+00:00",
+  "built_at_commit": "d956f372",
   "models": {
     "ApiKey": {
       "column_meta": {
@@ -172,6 +172,108 @@
         "payload"
       ],
       "table": "freshness_stats"
+    },
+    "McpHandshakeReading": {
+      "column_meta": {
+        "capabilities": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "init_status": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "instructions": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "observed_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "protocol_version": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "read_date": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "server_name": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "server_version": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "tool_count": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "tools_sha256": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "tools_status": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "www_auth": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "capabilities",
+        "id",
+        "init_status",
+        "instructions",
+        "observed_at",
+        "protocol_version",
+        "read_date",
+        "server_id",
+        "server_name",
+        "server_version",
+        "source",
+        "tool_count",
+        "tools_sha256",
+        "tools_status",
+        "www_auth"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "read_date",
+        "server_id"
+      ],
+      "table": "mcp_handshake_readings"
     },
     "McpListingHistory": {
       "column_meta": {
@@ -347,6 +449,166 @@
         "server_id"
       ],
       "table": "mcp_llm_axis_scores"
+    },
+    "McpPackageProvenance": {
+      "column_meta": {
+        "attestation": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "checked_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "ecosystem": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "listing_url": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "package": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "package_version": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "repo_url": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "trail": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "attestation",
+        "checked_at",
+        "ecosystem",
+        "id",
+        "listing_url",
+        "package",
+        "package_version",
+        "repo_url",
+        "server_id",
+        "source",
+        "trail"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "server_id"
+      ],
+      "table": "mcp_package_provenance"
+    },
+    "McpRegistryEvent": {
+      "column_meta": {
+        "ecosystem": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "observed_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "package": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "published_at": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "registry_name": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "registry_type": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "remote_host": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "remote_path": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "version": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "ecosystem",
+        "id",
+        "observed_at",
+        "package",
+        "published_at",
+        "registry_name",
+        "registry_type",
+        "remote_host",
+        "remote_path",
+        "server_id",
+        "source",
+        "version"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "registry_name"
+      ],
+      "table": "mcp_registry_events"
     },
     "McpScoreDispute": {
       "column_meta": {
@@ -539,6 +801,85 @@
       "relationships": [],
       "required_construct": [],
       "table": "mcp_server_registry"
+    },
+    "McpToolListSnapshot": {
+      "column_meta": {
+        "annotations": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "description": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "observed_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "param_names": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "read_date": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "source": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "title": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "tool_name": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "tool_sha256": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "annotations",
+        "description",
+        "id",
+        "observed_at",
+        "param_names",
+        "read_date",
+        "server_id",
+        "source",
+        "title",
+        "tool_name",
+        "tool_sha256"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "read_date",
+        "server_id",
+        "tool_name"
+      ],
+      "table": "mcp_tool_list_snapshots"
     },
     "McpUnauthAccess": {
       "column_meta": {

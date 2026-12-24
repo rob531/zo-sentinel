@@ -5,7 +5,7 @@
     "app/db.py"
   ],
   "app_models": {
-    "count": 18,
+    "count": 22,
     "classes": [
       "Org",
       "User",
@@ -24,6 +24,10 @@
       "FreshnessStat",
       "McpUnauthAccess",
       "McpListingHistory",
+      "McpToolListSnapshot",
+      "McpHandshakeReading",
+      "McpRegistryEvent",
+      "McpPackageProvenance",
       "ServerIdentity"
     ],
     "detail": [
@@ -322,6 +326,91 @@
         ]
       },
       {
+        "class": "McpToolListSnapshot",
+        "tablename": "mcp_tool_list_snapshots",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "server_id",
+          "read_date",
+          "tool_name",
+          "title",
+          "description",
+          "param_names",
+          "annotations",
+          "tool_sha256",
+          "source",
+          "observed_at"
+        ]
+      },
+      {
+        "class": "McpHandshakeReading",
+        "tablename": "mcp_handshake_readings",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "server_id",
+          "read_date",
+          "init_status",
+          "tools_status",
+          "protocol_version",
+          "server_name",
+          "server_version",
+          "instructions",
+          "capabilities",
+          "www_auth",
+          "tool_count",
+          "tools_sha256",
+          "source",
+          "observed_at"
+        ]
+      },
+      {
+        "class": "McpRegistryEvent",
+        "tablename": "mcp_registry_events",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "registry_name",
+          "version",
+          "server_id",
+          "published_at",
+          "remote_host",
+          "remote_path",
+          "registry_type",
+          "ecosystem",
+          "package",
+          "source",
+          "observed_at"
+        ]
+      },
+      {
+        "class": "McpPackageProvenance",
+        "tablename": "mcp_package_provenance",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "server_id",
+          "ecosystem",
+          "package",
+          "package_version",
+          "listing_url",
+          "repo_url",
+          "attestation",
+          "trail",
+          "source",
+          "checked_at"
+        ]
+      },
+      {
         "class": "ServerIdentity",
         "tablename": "server_identity",
         "bases": [
@@ -353,10 +442,14 @@
       "Integer",
       "JSON",
       "Mapped",
+      "McpHandshakeReading",
       "McpListingHistory",
       "McpLlmAxisScore",
+      "McpPackageProvenance",
+      "McpRegistryEvent",
       "McpScoreDispute",
       "McpServerRegistry",
+      "McpToolListSnapshot",
       "McpUnauthAccess",
       "Optional",
       "Org",

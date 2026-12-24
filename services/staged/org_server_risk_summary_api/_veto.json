@@ -1,0 +1,4 @@
+{
+  "by": "r11-126 unmount review 2026-12-24",
+  "reason": "This is a staged org risk summary that probes for an org_id column and, when neither mcp_server_registry nor users has one (true today), drops the org filter and summarises the WHOLE registry as that org's servers. In r11-126 the live GET /api/org/{org_id}/risk_summary was unregistered: McpServerRegistry has no org identifier (no org_id/org column, and no server-to-org join exists), so the route answered 500 {\"detail\":\"McpServerRegistry has no org identifier column\"} on every unauthenticated call (prod, 2026-12-24). Remove this veto only for a version built on a real server-to-org relation that answers 404/UNKNOWN for an org it cannot resolve, never 500 and never the whole registry."
+}

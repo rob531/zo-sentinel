@@ -1,14 +1,27 @@
+import math
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, List, Optional
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from app.db import get_session
+from app.db import SessionLocal, get_session
 from app.models import McpLlmAxisScore
-from app.read_surface_guard import timeout_as_503
+from app.read_surface_guard import SNAPSHOT_TTL_SECONDS, SharedSnapshot, timeout_as_503
 
 router = APIRouter()
+
+AXES = [
+    "overall_risk",
+    "auth_strength",
+    "capability_breadth",
+    "data_sensitivity",
+    "network_egress",
+    "maintainer_trust",
+    "exploit_surface"
+]
+DEFAULT_BAND_COUNT = 5
 
 class AxisDistributionResponse(BaseModel):
     axes: Dict[str, Dict[str, object]]
@@ -21,26 +34,71 @@ class AxisDistribution(BaseModel):
 @router.get("/servers/axis-distribution", response_model=AxisDistributionResponse)
 def get_axis_distribution(
     axis: Optional[str] = None,
-    band_count: int = Query(5, ge=1, le=50),
+    band_count: int = Query(DEFAULT_BAND_COUNT, ge=1, le=50),
     session: Session = Depends(get_session)
 ):
-    axes = [
-        "overall_risk",
-        "auth_strength",
-        "capability_breadth",
-        "data_sensitivity",
-        "network_egress",
-        "maintainer_trust",
-        "exploit_surface"
-    ]
-
-    if axis and axis not in axes:
+    if axis and axis not in AXES:
         raise HTTPException(status_code=400, detail="Invalid axis name")
+    wanted = [axis] if axis else AXES
 
+    # The default view (the one the site links to) is served from a snapshot one
+    # elected worker recomputes every few hours: each live call is two full scans of
+    # mcp_llm_axis_scores (57 s cold, ~4 s warm on prod, 2026-12-24). Each axis is
+    # banded on its own, so a one-axis request is a slice of the same snapshot. Any
+    # other band_count, or a missing / stale / malformed snapshot, runs live as before.
+    if band_count == DEFAULT_BAND_COUNT:
+        cached = _snapshot_axes(_snapshot.peek(session, max_age_seconds=_snapshot.ttl_seconds), wanted)
+        if cached is not None:
+            return {"axes": cached}
     try:
-        return {"axes": _distribution([axis] if axis else axes, band_count, session)}
+        return {"axes": _distribution(wanted, band_count, session)}
     except OperationalError as exc:
         raise timeout_as_503(exc)
+
+
+def _snapshot_axes(payload, wanted: List[str]) -> Optional[dict]:
+    """The wanted axes from a snapshot payload, or None unless every one is there and
+    well formed (None means: compute live)."""
+    axes = (payload or {}).get("axes") if isinstance(payload, dict) else None
+    if not isinstance(axes, dict):
+        return None
+    out = {}
+    for a in wanted:
+        d = axes.get(a)
+        if not _well_formed_axis(d):
+            return None
+        out[a] = d
+    return out
+
+
+def _count(v) -> bool:
+    return type(v) is int and v >= 0  # bool is not a count
+
+
+def _edge(v) -> bool:
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def _well_formed_axis(d) -> bool:
+    if not isinstance(d, dict):
+        return False
+    total, edges, counts = d.get("total_rows"), d.get("band_edges"), d.get("band_counts")
+    return (_count(total)
+            and isinstance(edges, list) and len(edges) == DEFAULT_BAND_COUNT + 1
+            and all(_edge(e) for e in edges)
+            and all(edges[i] <= edges[i + 1] for i in range(DEFAULT_BAND_COUNT))
+            and isinstance(counts, list) and len(counts) == DEFAULT_BAND_COUNT
+            and all(_count(c) for c in counts)
+            and sum(counts) == total)
+
+
+def _compute_default(db: Session) -> dict:
+    return {"axes": _distribution(AXES, DEFAULT_BAND_COUNT, db)}
+
+
+_snapshot = SharedSnapshot(
+    "axis_distribution", _compute_default, SessionLocal,
+    advisory_lock_key=667005, ttl_seconds=SNAPSHOT_TTL_SECONDS)
 
 
 def _distribution(axes: List[str], band_count: int, session: Session) -> dict:

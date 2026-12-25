@@ -95,7 +95,8 @@ def test_scored_server_unchanged(client):
     body = r.json()
     assert body["last_updated"] is not None
     [ax] = body["axis_stats"]
-    assert ax["axis_name"] == "auth_strength" and abs(ax["avg_p_top"] - 0.7) < 1e-9
+    # r11-162: the newest row (0.8), not the mean over history rows (0.7)
+    assert ax["axis_name"] == "auth_strength" and abs(ax["avg_p_top"] - 0.8) < 1e-9
 
 
 def test_empty_server_id_is_404_not_unfiltered_full_scan(client):

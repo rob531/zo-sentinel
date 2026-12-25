@@ -110,16 +110,15 @@ def test_running_cadence_job_does_not_break_the_list(ctx):
 
 
 def test_axis_summary_counts_escalated_scores(ctx):
-    from sqlalchemy.dialects import postgresql
+    # r11-162: the route now aggregates the newest row per (server, axis) in Python, so pin the
+    # behaviour the old SQL-compile check pinned: only escalated IS true counts (not NULL/False).
+    from types import SimpleNamespace as R
 
     import scoring_axis_summary_stats_api as m
-    sql = []
-
-    class _Q:                      # stddev is Postgres-only, so compile instead of running it
-        def __init__(self, *cols): sql.extend(str(c.compile(dialect=postgresql.dialect())) for c in cols)
-        def __getattr__(self, _): return lambda *a, **k: self
-    m.get_axis_stats(type("S", (), {"query": staticmethod(_Q)})())
-    assert any("escalated IS true" in c for c in sql)
+    rows = [R(server_id=s, axis_name="a", p_top=0.5, p_critical=0.0, escalated=e, risk_tier="LOW",
+              scored_at=None) for s, e in [("s1", True), ("s2", False), ("s3", None)]]
+    [ax], _, total, _ = m.summarize(rows)
+    assert ax["servers_escalated"] == 1 and ax["servers_scored"] == 3 and total == 3
 
 
 @pytest.mark.parametrize("path", [

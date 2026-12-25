@@ -83,11 +83,11 @@ def ph_export(run: Run, args) -> None:
         n_changed = sum(1 for r in refresh_rows if r[0] in changed_priority)
         log(f"export: changed-priority queue: {n_changed} servers moved to front "
             f"(total unconsumed queue size: {len(changed_priority)})")
-    # sort key = (changed_rank, trust_rank, scored_at):
-    #   changed first (False=0), then distrusted, then oldest-scored.
-    refresh_rows.sort(key=lambda r: (r[0] not in changed_priority,
-                                     scored_at[r[0]] not in distrusted,
-                                     scored_at[r[0]]))
+    # sort key = (changed_rank, trust_rank, scored_at, tie_mix):
+    #   changed first (False=0), then distrusted, then oldest-scored, then a
+    #   stable hash inside a cohort so a capped slice is a representative
+    #   sample, not a URL-alphabetical single-source block (Q0184).
+    refresh_rows.sort(key=refresh_sort_key(changed_priority, distrusted, scored_at))
     if run.state["mode"] != "full":
         try:
             refresh_rows, note = snap_refresh_to_cohort(

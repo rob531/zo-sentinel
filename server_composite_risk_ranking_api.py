@@ -85,7 +85,7 @@ def get_servers_ranked_by_risk(
     query = session.query(McpServerRegistry)
     if risk_tier:
         query = query.filter(McpServerRegistry.risk_tier == risk_tier)
-    total = max(0, query.count() - _alias_count(risk_tier))
+    listings = query.count()
     # NULL trust last, portably (Postgres NULLS LAST is not SQLite syntax).
     # server_id (the PK) is the final key: offset paging needs a TOTAL order. Without
     # it every row tied on (trust_score, risk_tier) -- the whole top of the list is
@@ -98,9 +98,13 @@ def get_servers_ranked_by_risk(
         with session.begin_nested():
             servers = (query.filter(text(not_alias_sql("mcp_server_registry.server_id")))
                             .order_by(*order).limit(limit).offset(offset).all())
-    except Exception:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
+        total = max(0, listings - _alias_count(risk_tier))
+    except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
+        if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
+            raise  # timed out: the unfiltered scan is as heavy, so do not run it twice (sitemap precedent)
         log.warning("ranked-by-risk identity filter failed open", exc_info=True)
         servers = query.order_by(*order).limit(limit).offset(offset).all()
+        total = listings  # rows and total fail open together
     return {
         "servers": [
             {

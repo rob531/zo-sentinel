@@ -108,3 +108,29 @@ def test_missing_identity_table_fails_open(monkeypatch):
     r = _client(S).get("/servers/ranked-by-risk?limit=10")
     assert r.status_code == 200
     assert [x["server_id"] for x in r.json()["servers"]] == ["gl", "z", "gh"] and r.json()["total"] == 3
+
+
+def test_row_filter_fail_open_keeps_total_per_listing(S, monkeypatch):
+    """Rows and total fail open TOGETHER: a filter error must not pair per-listing rows
+    with a per-server total."""
+    import app.identity as I
+    monkeypatch.setattr(I, "not_alias_sql", lambda col: "no_such_column = 1")
+    body = _client(S).get("/servers/ranked-by-risk?limit=10").json()
+    assert [r["server_id"] for r in body["servers"]] == ["gl", "z", "gh"] and body["total"] == 3
+
+
+def test_statement_timeout_is_not_retried(S, monkeypatch):
+    import app.identity as I
+    from sqlalchemy.exc import OperationalError
+
+    class _Orig(Exception):
+        sqlstate = "57014"
+    calls = []
+
+    def boom(col):
+        calls.append(col)
+        raise OperationalError("SELECT", {}, _Orig())
+    monkeypatch.setattr(I, "not_alias_sql", boom)
+    with pytest.raises(OperationalError):
+        _client(S).get("/servers/ranked-by-risk?limit=10")
+    assert calls, "filter path not taken"

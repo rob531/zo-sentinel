@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+import json
 from typing import List, Optional
 from datetime import datetime
 from sqlalchemy import text
@@ -18,6 +19,34 @@ class JobMetrics(BaseModel):
     p95_duration_sec: float
     sla_compliance_pct: float
     rows_throughput: float
+    # r11-184: the cadence writers record a no-op CHECK (detail.triggered false, or
+    # detail.skipped true) as status 'ok' with started_at == finished_at. The fields
+    # above count those 0-second rows as successful, SLA-compliant runs (66 of 148
+    # ask_corpus_drift 'ok' rows on prod 2026-12-25). These additive fields count the
+    # executed runs alone; the fields above are unchanged.
+    executed_runs: int = 0
+    noop_runs: int = 0
+    executed_sla_compliance_pct: Optional[float] = None  # None = no executed run
+
+
+def _detail_dict(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (str, bytes)):
+        try:
+            v = json.loads(raw)
+        except ValueError:
+            return {}
+        return v if isinstance(v, dict) else {}
+    return {}
+
+
+def is_noop_run(raw_detail) -> bool:
+    """True only when the writer itself said nothing ran: skipped is True or
+    triggered is False (identity checks; a missing, null or unparseable detail is an
+    executed run, never a no-op)."""
+    d = _detail_dict(raw_detail)
+    return d.get("skipped") is True or d.get("triggered") is False
 
 
 class SLAReportResponse(BaseModel):
@@ -32,7 +61,7 @@ def get_sla_target_seconds(job_type: str) -> float:
 @router.get("/sla-report", response_model=SLAReportResponse)
 def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
     query = text("""
-        SELECT job, status, started_at, finished_at, rows_affected
+        SELECT job, status, started_at, finished_at, rows_affected, detail
         FROM cadence_job_runs
         WHERE finished_at IS NOT NULL AND started_at IS NOT NULL
         ORDER BY job
@@ -50,7 +79,9 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
         job_runs[job_name].append({
             "status": row[1],
             "duration_sec": (finished - started).total_seconds(),
-            "rows_affected": row[4] or 0
+            "rows_affected": row[4] or 0,
+            # a failed run is never a no-op, whatever its detail says
+            "noop": row[1] == "ok" and is_noop_run(row[5]),
         })
 
     jobs = []
@@ -71,6 +102,11 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
         sla_target = get_sla_target_seconds(job_name)
         sla_compliant = sum(1 for d in durations if d <= sla_target)
         sla_compliance = sla_compliant / total_runs if total_runs > 0 else 0.0
+        executed = [r for r in runs if not r["noop"]]
+        executed_sla = (
+            round(sum(1 for r in executed if r["duration_sec"] <= sla_target) / len(executed), 4)
+            if executed else None
+        )
         rows_list = [r["rows_affected"] for r in runs]
         rows_throughput = sum(rows_list) / len(rows_list) if rows_list else 0.0
         jobs.append(JobMetrics(
@@ -80,7 +116,10 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
             avg_duration_sec=round(avg_duration, 2),
             p95_duration_sec=round(p95_duration, 2),
             sla_compliance_pct=round(sla_compliance, 4),
-            rows_throughput=round(rows_throughput, 2)
+            rows_throughput=round(rows_throughput, 2),
+            executed_runs=len(executed),
+            noop_runs=total_runs - len(executed),
+            executed_sla_compliance_pct=executed_sla,
         ))
 
     return SLAReportResponse(jobs=jobs)

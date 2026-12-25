@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import shown_scores, tier_hidden
 from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
 
@@ -62,10 +62,20 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     except Exception:
         unauth_access = None
 
+    # The tier, as the public page shows it. A held-back (agent-payments) server that is not
+    # hybrid-released has its labels hidden on /s/{id}, the MCP tool and every raw-score route
+    # (shown_scores above already drops its axes), but mcp_server_registry.risk_tier still holds
+    # its pre-recalibration tier: the registry sync leaves that column untouched for the pool. On
+    # prod 2026-12-25 this route served it raw: 1,230 hidden scored servers, 540 of them as HIGH
+    # or CRITICAL (6 of 6 sampled), while all 15 other per-server routes hid them. Withheld -> null
+    # (no tier), never the stale cache.
+    withheld = tier_hidden(session, server_id)
+
     # Prepare response
     response = {
         "overall_risk": server_registry.confidence,
-        "risk_tier": server_registry.risk_tier,
+        "risk_tier": None if withheld else server_registry.risk_tier,
+        "tier_withheld": withheld,
         "axes": axes,
         "unauth_access": unauth_access,
         "meta": {

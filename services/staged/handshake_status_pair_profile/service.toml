@@ -1,0 +1,12 @@
+[service]
+name = "handshake_status_pair_profile"
+import_path = "services.active.handshake_status_pair_profile.router"
+prefix = "/api/handshake/status-pair-profile"
+tag = "handshake_status_pair_profile"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by zo_sentinel/publisher/auto_stage.py for a root-level builder
+# router. import_path names services.ACTIVE because that is where router.py
+# lives AFTER promote_staged_to_active passes it.

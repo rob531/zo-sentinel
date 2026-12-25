@@ -14,7 +14,10 @@ def get_dispute(server_id: str, status: Optional[str] = None, limit: int = Query
     if status:
         query = query.filter(McpScoreDispute.status == status)
 
-    disputes = query.limit(limit).offset(offset).all()
+    # Newest first, id (PK) last: without any ORDER BY offset pages came back in
+    # plan order, so a dispute could repeat or vanish between pages (r11-147).
+    disputes = (query.order_by(McpScoreDispute.created_at.desc(), McpScoreDispute.id.desc())
+                .limit(limit).offset(offset).all())
 
     # Public route: no account identifiers or reviewer notes in the record.
     return [

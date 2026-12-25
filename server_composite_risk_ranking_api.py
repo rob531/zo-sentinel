@@ -50,9 +50,14 @@ def get_servers_ranked_by_risk(
         query = query.filter(McpServerRegistry.risk_tier == risk_tier)
     total = query.count()
     # NULL trust last, portably (Postgres NULLS LAST is not SQLite syntax).
+    # server_id (the PK) is the final key: offset paging needs a TOTAL order. Without
+    # it every row tied on (trust_score, risk_tier) -- the whole top of the list is
+    # (0.0, CRITICAL) -- came back in plan order, so on prod (2026-12-25) a ?limit=10
+    # walk of the top 100 returned 27 duplicates and missed 74 servers (r11-147).
     servers = (query.order_by(McpServerRegistry.trust_score.is_(None),
                               asc(McpServerRegistry.trust_score),
-                              McpServerRegistry.risk_tier)
+                              McpServerRegistry.risk_tier,
+                              McpServerRegistry.server_id)
                     .limit(limit).offset(offset).all())
     return {
         "servers": [

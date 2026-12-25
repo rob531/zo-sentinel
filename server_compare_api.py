@@ -105,7 +105,8 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
             trusted=bool(gate.get("trusted")),
             axes=axes,
             status=("unrated" if shown == UNRATED else "scored"),
-            scored_at=(scored_ts.isoformat() if scored_ts else None),
+            scored_at=(scored_ts.isoformat() if scored_ts else (
+                reg.last_assessed.isoformat() if reg and reg.last_assessed else None)),
             trust_basis=gate.get("trust_basis"),
             masquerade_flag=bool(gate.get("masquerade_flag")),
             display_label=gate.get("display_label"),

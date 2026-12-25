@@ -244,6 +244,7 @@ def _run_snapshots(run_id: int) -> None:
             return
         events = 0
         snapped = 0
+        boundaries = []   # r11-166: perspectives diffed like-with-like across a model flip
         for pid in ids:
             # diff vs the previous baseline queues PerspectiveEvent rows
             # (the trust-diff product loop) ...
@@ -251,11 +252,15 @@ def _run_snapshots(run_id: int) -> None:
             if not d.get("baseline"):
                 events += (len(d.get("entered") or []) + len(d.get("left") or [])
                            + len(d.get("tier_changed") or []))
+                if d.get("model_boundary"):
+                    boundaries.append(d["model_boundary"])
             # ... then re-baseline: exactly one snapshot per perspective/cycle.
             snapshot_perspective(db, pid)
             snapped += 1
         _finish(db, run, "ok", snapped,
-                {"perspectives": snapped, "events_queued": events})
+                {"perspectives": snapped, "events_queued": events,
+                 "model_boundary": (boundaries[0] if boundaries else None),
+                 "model_boundary_perspectives": len(boundaries)})
     except Exception as e:  # forced-fail gate G2: status=failed, lock released
         try:
             run = db.get(CadenceJobRun, run_id)

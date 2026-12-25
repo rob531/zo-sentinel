@@ -265,11 +265,16 @@ def conditional_facet_counts(db: Session, filters: dict,
     return counts
 
 
-def query_membership(db: Session, filters: dict) -> Dict[str, str]:
+_LATEST = object()
+
+
+def query_membership(db: Session, filters: dict, model_version=_LATEST) -> Dict[str, str]:
     """Live {server_id: risk_tier} for a filter set -- tuple rows only, no ORM
     hydration, no facet counts. This is what trust-diff snapshots/diffs use
-    (the v1.1 path materialized the full ORM result with page_size=1e9)."""
-    mv = latest_global_model_version(db)
+    (the v1.1 path materialized the full ORM result with page_size=1e9).
+    `model_version` pins the axis predicates to one model (r11-166 like-with-like
+    trust-diff); omitted -> the current global latest, exactly as before."""
+    mv = latest_global_model_version(db) if model_version is _LATEST else model_version
     bounds = _trust_bounds(db)
     preds = compile_filters(filters, mv, trust_bounds=bounds)
     q = select(McpServerRegistry.server_id, McpServerRegistry.risk_tier)

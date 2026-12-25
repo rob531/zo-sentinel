@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import Perspective, PerspectiveEvent, PerspectiveSnapshot
-from perspective_query_api import query_membership
+from facet_enum_service import latest_global_model_version
+from perspective_query_api import _LATEST, query_membership
 from verdict_breakdown_api import Principal, get_principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["perspectives"])
@@ -29,20 +30,30 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def current_membership(db: Session, perspective: Perspective) -> Dict[str, str]:
+def current_membership(db: Session, perspective: Perspective,
+                       model_version=_LATEST) -> Dict[str, str]:
     """Live {server_id: risk_tier} for a perspective. v1.2: tuple-only SQL via
     query_membership -- the v1.1 path hydrated the FULL ORM result with
     page_size=1e9 AND computed facet counts, which made every trust-diff click
     a 10-20s stall (treewalk 2026-07-03)."""
-    return query_membership(db, perspective.facet_filters or {})
+    return query_membership(db, perspective.facet_filters or {}, model_version)
+
+
+def _uses_axis(perspective: Perspective) -> bool:
+    return any(str(k).startswith("axis:") for k in (perspective.facet_filters or {}))
 
 
 def snapshot_perspective(db: Session, perspective_id: str) -> PerspectiveSnapshot:
     p = db.get(Perspective, perspective_id)
     if p is None:
         raise ValueError("perspective not found")
-    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=_now(),
-                               membership=current_membership(db, p))
+    # r11-166: read the model, stamp, then compute membership pinned to that model, so
+    # diff_perspective's as_of=taken_at reconstruction returns the model actually used
+    # (a batch landing mid-snapshot can no longer mislabel the baseline).
+    mv = latest_global_model_version(db)
+    taken_at = _now()
+    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=taken_at,
+                               membership=current_membership(db, p, model_version=mv))
     db.add(snap)
     db.commit()
     db.refresh(snap)
@@ -73,6 +84,22 @@ def diff_perspective(db: Session, perspective_id: str,
                 "live_count": len(live)}
     old: Dict[str, str] = dict(prior.membership or {})
 
+    # r11-166 LIKE-WITH-LIKE. Axis facets resolve against ONE global model_version (the
+    # newest scored_at row anywhere), and that flips with whichever scoring batch wrote
+    # last (prod: v3.4 12-22, v3.0 12-23, v3.4 12-25). Diffing a snapshot taken under one
+    # model against live membership under the other queued ~230-260k entered/left events
+    # per cycle for servers that changed nothing. Compare under the model the snapshot was
+    # taken with; the caller re-baselines under the current model afterwards.
+    model_boundary = None
+    if _uses_axis(p) and prior.taken_at is not None:
+        mv_now = latest_global_model_version(db)
+        mv_prior = latest_global_model_version(db, as_of=prior.taken_at)
+        if mv_prior is not None and mv_prior != mv_now:
+            live_now_count = len(live)
+            live = current_membership(db, p, model_version=mv_prior)
+            model_boundary = {"prior_model": mv_prior, "current_model": mv_now,
+                              "live_count_current_model": live_now_count}
+
     entered = sorted(set(live) - set(old))
     left = sorted(set(old) - set(live))
     tier_changed: List[dict] = [
@@ -98,6 +125,7 @@ def diff_perspective(db: Session, perspective_id: str,
 
     return {"baseline": False, "entered": entered, "left": left,
             "tier_changed": tier_changed, "live_count": len(live),
+            "model_boundary": model_boundary,
             "snapshot_at": prior.taken_at.isoformat() if prior.taken_at else None}
 
 

@@ -28,7 +28,10 @@ class ScoringAxisSummaryResponse(BaseModel):
     total_servers: int
     axis_stats: List[AxisStats]
     tier_distribution: List[TierDistribution]
-    last_updated: str
+    # None when the filters match no score rows (a known server not yet scored,
+    # an axis_name with no rows, a min_scored_at in the future). It used to be
+    # `str`, so every empty answer failed response validation and served a 500.
+    last_updated: Optional[str] = None
 
 def get_axis_stats(session: Session, server_id: Optional[str] = None, axis_name: Optional[str] = None, min_scored_at: Optional[datetime] = None):
     query = session.query(
@@ -101,6 +104,11 @@ def get_scoring_axis_summary(
 ):
     if server_id is None:
         require_small_corpus(session)
+    elif session.query(McpServerRegistry.server_id).filter(
+            McpServerRegistry.server_id == server_id).first() is None:
+        # The id is untrusted caller input: an id we do not list is a 404, not
+        # an empty summary that reads like "scored, nothing found".
+        raise HTTPException(status_code=404, detail="unknown server_id")
     axis_stats = get_axis_stats(session, server_id, axis_name, min_scored_at)
     tier_distribution = get_tier_distribution(session, server_id, axis_name, min_scored_at)
     last_updated = get_last_updated(session, server_id, axis_name, min_scored_at)

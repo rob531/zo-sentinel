@@ -32,10 +32,12 @@ class JobMetrics(BaseModel):
     # time the worker died, so finished_at - started_at on such a row is the gap until
     # the next POST happened to reap it (8.5h-24h on prod), never a measured runtime.
     # avg/p95 above average those gaps in (prod 2026-12-25: 5 of 160 ask_corpus_drift
-    # rows carry 86% of the summed seconds; served avg 2519.73s vs 353.33s measured).
-    # These additive fields leave the reaped rows out; the fields above are unchanged.
+    # rows carry 86% of the summed seconds). The measured_* fields are the elapsed time
+    # (started_at includes any queue wait) of executed runs only: reaped rows and the
+    # 0-second no-op checks above are both left out, so a job with nothing executed
+    # and measured reads None, never 0. The fields above are unchanged.
     reaped_runs: int = 0
-    measured_avg_duration_sec: Optional[float] = None  # None = no measured run
+    measured_avg_duration_sec: Optional[float] = None  # None = no executed, measured run
     measured_p95_duration_sec: Optional[float] = None
 
 
@@ -136,7 +138,10 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
         sla_target = get_sla_target_seconds(job_name)
         sla_compliant = sum(1 for d in durations if d <= sla_target)
         sla_compliance = sla_compliant / total_runs if total_runs > 0 else 0.0
-        measured = [r["duration_sec"] for r in runs if not r["reaped"]]
+        # executed and measured: not a no-op check, not a reaped zombie
+        measured = [r["duration_sec"] for r in runs if not r["reaped"] and not r["noop"]]
+        # a reaped row is executed and lands non-compliant here: the verdict is right
+        # (it failed) though its duration is the reap gap, not a runtime
         executed = [r for r in runs if not r["noop"]]
         executed_sla = (
             round(sum(1 for r in executed if r["duration_sec"] <= sla_target) / len(executed), 4)
@@ -155,7 +160,7 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
             executed_runs=len(executed),
             noop_runs=total_runs - len(executed),
             executed_sla_compliance_pct=executed_sla,
-            reaped_runs=total_runs - len(measured),
+            reaped_runs=sum(1 for r in runs if r["reaped"]),
             measured_avg_duration_sec=(
                 round(sum(measured) / len(measured), 2) if measured else None),
             measured_p95_duration_sec=round(_p95(measured), 2) if measured else None,

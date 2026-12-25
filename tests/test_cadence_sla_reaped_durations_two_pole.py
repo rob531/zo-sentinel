@@ -3,12 +3,13 @@ past CADENCE_ZOMBIE_HOURS as failed and stamps finished_at with the REAP time, s
 finished_at - started_at on that row is the gap until some later POST reaped it, never
 a measured runtime. Public /api/cadence/sla-report averaged those gaps into
 avg_duration_sec / p95_duration_sec. Prod 2026-12-25: 5 of 160 ask_corpus_drift rows
-(8.5h-24h each) carried 86% of the summed seconds; served avg 2519.73s vs 353.33s over
-the measured runs (perspective_snapshots 2568.26s vs 330.61s).
+(8.5h-24h each) carried 86% of the summed seconds (see live_ab.json for the
+executed-and-measured figures).
 
 Pole B (main): no reaped/measured split, so a reader sees only the inflated figure.
-Pole A (fix): reaped_runs / measured_avg_duration_sec / measured_p95_duration_sec beside
-the existing fields, which keep their values; no measured run -> None, never 0; only
+Pole A (fix): reaped_runs / measured_avg_duration_sec / measured_p95_duration_sec (elapsed
+time of executed runs: reaped rows AND 0s no-op checks left out) beside the existing
+fields, which keep their values; nothing executed+measured -> None, never 0; only
 the janitor's own marker counts as reaped (other failures keep their duration)."""
 from datetime import datetime, timedelta
 
@@ -99,3 +100,14 @@ def test_existing_fields_invariant():
     assert j["total_runs"] == 5 and j["success_rate"] == 0.8
     assert j["sla_compliance_pct"] == 0.6
     assert j["noop_runs"] == 0 and j["executed_runs"] == 5
+
+
+def test_noop_checks_left_out_and_noop_only_is_none_not_zero():
+    noop = ("z", "ok", 0, {"triggered": False})
+    j = _jobs([noop, noop, noop, ("z", "failed", 40000, ZOMBIE)])["z"]
+    assert j["reaped_runs"] == 1 and j["noop_runs"] == 3
+    assert j["measured_avg_duration_sec"] is None          # no fake 0.0 from no-ops
+    assert j["measured_p95_duration_sec"] is None
+    j = _jobs([noop, noop, ("z", "ok", 600, {"triggered": True}),
+               ("z", "failed", 40000, ZOMBIE)])["z"]
+    assert j["measured_avg_duration_sec"] == 600.0         # no-ops do not drag it to 200

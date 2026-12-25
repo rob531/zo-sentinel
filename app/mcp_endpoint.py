@@ -63,6 +63,10 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "server_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "version": {"type": "string", "maxLength": 64,
+                            "description": ("Optional. One exact release of the package the listing links "
+                                            "to (for example '1.2.3'), to add what public advisories say "
+                                            "about that release. Not a range or a tag.")},
             },
             "required": ["server_id"],
         },

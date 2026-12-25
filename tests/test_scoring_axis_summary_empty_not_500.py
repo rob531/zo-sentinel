@@ -72,7 +72,7 @@ def client():
 
 
 @pytest.mark.parametrize("sid", ["zz_nonexistent", "a" * 4000, "'\")--", "%00"],
-                         ids=["nonexistent", "long", "quote", "nul"])
+                         ids=["nonexistent", "long", "quote", "literal_pct00"])
 def test_unknown_server_id_is_404_never_500(client, sid):
     r = client.get("/scoring/axis-summary", params={"server_id": sid})
     assert r.status_code == 404, (sid[:20], r.status_code, r.text[:120])
@@ -96,3 +96,11 @@ def test_scored_server_unchanged(client):
     assert body["last_updated"] is not None
     [ax] = body["axis_stats"]
     assert ax["axis_name"] == "auth_strength" and abs(ax["avg_p_top"] - 0.7) < 1e-9
+
+
+def test_empty_server_id_is_404_not_unfiltered_full_scan(client):
+    # server_id="" is not None, so it skipped require_small_corpus, and `if
+    # server_id:` is falsy, so no filter applied: prod answered 200 after a
+    # 30.5s unauthenticated whole-table aggregate. It must be a fast 404.
+    r = client.get("/scoring/axis-summary?server_id=")
+    assert r.status_code == 404, (r.status_code, r.text[:120])

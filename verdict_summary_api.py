@@ -68,12 +68,13 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     # its pre-recalibration tier: the registry sync leaves that column untouched for the pool. On
     # prod 2026-12-25 this route served it raw: 1,230 hidden scored servers, 540 of them as HIGH
     # or CRITICAL (6 of 6 sampled), while all 15 other per-server routes hid them. Withheld -> null
-    # (no tier), never the stale cache.
+    # (no tier), never the stale cache. Same for the registry confidence served as overall_risk
+    # (75 of the 1,230 carry one).
     withheld = tier_hidden(session, server_id)
 
     # Prepare response
     response = {
-        "overall_risk": server_registry.confidence,
+        "overall_risk": None if withheld else server_registry.confidence,
         "risk_tier": None if withheld else server_registry.risk_tier,
         "tier_withheld": withheld,
         "axes": axes,

@@ -41,7 +41,7 @@ def client(monkeypatch):
     n = 0
     for sid in (HIDDEN, RELEASED, PLAIN):
         db.add(McpServerRegistry(server_id=sid, name=sid, description=DESC[sid], registry_source="npm",
-                                 url=f"https://github.com/o/{sid}", risk_tier=TIER[sid]))
+                                 url=f"https://github.com/o/{sid}", risk_tier=TIER[sid], confidence=0.9))
         for ax, lab in (("overall_risk", TIER[sid]), ("auth_strength", "WEAK")):
             n += 1
             db.add(McpLlmAxisScore(id=n, server_id=sid, axis_name=ax, model_version=MV[sid], label=lab,
@@ -87,3 +87,31 @@ def test_plain_server_unchanged(client):
 
 def test_unknown_server_still_404(client):
     assert client.get("/verdict_summary/nope").status_code == 404
+
+
+def test_hidden_pool_server_serves_no_confidence(client):
+    assert _get(client, HIDDEN)["overall_risk"] is None
+
+
+def test_plain_server_keeps_confidence(client):
+    assert _get(client, PLAIN)["overall_risk"] == 0.9
+
+
+def test_allowlist_without_hybrid_hides_the_released_server_too(client, monkeypatch):
+    # kill switch armed without the hybrid version: the page then serves no hybrid row, so the
+    # released server is hidden again and so is its tier
+    monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v3.4_4971edc314ed")
+    d = _get(client, RELEASED)
+    assert d["risk_tier"] is None and d["tier_withheld"] is True
+    assert _get(client, PLAIN)["risk_tier"] == "HIGH"
+
+
+def test_pool_server_with_no_scores_serves_no_tier(client):
+    # the page shows "under recalibration" for a pool member with no servable score
+    from app.db import get_session as gs
+    db = client.app.dependency_overrides[gs]()
+    db.add(McpServerRegistry(server_id="srv_x402_new", name="n", description="x402 tools",
+                             registry_source="npm", url="https://github.com/o/n", risk_tier="HIGH"))
+    db.commit()
+    d = _get(client, "srv_x402_new")
+    assert d["risk_tier"] is None and d["tier_withheld"] is True

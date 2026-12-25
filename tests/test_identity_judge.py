@@ -129,4 +129,4 @@ def test_known_questions_are_well_formed():
     qs = json.loads(pathlib.Path(J.EXAM).read_text())
     kinds = [q["answer"] for q in qs]
     assert kinds.count("SAME") >= J.KNOWN // 2 and kinds.count("DIFFERENT") >= J.KNOWN // 2
-    assert set(kinds) == {"SAME", "DIFFERENT"} and all(q["repo"].startswith("github.com/") for q in qs)
+    assert set(kinds) == {"SAME", "DIFFERENT"} and all(q["repo"].split("/")[0] == "github.com" for q in qs)

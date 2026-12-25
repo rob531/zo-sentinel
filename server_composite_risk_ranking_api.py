@@ -68,6 +68,9 @@ class ServerRiskRanking(BaseModel):
     risk_tier: Optional[str] = None
     last_scanned: Optional[str] = None
     verdict: Optional[str] = None
+    # True when the public page hides this server's tier (held-back agent-payments pool,
+    # not hybrid-released): risk_tier and verdict are then null, never the stored tier.
+    tier_withheld: bool = False
 
 
 class RiskRankingResponse(BaseModel):
@@ -105,21 +108,51 @@ def get_servers_ranked_by_risk(
         log.warning("ranked-by-risk identity filter failed open", exc_info=True)
         servers = query.order_by(*order).limit(limit).offset(offset).all()
         total = listings  # rows and total fail open together
-    return {
-        "servers": [
-            {
-                "server_id": s.server_id,
-                "name": s.name,
-                "url": s.url,
-                "trust_score": s.trust_score,
-                "risk_tier": s.risk_tier,
-                "last_scanned": s.last_scanned.isoformat() if s.last_scanned else None,
-                "verdict": s.risk_tier,
-            }
-            for s in servers
-        ],
-        "total": total,
-    }
+    shown = _shown_pool_tiers(session, servers)
+    if risk_tier:
+        # A pool row matched the STORED tier; keep it only if its page shows that tier, so
+        # membership of a ?risk_tier=CRITICAL page cannot say "this hidden server is
+        # CRITICAL" (the /servers/search rule, r11-45/r11-63). The page may come back short.
+        want = risk_tier.strip().upper()
+        servers = [s for s in servers
+                   if s.server_id not in shown or (shown[s.server_id] or "").strip().upper() == want]
+    rows = []
+    for s in servers:
+        tier = shown[s.server_id] if s.server_id in shown else s.risk_tier
+        rows.append({
+            "server_id": s.server_id,
+            "name": s.name,
+            "url": s.url,
+            "trust_score": s.trust_score,
+            "risk_tier": tier,
+            "last_scanned": s.last_scanned.isoformat() if s.last_scanned else None,
+            "verdict": tier,
+            "tier_withheld": s.server_id in shown and tier is None,
+        })
+    return {"servers": rows, "total": total}
+
+
+def _shown_pool_tiers(session, servers) -> dict:
+    """{server_id: tier its public page shows (None = hidden)} for the held-back pool rows.
+
+    r11-170 (2026-12-25): served_tier.registry_target leaves mcp_server_registry.risk_tier
+    UNTOUCHED for the agent-payments pool, so the column holds a stale pre-recalibration
+    tier for 1,230 scored servers (540 HIGH/CRITICAL). /s/{id}, /mcp, /servers/search and
+    /verdict_summary hide it; this list served it raw (prod: 324d4b6d... ranked CRITICAL).
+    Same rule as /servers/search (allowlist-aware release, published tier when released).
+    Rows are canonical here (alias listings excluded), so no identity lookup is needed.
+    A failed release lookup fails CLOSED: every pool row on the page is withheld."""
+    from served_tier import held_back
+    pool = [s for s in servers if held_back(s.name, s.description, s.url)]
+    if not pool:
+        return {}
+    try:
+        from server_registry_search_api import _payments_pool_tiers
+        with session.begin_nested():
+            return _payments_pool_tiers(session, pool)
+    except Exception:  # noqa: BLE001 -- never fall back to the stored tier
+        log.warning("ranked-by-risk pool tier lookup failed closed", exc_info=True)
+        return dict.fromkeys(s.server_id for s in pool)
 
 
 if __name__ == "__main__":

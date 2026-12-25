@@ -48,7 +48,7 @@ FACETS_STATS_KEY = "facets_cache"
 FACETS_ADVISORY_LOCK = 20261221
 
 
-def latest_global_model_version(db: Session) -> Optional[str]:
+def latest_global_model_version(db: Session, as_of: Optional[datetime] = None) -> Optional[str]:
     """The production-latest model_version across the whole score table --
     same ordering rule verdict_breakdown_api uses per server.
 
@@ -63,6 +63,12 @@ def latest_global_model_version(db: Session) -> Optional[str]:
     q = select(McpLlmAxisScore.model_version)
     if allowlist is not None:
         q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
+    if as_of is not None:
+        # r11-166: the mv this same rule picked AT `as_of` (scored_at is naive UTC), so a
+        # trust-diff can compare a snapshot against live membership under ITS model.
+        if as_of.tzinfo is not None:
+            as_of = as_of.astimezone(timezone.utc).replace(tzinfo=None)
+        q = q.where(McpLlmAxisScore.scored_at <= as_of)
     row = db.execute(
         q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
     ).first()

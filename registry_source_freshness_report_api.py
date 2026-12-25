@@ -16,7 +16,7 @@ so the route reads one row O(1). Custom thresholds fall through to the bounded
 SQL compute.
 """
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
@@ -51,7 +51,18 @@ class FreshnessReport(BaseModel):
     alerts: List[str]
 
 
-def get_stale_threshold_days(stale_threshold_days: Optional[int] = Query(30)) -> int:
+# FU-2110 (r11-152): the threshold was unbounded. 2**63 overflowed the Postgres
+# bigint bind (500 on an unauth route), and a negative or zero value served
+# "100% stale" alerts for every source. Bounded like the sibling
+# /registry/freshness very_stale_days (1..365): a day-count past a year says
+# nothing a 365 threshold does not, since no scan in the corpus is that old.
+MAX_STALE_THRESHOLD_DAYS = 365
+
+
+def get_stale_threshold_days(
+    stale_threshold_days: int = Query(_DEFAULT_STALE_THRESHOLD_DAYS, ge=1,
+                                      le=MAX_STALE_THRESHOLD_DAYS),
+) -> int:
     return stale_threshold_days
 
 

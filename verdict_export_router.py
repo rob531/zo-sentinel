@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 from io import StringIO
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import shown_scores
 from clerk_m2m_auth import Principal, get_principal
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["export"])
 
@@ -30,12 +32,33 @@ class VerdictExportResponse(BaseModel):
     scores: List[AxisScore]
 
 
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
+
+
 def _render_server_csv(db: Session, server_id: str, include_headers: bool = True) -> Response:
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()
     if not scores:
         raise HTTPException(status_code=404, detail="Server not found")
+    # The SERVED row per axis, the same pick as GET /axis-scores/summary/{id}
+    # (axis_scores_query_api) and /servers/{id}/axis-scores-summary: the operator serving
+    # allowlist first (POSTMORTEM_20261030), then the newest scored_at per axis. This used to
+    # write EVERY stored row in table order, with no scored_at or model_version column, so one
+    # CSV carried overall_risk HIGH, HIGH and CRITICAL and its first row was a retired verdict.
+    # History stays at /axis-scores/servers/{id} and /servers/{id}/scoring-timeline.
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        allowed = set(allowlist)
+        scores = [s for s in scores if s.model_version in allowed]
+    newest = {}
+    for s in scores:
+        cur = newest.get(s.axis_name)
+        if cur is None or _recency(s) > _recency(cur):
+            newest[s.axis_name] = s
+    scores = [newest[k] for k in sorted(newest)]
 
     output = StringIO()
     writer = csv.writer(output)

@@ -46,7 +46,9 @@ def get_scoring_timeline(
         q = q.filter(McpLlmAxisScore.scored_at >= start_date)
     if end_date:
         q = q.filter(McpLlmAxisScore.scored_at <= end_date)
-    rows = (q.order_by(McpLlmAxisScore.scored_at.desc())
+    # id (the PK) breaks scored_at ties: one batch stamps all 7 axes with one
+    # scored_at, so without it offset pages over a server's rows were not stable (r11-147).
+    rows = (q.order_by(McpLlmAxisScore.scored_at.desc(), McpLlmAxisScore.id.desc())
              .limit(limit).offset(offset).all())
 
     snapshots: dict = {}

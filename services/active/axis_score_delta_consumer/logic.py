@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import List, Union
+from typing import List, Optional, Union
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -20,8 +20,12 @@ class AxisDelta(BaseModel):
     axis_name: str
     p_top_current: float
     p_top_previous: float
-    delta: float
-    direction: str
+    # None when the two rows come from different model versions: a model swap is not a
+    # score change (prod 2026-12-25: 2,930,522/2,930,522 newest pairs were cross-model).
+    delta: Optional[float]
+    direction: str  # up | down | stable | model_changed
+    model_version_current: Optional[str] = None
+    model_version_previous: Optional[str] = None
 
 
 class AxisScoreDeltaResponse(BaseModel):
@@ -68,8 +72,17 @@ def get_axis_score_delta(
 
         p_top_current = float(current.p_top)
         p_top_previous = float(previous.p_top)
-        delta = p_top_current - p_top_previous
-        direction = "up" if delta > 0 else "down" if delta < 0 else "stable"
+        if (
+            current.model_version is None
+            or current.model_version != previous.model_version
+        ):
+            # Different models answer on different scales; a difference between them is
+            # unknown, never a reported move up or down.
+            delta = None
+            direction = "model_changed"
+        else:
+            delta = p_top_current - p_top_previous
+            direction = "up" if delta > 0 else "down" if delta < 0 else "stable"
         axes.append(
             AxisDelta(
                 axis_name=axis_name,
@@ -77,6 +90,8 @@ def get_axis_score_delta(
                 p_top_previous=p_top_previous,
                 delta=delta,
                 direction=direction,
+                model_version_current=current.model_version,
+                model_version_previous=previous.model_version,
             )
         )
 
@@ -93,7 +108,7 @@ if __name__ == "__main__":
     from sqlalchemy.pool import StaticPool
 
     from app.db import Base
-    from services.staged.axis_score_delta_consumer.router import router
+    from services.active.axis_score_delta_consumer.router import router
 
     engine = create_engine(
         "sqlite:///:memory:",
@@ -146,10 +161,10 @@ if __name__ == "__main__":
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["server_id"] == 1, payload
+    assert payload["server_id"] == "1", payload
     assert len(payload["axes"]) == 2, payload
     degraded_axis = next(
         axis for axis in payload["axes"] if axis["axis_name"] == "confidentiality"
     )
-    assert degraded_axis["delta"] < 0, payload
+    assert degraded_axis["delta"] is None and degraded_axis["direction"] == "model_changed", payload
     print("PASS")

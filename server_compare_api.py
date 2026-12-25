@@ -44,6 +44,14 @@ class CompareServer(BaseModel):
     published_overall_risk: Optional[str] = None    # trust_gate-capped (DERIVED, not stored)
     trusted: bool = False
     axes: Dict[str, AxisCell] = {}
+    # Parity with GET /api/verdict/{id} (r11-182): the same trust_gate record, so a side-by-side
+    # pick never hides what the single-server page warns about. All additive.
+    status: str = "scored"                          # scored | unrated | unassessed | not_found
+    scored_at: Optional[str] = None
+    trust_basis: Optional[str] = None
+    masquerade_flag: bool = False                   # possible brand impersonation
+    display_label: Optional[str] = None
+    report: Optional[dict] = None                   # the published report that set the tier
 
 
 class CompareResponse(BaseModel):
@@ -64,15 +72,23 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
     out: List[CompareServer] = []
     for sid in server_ids:
         mv = _latest_model_version(db, sid)
+        reg = db.get(McpServerRegistry, sid)
         if mv is None:
-            out.append(CompareServer(server_id=sid, found=False))
+            if reg is None:
+                out.append(CompareServer(server_id=sid, found=False, status="not_found"))
+            else:   # listed but not scored yet: what /api/verdict calls unassessed, not "not found"
+                out.append(CompareServer(
+                    server_id=sid, found=True, name=reg.name, url=reg.url, status="unassessed",
+                    published_overall_risk="UNASSESSED",
+                    scored_at=(reg.last_assessed.isoformat() if reg.last_assessed else None),
+                    display_label="Queued for automated 7-axis assessment"))
             continue
         rows = db.execute(select(McpLlmAxisScore).where(
             McpLlmAxisScore.server_id == sid,
             McpLlmAxisScore.model_version == mv)).scalars().all()
-        reg = db.get(McpServerRegistry, sid)
         url = reg.url if reg else None
         name = reg.name if reg else None
+        scored_ts = max((r.scored_at for r in rows if r.scored_at), default=None)
         labels = {r.axis_name: r.label for r in rows if r.label}
         axes = {r.axis_name: AxisCell(label=r.label, label_index=r.label_index, p_top=r.p_top)
                 for r in rows}
@@ -87,7 +103,14 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
                                 gate.get("original_overall_risk") or labels.get("overall_risk")),
             published_overall_risk=shown,
             trusted=bool(gate.get("trusted")),
-            axes=axes))
+            axes=axes,
+            status=("unrated" if shown == UNRATED else "scored"),
+            scored_at=(scored_ts.isoformat() if scored_ts else (
+                reg.last_assessed.isoformat() if reg and reg.last_assessed else None)),
+            trust_basis=gate.get("trust_basis"),
+            masquerade_flag=bool(gate.get("masquerade_flag")),
+            display_label=gate.get("display_label"),
+            report=gate.get("report")))
     return CompareResponse(servers=out)
 
 

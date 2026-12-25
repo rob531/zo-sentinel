@@ -68,10 +68,12 @@ async def lifespan(app: FastAPI):
         import scoring_freshness_surface
         import registry_freshness_api
         import registry_source_freshness_report_api
+        import freshness_policy_api
 
         scoring_freshness_surface._snapshot.start()
         registry_freshness_api._snapshot.start()
         registry_source_freshness_report_api._snapshot.start()
+        freshness_policy_api._served_snapshot.start()
     except Exception:  # noqa: BLE001 -- optional warmers must never halt the API
         logging.getLogger(__name__).warning(
             "freshness snapshot refreshers not started at boot; routes will lazy-start",

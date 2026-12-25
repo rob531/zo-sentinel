@@ -99,9 +99,34 @@ def test_plain_row_unchanged(client):
     assert PLAIN in _rows(client, "&risk_tier=CRITICAL")
 
 
-def test_order_unchanged(client):
+def test_order_by_trust(client):
     r = client.get("/servers/ranked-by-risk?limit=100")
     assert [x["server_id"] for x in r.json()["servers"]] == [HIDDEN, RELEASED, PLAIN]
+
+
+def _add(db, sid, desc, tier, trust):
+    db.add(McpServerRegistry(server_id=sid, name=sid, description=desc, registry_source="npm",
+                             url=f"https://github.com/o/{sid}", risk_tier=tier, trust_score=trust))
+    db.commit()
+
+
+def test_filtered_total_and_offsets_leave_no_hole(client, db):
+    # red-team r11-170: dropping hidden rows AFTER LIMIT left an empty offset with total > offset
+    c = client
+    j = c.get("/servers/ranked-by-risk?risk_tier=CRITICAL&limit=1&offset=0").json()
+    assert j["total"] == 1 and [x["server_id"] for x in j["servers"]] == [PLAIN]
+    for k in range(j["total"]):
+        assert len(c.get(f"/servers/ranked-by-risk?risk_tier=CRITICAL&limit=1&offset={k}").json()["servers"]) == 1
+
+
+def test_tie_order_does_not_reveal_stored_tier(db, client):
+    # equal trust: a withheld row must not sort by its stored tier among the others
+    _add(db, "a_plain_low", "file tools", "LOW", 0.5)
+    _add(db, "m_x402_hid", "x402 tools", "CRITICAL", 0.5)
+    _add(db, "z_plain_high", "file tools", "HIGH", 0.5)
+    ids = [x["server_id"] for x in client.get("/servers/ranked-by-risk?limit=100").json()["servers"]]
+    blk = [i for i in ids if i in ("a_plain_low", "m_x402_hid", "z_plain_high")]
+    assert blk == ["a_plain_low", "m_x402_hid", "z_plain_high"]   # server_id, not tier
 
 
 def test_allowlist_without_hybrid_hides_released_row_too(client, monkeypatch):

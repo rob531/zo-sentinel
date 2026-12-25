@@ -87,15 +87,25 @@ def get_servers_ranked_by_risk(
 ):
     query = session.query(McpServerRegistry)
     if risk_tier:
-        query = query.filter(McpServerRegistry.risk_tier == risk_tier)
+        # r11-170: the agent-payments pool is excluded from a tier-filtered list IN SQL,
+        # before count/LIMIT/OFFSET. Its stored tier is stale (see _shown_pool_tiers), so a
+        # pool row must never be selected by it: dropped after the LIMIT, the hole it left
+        # (an empty offset with total > offset) said "a hidden server is stored CRITICAL
+        # here" (red-team r11-170). Released pool rows are left out too (sitemap precedent):
+        # the list is incomplete for them, never wrong. Superset match, +0.5-0.9 s on prod.
+        from server_registry_search_api import _pool_sql
+        query = query.filter(McpServerRegistry.risk_tier == risk_tier, ~_pool_sql())
     listings = query.count()
     # NULL trust last, portably (Postgres NULLS LAST is not SQLite syntax).
     # server_id (the PK) is the final key: offset paging needs a TOTAL order. Without
     # it every row tied on (trust_score, risk_tier) -- the whole top of the list is
     # (0.0, CRITICAL) -- came back in plan order, so on prod (2026-12-25) a ?limit=10
     # walk of the top 100 returned 27 duplicates and missed 74 servers (r11-147).
+    # r11-170: risk_tier is NOT a sort key. Inside a block of equal trust it ordered rows
+    # CRITICAL < HIGH < LOW < MEDIUM, so a withheld pool row's position gave its stored tier
+    # away. No index served it (prod EXPLAIN 577 ms -> 339 ms without it).
     order = (McpServerRegistry.trust_score.is_(None), asc(McpServerRegistry.trust_score),
-             McpServerRegistry.risk_tier, McpServerRegistry.server_id)
+             McpServerRegistry.server_id)
     from app.identity import not_alias_sql
     try:
         with session.begin_nested():
@@ -109,13 +119,6 @@ def get_servers_ranked_by_risk(
         servers = query.order_by(*order).limit(limit).offset(offset).all()
         total = listings  # rows and total fail open together
     shown = _shown_pool_tiers(session, servers)
-    if risk_tier:
-        # A pool row matched the STORED tier; keep it only if its page shows that tier, so
-        # membership of a ?risk_tier=CRITICAL page cannot say "this hidden server is
-        # CRITICAL" (the /servers/search rule, r11-45/r11-63). The page may come back short.
-        want = risk_tier.strip().upper()
-        servers = [s for s in servers
-                   if s.server_id not in shown or (shown[s.server_id] or "").strip().upper() == want]
     rows = []
     for s in servers:
         tier = shown[s.server_id] if s.server_id in shown else s.risk_tier
@@ -141,6 +144,8 @@ def _shown_pool_tiers(session, servers) -> dict:
     /verdict_summary hide it; this list served it raw (prod: 324d4b6d... ranked CRITICAL).
     Same rule as /servers/search (allowlist-aware release, published tier when released).
     Rows are canonical here (alias listings excluded), so no identity lookup is needed.
+    Residual (documented, as on /servers/search): on the fail-open branch (server_identity
+    unreadable) alias listings come back and are matched by their OWN text only.
     A failed release lookup fails CLOSED: every pool row on the page is withheld."""
     from served_tier import held_back
     pool = [s for s in servers if held_back(s.name, s.description, s.url)]

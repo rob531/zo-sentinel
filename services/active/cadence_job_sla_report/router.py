@@ -27,6 +27,18 @@ class JobMetrics(BaseModel):
     executed_runs: int = 0
     noop_runs: int = 0
     executed_sla_compliance_pct: Optional[float] = None  # None = no executed run
+    # r11-186: _reap_zombies (cadence_admin_api.py) marks a run stuck 'running' past
+    # CADENCE_ZOMBIE_HOURS as failed and stamps finished_at with the REAP time, not the
+    # time the worker died, so finished_at - started_at on such a row is the gap until
+    # the next POST happened to reap it (8.5h-24h on prod), never a measured runtime.
+    # avg/p95 above average those gaps in (prod 2026-12-25: 5 of 160 ask_corpus_drift
+    # rows carry 86% of the summed seconds). The measured_* fields are the elapsed time
+    # (started_at includes any queue wait) of executed runs only: reaped rows and the
+    # 0-second no-op checks above are both left out, so a job with nothing executed
+    # and measured reads None, never 0. The fields above are unchanged.
+    reaped_runs: int = 0
+    measured_avg_duration_sec: Optional[float] = None  # None = no executed, measured run
+    measured_p95_duration_sec: Optional[float] = None
 
 
 def _detail_dict(raw) -> dict:
@@ -47,6 +59,29 @@ def is_noop_run(raw_detail) -> bool:
     executed run, never a no-op)."""
     d = _detail_dict(raw_detail)
     return d.get("skipped") is True or d.get("triggered") is False
+
+
+def is_reaped_run(status, raw_detail) -> bool:
+    """True only for a row the zombie janitor closed: status 'failed' and a
+    detail.error string carrying the janitor's own 'zombie:' prefix and 'reaped'.
+    Any other failure (lock unavailable, cost ceiling, a real crash with a real
+    finished_at) keeps its duration."""
+    if status != "failed":
+        return False
+    err = _detail_dict(raw_detail).get("error")
+    return isinstance(err, str) and err.startswith("zombie:") and "reaped" in err
+
+
+def _p95(durations: List[float]) -> float:
+    """The report's existing interpolated p95 (a single value is its own p95)."""
+    if len(durations) == 1:
+        return durations[0]
+    s = sorted(durations)
+    idx = 0.95 * (len(s) - 1)
+    lower = int(idx)
+    upper = lower + 1
+    weight = idx - lower
+    return s[lower] * (1 - weight) + s[upper] * weight
 
 
 class SLAReportResponse(BaseModel):
@@ -82,6 +117,7 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
             "rows_affected": row[4] or 0,
             # a failed run is never a no-op, whatever its detail says
             "noop": row[1] == "ok" and is_noop_run(row[5]),
+            "reaped": is_reaped_run(row[1], row[5]),
         })
 
     jobs = []
@@ -102,6 +138,10 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
         sla_target = get_sla_target_seconds(job_name)
         sla_compliant = sum(1 for d in durations if d <= sla_target)
         sla_compliance = sla_compliant / total_runs if total_runs > 0 else 0.0
+        # executed and measured: not a no-op check, not a reaped zombie
+        measured = [r["duration_sec"] for r in runs if not r["reaped"] and not r["noop"]]
+        # a reaped row is executed and lands non-compliant here: the verdict is right
+        # (it failed) though its duration is the reap gap, not a runtime
         executed = [r for r in runs if not r["noop"]]
         executed_sla = (
             round(sum(1 for r in executed if r["duration_sec"] <= sla_target) / len(executed), 4)
@@ -120,6 +160,10 @@ def get_sla_report(db: Session = Depends(get_session)) -> SLAReportResponse:
             executed_runs=len(executed),
             noop_runs=total_runs - len(executed),
             executed_sla_compliance_pct=executed_sla,
+            reaped_runs=sum(1 for r in runs if r["reaped"]),
+            measured_avg_duration_sec=(
+                round(sum(measured) / len(measured), 2) if measured else None),
+            measured_p95_duration_sec=round(_p95(measured), 2) if measured else None,
         ))
 
     return SLAReportResponse(jobs=jobs)

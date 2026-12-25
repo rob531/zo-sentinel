@@ -93,7 +93,12 @@ def build(table) -> tuple:
         if key is None:
             skipped.append(((row.get("locator") if isinstance(row, dict) else None) or "?", entry))
         elif key in decided or key in tiers:
-            raise ValueError(f"two rows for {key}")
+            first = decided.get(key) or tiers[key]
+            if (first.get("old_tier"), first.get("tier")) != (entry.get("old_tier"), entry.get("tier")):
+                raise ValueError(f"two rows for {key} that disagree")
+            # two listings of one repository, decided the same way: the table is keyed by
+            # repository, so the first row already covers both
+            skipped.append((row.get("locator") or key, "second listing of a repository already in the table, same change"))
         elif "tier" in entry:
             tiers[key] = entry
         else:

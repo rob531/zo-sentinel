@@ -223,3 +223,11 @@ def test_a_decided_raise_below_critical_shows_and_has_no_safety_sentence(tiers, 
     # a trusted publisher's cap is not lifted by a decided raise
     g = T.trust_gate(LURL, "catalogue", {"overall_risk": "MEDIUM", "maintainer_trust": "ESTABLISHED"})
     assert g["published_overall_risk"] == "MEDIUM"
+
+
+def test_two_listings_of_one_repository_share_one_row_unless_they_disagree():
+    up = dict(old_tier="MEDIUM", tier="HIGH", direction="raise")
+    _, t, _, skipped = I.build(table([lowered(**up), lowered(server_id="ffff000011112222", **up)]))
+    assert len(t) == 1 and any("second listing" in why for _, why in skipped)
+    with pytest.raises(ValueError):
+        I.build(table([lowered(**up), lowered(server_id="ffff000011112222")]))

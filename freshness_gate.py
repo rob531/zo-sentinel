@@ -128,6 +128,46 @@ def fleet_freshness(db: Session, now: Optional[datetime] = None) -> dict:
     }
 
 
+def served_freshness(db: Session, now: Optional[datetime] = None) -> dict:
+    """Per-server truth: how many scored servers' SERVED score (their newest row,
+    the one score_age_days and the keyed gate read) is fresh / aging / stale.
+
+    fleet_freshness() reads the single newest row in the whole table, so one
+    server rescored a minute ago makes it say "fresh" while most servers are
+    served a score months old (r11-183: 8.1% within SLA, 86.1% past 2x SLA,
+    corpus.status "fresh"). This is the same _classify boundary applied per
+    server, so the two can only disagree when the corpus really is mixed.
+    Aggregate counts only, no per-server rows (THE LINE).
+    """
+    days = sla_days()
+    at = now or _now()
+    fresh_cut = at - timedelta(days=days)
+    aging_cut = at - timedelta(days=days * AGING_MULTIPLIER)
+    per = (select(func.max(McpLlmAxisScore.scored_at).label("newest"))
+           .group_by(McpLlmAxisScore.server_id).subquery())
+    newest = per.c.newest
+    row = db.execute(select(
+        func.count(),
+        func.count().filter(newest >= fresh_cut),
+        func.count().filter(newest < fresh_cut, newest >= aging_cut),
+        func.count().filter(newest < aging_cut),
+        func.min(newest),
+    ).select_from(per)).one()
+    total, fresh, aging, stale, oldest_served = row
+    total = int(total or 0)
+    return {
+        "as_of": at.isoformat(),
+        "sla_days": days,
+        "servers_scored": total,
+        FRESH: int(fresh or 0),
+        AGING: int(aging or 0),
+        STALE: int(stale or 0),
+        # None, not 0.0, on an empty corpus: an unknown is not a fraction.
+        "fresh_fraction": round(int(fresh or 0) / total, 4) if total else None,
+        "oldest_served_scored_at": oldest_served.isoformat() if oldest_served else None,
+    }
+
+
 def is_fresh(db: Session, server_id: str, now: Optional[datetime] = None) -> bool:
     """True ONLY on fresh. aging, stale and never_scored all fail closed."""
     return freshness_envelope(db, server_id, now=now)["status"] == FRESH

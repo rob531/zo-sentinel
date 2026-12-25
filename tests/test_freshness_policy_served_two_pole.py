@@ -40,12 +40,24 @@ def _seed(TS):
                                     model_version=mv, scored_at=now - timedelta(days=age_days)))
     add("hot", 0.01)                    # one server rescored a minute ago
     add("hot", 60, "v3.0")                     # its old history row must not count it stale
+    add("edge_fresh", 6.9)              # just inside the 7d SLA
+    add("edge_aging", 7.1)              # just past it
+    add("edge_aging14", 13.9)           # just inside 2x SLA
+    add("edge_stale", 14.1)             # just past it
+    add("nullonly", 0, "v3.4")          # scored_at NULL below: no age -> not counted
     for n in range(3):
         add(f"aging{n}", 10)            # 7 < age <= 14
     for n in range(6):
         add(f"old{n}", 45)              # > 14
         add(f"old{n}", 80, "v3.0")
-    s.add_all(rows); s.commit(); s.close()
+    s.add_all(rows); s.commit()
+    # server_default=now() fills a None on insert, so NULL it explicitly afterwards
+    s.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == "nullonly").update(
+        {McpLlmAxisScore.scored_at: None})
+    s.commit()
+    assert s.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == "nullonly",
+                                           McpLlmAxisScore.scored_at.is_(None)).count() == 1
+    s.close()
 
 
 @pytest.fixture()
@@ -84,9 +96,11 @@ def test_policy_publishes_per_server_served_freshness(client):
     assert snap.refresh_if_stale(force=True) is True
     j = c.get("/freshness/policy").json()
     served = j["served"]
-    assert served["servers_scored"] == 10
-    assert (served["fresh"], served["aging"], served["stale"]) == (1, 3, 6)
-    assert served["fresh_fraction"] == 0.1
+    assert served["servers_scored"] == 14           # nullonly has no age: not counted
+    assert (served["fresh"], served["aging"], served["stale"]) == (2, 5, 7)
+    assert served["fresh"] + served["aging"] + served["stale"] == served["servers_scored"]
+    assert served["fresh_fraction"] == round(2 / 14, 4)
+    assert served["as_of"].endswith("Z")
     assert served["sla_days"] == 7
     assert "single newest" in j["corpus_basis"]
 
@@ -107,10 +121,12 @@ def test_served_boundary_matches_keyed_gate_per_server():
     assert hasattr(fg, "served_freshness"), "no per-server corpus freshness in the gate"
     out = fg.served_freshness(s)
     per = {}
-    for sid in ["hot"] + [f"aging{n}" for n in range(3)] + [f"old{n}" for n in range(6)]:
+    for sid in (["hot", "edge_fresh", "edge_aging", "edge_aging14", "edge_stale"]
+                + [f"aging{n}" for n in range(3)] + [f"old{n}" for n in range(6)]):
         st = fg.freshness_envelope(s, sid)["status"]
         per[st] = per.get(st, 0) + 1
     assert per == {"fresh": out["fresh"], "aging": out["aging"], "stale": out["stale"]}
+    assert fg.freshness_envelope(s, "nullonly")["status"] == "never_scored"
 
 
 def test_empty_corpus_fraction_is_none_not_zero():

@@ -143,7 +143,10 @@ def served_freshness(db: Session, now: Optional[datetime] = None) -> dict:
     at = now or _now()
     fresh_cut = at - timedelta(days=days)
     aging_cut = at - timedelta(days=days * AGING_MULTIPLIER)
+    # NULL scored_at rows carry no age: a server with only those is never_scored
+    # to the per-server gate, so it is not counted here either.
     per = (select(func.max(McpLlmAxisScore.scored_at).label("newest"))
+           .where(McpLlmAxisScore.scored_at.isnot(None))
            .group_by(McpLlmAxisScore.server_id).subquery())
     newest = per.c.newest
     row = db.execute(select(
@@ -156,7 +159,7 @@ def served_freshness(db: Session, now: Optional[datetime] = None) -> dict:
     total, fresh, aging, stale, oldest_served = row
     total = int(total or 0)
     return {
-        "as_of": at.isoformat(),
+        "as_of": at.isoformat() + "Z",  # tz-naive UTC (see _now)
         "sla_days": days,
         "servers_scored": total,
         FRESH: int(fresh or 0),

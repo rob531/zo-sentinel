@@ -103,6 +103,17 @@ def _released_ids(db, ids) -> set:
     return {sid for sid in ids if _latest_model_version(db, sid) in S.HYBRID_MODEL_VERSIONS}
 
 
+def tier_hidden(db, server_id) -> bool:
+    """True when the public page hides this server's tier: it is in the held-back (agent-payments)
+    pool and the version the page serves is not hybrid-released. The same rule shown_scores applies
+    to raw score rows, for routes that serve a TIER rather than rows. mcp_server_registry.risk_tier
+    must not be served for these servers: served_tier.registry_target leaves it UNTOUCHED for the
+    pool on purpose (a cache sync must neither release nor change hidden labels), so it holds a
+    stale pre-recalibration tier."""
+    held = _held_back_ids(db, [server_id])
+    return bool(held) and not _released_ids(db, sorted(held))
+
+
 def shown_scores(db, rows) -> list:
     """Axis-score rows as a route that returns raw scores may show them.
 

@@ -65,28 +65,37 @@ def _rows(c, q=""):
     return {x["server_id"]: x for x in r.json()["servers"]}
 
 
-def test_hidden_row_serves_no_tier(client):
-    h = _rows(client)[HIDDEN]
-    assert h["risk_tier"] is None and h["verdict"] is None
+# r11-174: rows are ranked by tier, so a pool row's RANK would give its stale stored tier
+# away; the unfiltered list leaves the pool out (as the tier-filtered list and the sitemap do).
+# _shown_pool_tiers stays as defense in depth and is unit-tested directly below.
+def test_hidden_row_not_listed(client):
+    assert HIDDEN not in _rows(client)
 
 
-def test_hidden_row_is_flagged_withheld(client):
-    assert _rows(client)[HIDDEN]["tier_withheld"] is True
+def _shown(db, ids):
+    return RR._shown_pool_tiers(db, [db.get(McpServerRegistry, i) for i in ids])
+
+
+def test_shown_pool_tiers_hides_hidden_row(db):
+    assert _shown(db, [HIDDEN, PLAIN]) == {HIDDEN: None}
 
 
 def test_hidden_tier_absent_from_body(client):
     r = client.get("/servers/ranked-by-risk?limit=100")
-    hidden = [x for x in r.json()["servers"] if x["server_id"] == HIDDEN][0]
-    assert "CRITICAL" not in str(hidden)
+    assert HIDDEN not in r.text
 
 
 def test_tier_filter_does_not_list_hidden_row(client):
     assert HIDDEN not in _rows(client, "&risk_tier=CRITICAL")
 
 
-def test_released_row_serves_published_tier(client):
-    d = _rows(client)[RELEASED]
-    assert d["risk_tier"] == "MEDIUM" and d["verdict"] == "MEDIUM" and d["tier_withheld"] is False
+def test_released_row_not_listed_unfiltered(client):
+    # incomplete for released pool rows, never wrong (sitemap precedent)
+    assert RELEASED not in _rows(client)
+
+
+def test_shown_pool_tiers_released_row_published_tier(db):
+    assert _shown(db, [RELEASED]) == {RELEASED: "MEDIUM"}
 
 
 def test_released_row_not_listed_under_stale_stored_tier(client):
@@ -99,9 +108,9 @@ def test_plain_row_unchanged(client):
     assert PLAIN in _rows(client, "&risk_tier=CRITICAL")
 
 
-def test_order_by_trust(client):
-    r = client.get("/servers/ranked-by-risk?limit=100")
-    assert [x["server_id"] for x in r.json()["servers"]] == [HIDDEN, RELEASED, PLAIN]
+def test_unfiltered_lists_only_plain(client):
+    j = client.get("/servers/ranked-by-risk?limit=100").json()
+    assert [x["server_id"] for x in j["servers"]] == [PLAIN]
 
 
 def _add(db, sid, desc, tier, trust):
@@ -126,22 +135,24 @@ def test_tie_order_does_not_reveal_stored_tier(db, client):
     _add(db, "z_plain_high", "file tools", "HIGH", 0.5)
     ids = [x["server_id"] for x in client.get("/servers/ranked-by-risk?limit=100").json()["servers"]]
     blk = [i for i in ids if i in ("a_plain_low", "m_x402_hid", "z_plain_high")]
-    assert blk == ["a_plain_low", "m_x402_hid", "z_plain_high"]   # server_id, not tier
+    # r11-174: ordinary rows by severity; the pool row is not listed at all
+    assert blk == ["z_plain_high", "a_plain_low"]
 
 
-def test_allowlist_without_hybrid_hides_released_row_too(client, monkeypatch):
+def test_allowlist_without_hybrid_hides_released_row_too(client, db, monkeypatch):
     monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v3.4_4971edc314ed")
-    d = _rows(client)[RELEASED]
-    assert d["risk_tier"] is None and d["tier_withheld"] is True
+    assert RELEASED not in _rows(client)
+    assert _shown(db, [RELEASED]) == {RELEASED: None}
     assert _rows(client)[PLAIN]["risk_tier"] == "CRITICAL"
 
 
-def test_lookup_failure_fails_closed(client, monkeypatch):
+def test_lookup_failure_fails_closed(client, db, monkeypatch):
     import server_registry_search_api as SR
 
     def boom(*a, **k):
         raise RuntimeError("db hiccup")
     monkeypatch.setattr(SR, "_payments_pool_tiers", boom)
     rows = _rows(client)
-    assert rows[HIDDEN]["risk_tier"] is None and rows[RELEASED]["risk_tier"] is None
+    assert HIDDEN not in rows and RELEASED not in rows
     assert rows[PLAIN]["risk_tier"] == "CRITICAL"
+    assert _shown(db, [HIDDEN, RELEASED, PLAIN]) == {HIDDEN: None, RELEASED: None}   # fails closed

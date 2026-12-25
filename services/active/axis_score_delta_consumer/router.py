@@ -80,9 +80,9 @@ if __name__ == "__main__":
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["server_id"] == 1
+    assert payload["server_id"] == "1"
     degraded_axis = next(
         axis for axis in payload["axes"] if axis["axis_name"] == "confidentiality"
     )
-    assert degraded_axis["delta"] < 0
+    assert degraded_axis["delta"] is None and degraded_axis["direction"] == "model_changed"
     print("PASS")

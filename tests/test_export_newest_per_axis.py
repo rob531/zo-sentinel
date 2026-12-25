@@ -31,7 +31,7 @@ AXES = ("overall_risk", "auth_strength", "network_egress")
 # (model_version, scored_at, overall label); inserted out of date order on purpose
 VERSIONS = [("v3.0", datetime(2026, 10, 3), "HIGH"),
             ("v5", datetime(2026, 10, 26), "CRITICAL"),
-            ("v3.4", datetime(2026, 10, 15), "HIGH")]
+            ("v3.4", datetime(2026, 10, 15), "MEDIUM")]
 
 
 @pytest.fixture
@@ -92,7 +92,8 @@ def test_authed_csv_route_matches_the_public_one(client):
 def test_allowlist_is_honoured_before_the_pick(client, monkeypatch):
     monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v3.0,v3.4")
     overall = [r for r in _rows(client, f"/export/{SID}") if r[0] == "overall_risk"]
-    assert [r[1] for r in overall] == ["HIGH"], overall
+    # newest WITHIN the allowlist (v3.4 MEDIUM), not the older v3.0 HIGH and not the excluded v5
+    assert [r[1] for r in overall] == ["MEDIUM"], overall
 
 
 def test_undated_row_never_beats_a_dated_one():

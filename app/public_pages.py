@@ -292,6 +292,15 @@ def _net_limited(request: Request) -> Optional[Response]:
 
 
 # --------------------------------------------------------------------------- data
+def _ownership_unconfirmed(meta: Optional[str]) -> bool:
+    """True when the register marks this listing's owner as not confirmed. Bad or missing metadata means no mark."""
+    try:
+        m = json.loads(meta or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(m, dict) and m.get("ownership_status") == "not_confirmed"
+
+
 def load_public_view(db, server_id: str) -> Optional[dict]:
     """Everything a public page may show, or None if the server is unknown."""
     from sqlalchemy import select
@@ -308,6 +317,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "status": "unassessed", "tier": None, "evidence": None, "axes": {},
         "scored_at": None, "model_version": None, "trusted_cap": False,
         "held_back": held_back(reg.name, reg.description, reg.url),
+        "ownership_unconfirmed": _ownership_unconfirmed(reg.meta),
         # The four fields the scorer reads, as they are now (app/rating_explain.py).
         "listing_sha256": _explain.listing_fingerprint(reg.name, reg.registry_source, reg.url,
                                                        reg.description),
@@ -493,6 +503,15 @@ def _compromised_versions_html(view: dict) -> str:
             f'{_esc(_compromised.NOTE)}</p>')
 
 
+def _ownership_html(view: dict) -> str:
+    """Page note only: the rating never reads it."""
+    if not view.get("ownership_unconfirmed"):
+        return ""
+    return ('<p class="note"><b>Ownership not confirmed.</b> A connector directory names the company behind this '
+            'server. That entry is the only link we have found, and we have not confirmed that the company runs it. '
+            'This note does not affect the rating.</p>')
+
+
 def render_page(view: dict) -> str:
     b = brand()
     sid = view["server_id"]
@@ -634,6 +653,7 @@ def render_page(view: dict) -> str:
 <h1>{_esc(name)}</h1>
 <div class="meta">{_esc(view['source'] or '')} · {_esc(sid)}</div>
 <div class="meta">{link}</div>
+{_ownership_html(view)}
 {tier_html}
 {_stated_purpose_html(view)}
 {_compromised_versions_html(view)}

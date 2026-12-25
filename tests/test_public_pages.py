@@ -400,3 +400,17 @@ def test_network_limit_observes_then_enforces_and_spares_search_engines(monkeypa
     assert P._net_limited(_Req("203.0.113.99", google)) is None
     monkeypatch.setenv("PUBLIC_NET_LIMIT_PER_MIN", "junk")
     assert P._net_limited(_Req("203.0.113.99")) is None
+
+
+def test_ownership_note_shows_only_when_marked_and_leaves_the_rest_alone():
+    plain, marked = P.render_page(_view()), P.render_page(_view(ownership_unconfirmed=True))
+    note = P._ownership_html({"ownership_unconfirmed": True})
+    assert "Ownership not confirmed" not in plain and marked.count("Ownership not confirmed") == 1
+    assert marked.replace(note, "") == plain
+
+
+@pytest.mark.parametrize("meta,want", [
+    ('{"ownership_status": "not_confirmed"}', True), ('{"ownership_status": "confirmed"}', False),
+    ("{}", False), (None, False), ("", False), ("not json", False), ("[1]", False)])
+def test_ownership_mark_is_read_from_metadata(meta, want):
+    assert P._ownership_unconfirmed(meta) is want

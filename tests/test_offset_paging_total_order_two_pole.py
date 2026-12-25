@@ -1,12 +1,14 @@
 """Two-pole test: offset-paged routes must sort on a TOTAL order (r11-147).
 
 LIMIT/OFFSET pages are only consistent if ORDER BY is unique. Four spine-mounted routes
-ordered by non-unique columns only:
+ordered by non-unique columns only, and two had no ORDER BY at all:
 
   * public GET /servers/ranked-by-risk   (trust_score IS NULL, trust_score, risk_tier)
   * public GET /servers/{id}/scoring-timeline (scored_at; one batch stamps 7 axes alike)
   * authed GET /search/servers           (last_seen; one ingest batch shares it)
   * authed GET /search/users             (created_at)
+  * authed GET /servers/verdicts         (no ORDER BY)
+  * public GET /servers/{id}/disputes    (no ORDER BY)
 
 On prod (2026-12-25) the whole top of /servers/ranked-by-risk is (0.0, CRITICAL): a
 ?limit=10 walk of the top 100 returned 27 duplicates and missed 74 servers, and the same
@@ -28,12 +30,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import get_session
-from app.models import Base, McpLlmAxisScore, McpServerRegistry, Org, User
+from app.models import Base, McpLlmAxisScore, McpScoreDispute, McpServerRegistry, Org, User
 from app.security import Principal, get_principal
 
 import org_entity_search_api
+import score_dispute_router
 import scoring_timeline_api
 import server_composite_risk_ranking_api
+import server_verdict_router
 
 _ORG = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"  # a valid v4 UUID
 _N = 9
@@ -64,12 +68,18 @@ def _mk():
         db.add(McpLlmAxisScore(id=100 - i, server_id="srv-00", axis_name=axis,
                                model_version="v3", label="X", label_index=1, p_top=0.5,
                                scored_at=_TS.replace(tzinfo=None)))
+    for i in range(1, 4):  # ascending ids, tied created_at
+        db.add(McpScoreDispute(id=i, server_id="srv-00", submitted_by="u", proposed_overall_risk="LOW",
+                               reason_category="other", explanation="e", status="pending",
+                               created_at=_TS.replace(tzinfo=None)))
     db.commit()
 
     app = FastAPI()
     app.include_router(server_composite_risk_ranking_api.router)
     app.include_router(scoring_timeline_api.router)
     app.include_router(org_entity_search_api.router)
+    app.include_router(server_verdict_router.router)
+    app.include_router(score_dispute_router.router)
     app.dependency_overrides[get_session] = lambda: db
     app.dependency_overrides[get_principal] = lambda: Principal(
         user_id="u-admin", org_id=_ORG, role="admin")
@@ -87,7 +97,8 @@ def _order_by_tail(statements, table):
         s = " ".join(stmt.split())
         if s.upper().startswith("SELECT") and f"FROM {table}" in s and "LIMIT" in s.upper():
             m = re.search(r"ORDER BY (.*?) LIMIT", s, re.I)
-            assert m, s
+            if not m:
+                return "<no ORDER BY>"
             return m.group(1).split(",")[-1].strip()
     raise AssertionError(f"no paged SELECT on {table}")
 
@@ -97,6 +108,8 @@ def _order_by_tail(statements, table):
     ("/servers/srv-00/scoring-timeline?limit=2", "mcp_llm_axis_scores", "mcp_llm_axis_scores.id"),
     ("/search/servers?limit=3", "mcp_server_registry", "mcp_server_registry.server_id"),
     ("/search/users?limit=3", "users", "users.id"),
+    ("/servers/verdicts?limit=3", "mcp_server_registry", "mcp_server_registry.server_id"),
+    ("/servers/srv-00/disputes?limit=2", "mcp_score_disputes", "mcp_score_disputes.id"),
 ])
 def test_paged_select_orders_by_primary_key_last(env, path, table, pk):
     client, statements = env
@@ -110,6 +123,7 @@ def test_paged_select_orders_by_primary_key_last(env, path, table, pk):
     ("/servers/ranked-by-risk", "servers", "server_id"),
     ("/search/servers", "servers", "server_id"),
     ("/search/users", "users", "id"),
+    ("/servers/verdicts", None, "server_id"),
 ])
 @pytest.mark.parametrize("limit", [1, 2, 4])
 def test_offset_walk_visits_each_tied_row_once_in_pk_order(env, path, key, field, limit):
@@ -118,7 +132,8 @@ def test_offset_walk_visits_each_tied_row_once_in_pk_order(env, path, key, field
     for off in range(0, _N, limit):
         r = client.get(path, params={"limit": limit, "offset": off})
         assert r.status_code == 200, r.text
-        seen += [row[field] for row in r.json()[key]]
+        body = r.json()
+        seen += [row[field] for row in (body[key] if key else body)]
     expected = sorted(seen)
     assert len(seen) == _N and len(set(seen)) == _N
     assert seen == expected, f"{path} limit={limit}: plan order {seen}, not PK order"

@@ -9,18 +9,55 @@ legacy string 'unknown' and is not served publicly (tests/test_public_verdict_co
 The `verdict` KEY is kept for consumers and populated from risk_tier, the same as
 server_scorecard_api.py and verdict_axis_detail_api.py.
 """
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
+from app.bg_value import BackgroundValue
 from app.paging import MAX_OFFSET
 from pydantic import BaseModel
-from sqlalchemy import asc
+from sqlalchemy import asc, text
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry
 
+log = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# r11-165 (2026-12-25): this list served one row per directory LISTING. /mcp
+# get_assessment, /s/{id} and the sitemap all resolve a listing to its server
+# (app/identity.py), so the same server was CRITICAL here and MEDIUM there: on prod
+# 87,638 alias listings were ranked under their own per-listing tier, 9,600 of them
+# a tier their canonical server does not serve, and `total` counted listings
+# (690,678) not servers (603,040). Rows now exclude alias listings with the
+# sitemap's predicate (one hash anti-join, about +0.14 s measured on prod). `total`
+# subtracts alias counts taken OFF the request path, never an anti-join count per
+# request (v177). Both fail open to per-listing, the behaviour before 0018.
+def _compute_alias_tier_counts():
+    from sqlalchemy import text as _text
+    from app.db import SessionLocal
+    from app.identity import alias_tier_counts
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        return alias_tier_counts(db)
+
+
+_ALIAS_COUNTS = BackgroundValue(_compute_alias_tier_counts, ttl=600.0, err_ttl=60.0,
+                                first_wait=1.5, name="ranked_by_risk_alias_counts")
+
+
+def _alias_count(risk_tier: Optional[str]) -> int:
+    """Alias listings inside the filtered set, or 0 when not known yet (fail open)."""
+    try:
+        counts = _ALIAS_COUNTS.get() or {}
+    except Exception:  # noqa: BLE001 -- a count is display only; never fail the list
+        return 0
+    if risk_tier:
+        return int(counts.get(risk_tier, 0))
+    return int(sum(counts.values()))
 
 
 class ServerRiskRanking(BaseModel):
@@ -48,17 +85,26 @@ def get_servers_ranked_by_risk(
     query = session.query(McpServerRegistry)
     if risk_tier:
         query = query.filter(McpServerRegistry.risk_tier == risk_tier)
-    total = query.count()
+    listings = query.count()
     # NULL trust last, portably (Postgres NULLS LAST is not SQLite syntax).
     # server_id (the PK) is the final key: offset paging needs a TOTAL order. Without
     # it every row tied on (trust_score, risk_tier) -- the whole top of the list is
     # (0.0, CRITICAL) -- came back in plan order, so on prod (2026-12-25) a ?limit=10
     # walk of the top 100 returned 27 duplicates and missed 74 servers (r11-147).
-    servers = (query.order_by(McpServerRegistry.trust_score.is_(None),
-                              asc(McpServerRegistry.trust_score),
-                              McpServerRegistry.risk_tier,
-                              McpServerRegistry.server_id)
-                    .limit(limit).offset(offset).all())
+    order = (McpServerRegistry.trust_score.is_(None), asc(McpServerRegistry.trust_score),
+             McpServerRegistry.risk_tier, McpServerRegistry.server_id)
+    from app.identity import not_alias_sql
+    try:
+        with session.begin_nested():
+            servers = (query.filter(text(not_alias_sql("mcp_server_registry.server_id")))
+                            .order_by(*order).limit(limit).offset(offset).all())
+        total = max(0, listings - _alias_count(risk_tier))
+    except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
+        if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
+            raise  # timed out: the unfiltered scan is as heavy, so do not run it twice (sitemap precedent)
+        log.warning("ranked-by-risk identity filter failed open", exc_info=True)
+        servers = query.order_by(*order).limit(limit).offset(offset).all()
+        total = listings  # rows and total fail open together
     return {
         "servers": [
             {

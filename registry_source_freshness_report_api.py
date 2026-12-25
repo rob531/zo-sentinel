@@ -16,7 +16,7 @@ so the route reads one row O(1). Custom thresholds fall through to the bounded
 SQL compute.
 """
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel

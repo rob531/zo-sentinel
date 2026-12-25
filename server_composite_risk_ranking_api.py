@@ -1,4 +1,4 @@
-"""GET /servers/ranked-by-risk -- registry servers ordered lowest-trust first.
+"""GET /servers/ranked-by-risk -- registry servers, most severe tier first (r11-174).
 
 GR-29 (2026-11-27): rewritten DB-direct. The previous version, for every row, POSTed
 an f-string SQL (server id formatted into the text) to the factory write_service on
@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Query
 from app.bg_value import BackgroundValue
 from app.paging import MAX_OFFSET
 from pydantic import BaseModel
-from sqlalchemy import asc, text
+from sqlalchemy import asc, case, func, text
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -47,6 +47,59 @@ def _compute_alias_tier_counts():
 
 _ALIAS_COUNTS = BackgroundValue(_compute_alias_tier_counts, ttl=600.0, err_ttl=60.0,
                                 first_wait=1.5, name="ranked_by_risk_alias_counts")
+
+
+def _page_without_pool(session, base, order, limit, offset, n):
+    """One page of `base` in `order`, agent-payments pool rows left out (r11-174).
+
+    Rows are ranked by tier, and a pool row's stored tier is stale and hidden, so a pool
+    row's RANK would give that tier away; the unfiltered list now leaves the pool out, as
+    the tier-filtered list (r11-170) and the sitemap already do. The pool test (_pool_sql,
+    a text superset) costs ~3 s over all 692k rows on prod, so it runs only on a sorted
+    PREFIX: the first m rows in `order`, m a little past offset+limit, widened x4 until the
+    page is full or the prefix holds every row (n). Pool rows are ~1.4% of rows, so one
+    pass almost always fills the page. The outer query re-applies `order`, and the prefix is
+    a prefix of the same total order, so the page equals `base - pool` paged exactly."""
+    from sqlalchemy import select
+    from server_registry_search_api import _pool_sql
+    if offset >= n:  # no row can be there; never pay the full pool scan for an empty page
+        return []
+    need = offset + limit
+    m = need + max(need // 4, 200)
+    while True:
+        prefix = (base.with_entities(McpServerRegistry.server_id)
+                      .order_by(*order).limit(m).subquery())
+        rows = (session.query(McpServerRegistry)
+                .filter(McpServerRegistry.server_id.in_(select(prefix.c.server_id)), ~_pool_sql())
+                .order_by(*order).limit(limit).offset(offset).all())
+        if len(rows) >= limit or m >= n:
+            return rows
+        m *= 4
+
+
+def _compute_pool_count():
+    from sqlalchemy import text as _text
+    from app.db import SessionLocal
+    from app.identity import not_alias_sql
+    from server_registry_search_api import _pool_sql
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        return int(db.query(McpServerRegistry).filter(
+            _pool_sql(), _text(not_alias_sql("mcp_server_registry.server_id"))).count())
+
+
+_POOL_COUNT = BackgroundValue(_compute_pool_count, ttl=600.0, err_ttl=60.0,
+                              first_wait=1.5, name="ranked_by_risk_pool_count")
+
+
+def _pool_count() -> int:
+    """Canonical pool rows left out of the unfiltered list, or 0 when not known yet (fail open:
+    `total` is display only, the same rule as _alias_count)."""
+    try:
+        return int(_POOL_COUNT.get() or 0)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _alias_count(risk_tier: Optional[str]) -> int:
@@ -85,6 +138,7 @@ def get_servers_ranked_by_risk(
     risk_tier: Optional[str] = None,
     session: Session = Depends(get_session),
 ):
+    from server_registry_search_api import _pool_sql
     query = session.query(McpServerRegistry)
     if risk_tier:
         # r11-170: the agent-payments pool is excluded from a tier-filtered list IN SQL,
@@ -93,30 +147,43 @@ def get_servers_ranked_by_risk(
         # (an empty offset with total > offset) said "a hidden server is stored CRITICAL
         # here" (red-team r11-170). Released pool rows are left out too (sitemap precedent):
         # the list is incomplete for them, never wrong. Superset match, +0.5-0.9 s on prod.
-        from server_registry_search_api import _pool_sql
         query = query.filter(McpServerRegistry.risk_tier == risk_tier, ~_pool_sql())
     listings = query.count()
-    # NULL trust last, portably (Postgres NULLS LAST is not SQLite syntax).
-    # server_id (the PK) is the final key: offset paging needs a TOTAL order. Without
-    # it every row tied on (trust_score, risk_tier) -- the whole top of the list is
-    # (0.0, CRITICAL) -- came back in plan order, so on prod (2026-12-25) a ?limit=10
-    # walk of the top 100 returned 27 duplicates and missed 74 servers (r11-147).
-    # r11-170: risk_tier is NOT a sort key. Inside a block of equal trust it ordered rows
-    # CRITICAL < HIGH < LOW < MEDIUM, so a withheld pool row's position gave its stored tier
-    # away. No index served it (prod EXPLAIN 577 ms -> 339 ms without it).
-    order = (McpServerRegistry.trust_score.is_(None), asc(McpServerRegistry.trust_score),
+    # r11-174 (2026-12-25): rank by TIER SEVERITY first. The list used to rank by
+    # trust_score alone, a legacy column that says nothing about risk: on prod 607,526 of
+    # 692,446 rows are NULL, 80,539 of the rest are 0.0, values run 0..89, and CRITICAL
+    # rows average 5.0 where unassessed rows average 48.9. With server_id as the next key
+    # (#18848) the top 100 was 52 MEDIUM / 38 HIGH / 7 CRITICAL / 3 LOW, and 18,005 of the
+    # 23,031 CRITICAL rows (NULL trust) ranked below every row with a trust value.
+    # trust_score (NULL last, portably: Postgres NULLS LAST is not SQLite syntax) still
+    # orders rows inside a tier. server_id (the PK) is the final key: offset paging needs a
+    # TOTAL order (r11-147: a ?limit=10 walk of the top 100 returned 27 duplicates).
+    tier = func.upper(McpServerRegistry.risk_tier)
+    severity = case(
+        (tier == "CRITICAL", 0),
+        (tier == "HIGH", 1),
+        (tier == "MEDIUM", 2),
+        (tier == "LOW", 3),
+        else_=4,  # unassessed, NULL or any other label: last, never ranked as risky
+    )
+    order = (severity, McpServerRegistry.trust_score.is_(None), asc(McpServerRegistry.trust_score),
              McpServerRegistry.server_id)
+
+    def page(base):
+        if risk_tier:  # the pool is already out of `base`, in SQL
+            return base.order_by(*order).limit(limit).offset(offset).all()
+        return _page_without_pool(session, base, order, limit, offset, listings)
+
     from app.identity import not_alias_sql
     try:
         with session.begin_nested():
-            servers = (query.filter(text(not_alias_sql("mcp_server_registry.server_id")))
-                            .order_by(*order).limit(limit).offset(offset).all())
-        total = max(0, listings - _alias_count(risk_tier))
+            servers = page(query.filter(text(not_alias_sql("mcp_server_registry.server_id"))))
+        total = max(0, listings - _alias_count(risk_tier) - (0 if risk_tier else _pool_count()))
     except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
         if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
             raise  # timed out: the unfiltered scan is as heavy, so do not run it twice (sitemap precedent)
         log.warning("ranked-by-risk identity filter failed open", exc_info=True)
-        servers = query.order_by(*order).limit(limit).offset(offset).all()
+        servers = page(query)
         total = listings  # rows and total fail open together
     shown = _shown_pool_tiers(session, servers)
     rows = []
@@ -197,7 +264,7 @@ if __name__ == "__main__":
     r = c.get("/servers/ranked-by-risk")
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["total"] == 3 and [x["server_id"] for x in j["servers"]] == ["b", "a", "c"], j
+    assert j["total"] == 3 and [x["server_id"] for x in j["servers"]] == ["b", "c", "a"], j  # r11-174: HIGH before LOW
     assert j["servers"][0]["verdict"] == "HIGH", "verdict is derived from risk_tier"
     assert "CAUTION_LIMITED" not in r.text and "TRUSTED_RESEARCH" not in r.text, "raw verdict column leaked"
     r = c.get("/servers/ranked-by-risk?risk_tier=HIGH")

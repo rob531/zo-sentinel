@@ -73,7 +73,10 @@ def list_server_verdicts(
 ):
     """List server verdicts with pagination"""
     servers = sess.execute(
+        # No ORDER BY meant offset pages in plan order: duplicates/skips (r11-147).
+        # server_id is the PK, so the order is total and index-served.
         select(McpServerRegistry)
+        .order_by(McpServerRegistry.server_id)
         .limit(limit)
         .offset(offset)
     ).scalars().all()

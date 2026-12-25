@@ -125,7 +125,10 @@ def search_servers(
     try:
         total = base_q.count()
         rows = (
-            base_q.order_by(McpServerRegistry.last_seen.desc().nullslast())
+            # server_id (PK) makes the offset order total; last_seen ties (one ingest
+            # batch) otherwise page in plan order -> duplicates/skips (r11-147).
+            base_q.order_by(McpServerRegistry.last_seen.desc().nullslast(),
+                            McpServerRegistry.server_id)
             .offset(offset)
             .limit(limit)
             .all()
@@ -188,7 +191,7 @@ def search_users(
 
     total = base_q.count()
     rows = (
-        base_q.order_by(User.created_at.desc())
+        base_q.order_by(User.created_at.desc(), User.id)
         .offset(offset)
         .limit(limit)
         .all()

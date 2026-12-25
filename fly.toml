@@ -27,9 +27,10 @@ primary_region = "ewr" # Or your preferred region
   # to the preview on 2026-12-23. Off again: delete this line, or set it to "0".
   COMPROMISED_VERSIONS_NOTE = "1"
   # Versions table on listing pages, GET /versions/{id} and the `version` argument of the lookup
-  # tool (version_ratings.py). Robin said to switch it on, 2026-12-24. Off again: delete this
-  # line, or set it to "0", and deploy.
-  VERSION_RATINGS = "1"
+  # tool (version_ratings.py). OFF: held 2026-12-25 until Robin confirms in his own words (his
+  # 2026-12-24 message was a question). On: VERSION_RATINGS = "1" here and add the `version`
+  # property back to get_assessment in app/mcp_endpoint.py (revert of this commit), then deploy.
+  VERSION_RATINGS = "0"
   # Per-network limit on server pages (app/public_pages.py), COUNTING ONLY: it records how many
   # requests it would refuse (traffic "note.netlimit_would") and refuses nothing. It refuses only
   # if PUBLIC_NET_LIMIT_ENFORCE = "1" is added, which is Robin's call after reading the counts.

@@ -137,13 +137,18 @@ def upgrade():
             _CREATE[name]()
     if bind.dialect.name == "postgresql":
         # Read-only for the app. The loader connects as the owner.
-        for name in TABLES:
-            op.execute(
-                "DO $$ BEGIN "
-                "IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcplookup_app') THEN "
-                "GRANT SELECT ON %s TO mcplookup_app; "
-                "END IF; END $$;" % name
-            )
+        # ONE literal string (the 0021 pattern), never built with % or a loop: the pre-fire
+        # content grade (_tools/migration_content_class.py) can only read a literal, and grades a
+        # built string UNKNOWN, which holds the Class-B deploy that would carry this revision.
+        op.execute(
+            "DO $$ BEGIN "
+            "IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcplookup_app') THEN "
+            "GRANT SELECT ON mcp_tool_list_snapshots TO mcplookup_app; "
+            "GRANT SELECT ON mcp_handshake_readings TO mcplookup_app; "
+            "GRANT SELECT ON mcp_registry_events TO mcplookup_app; "
+            "GRANT SELECT ON mcp_package_provenance TO mcplookup_app; "
+            "END IF; END $$;"
+        )
 
 
 def downgrade():

@@ -117,5 +117,19 @@ def test_source_touches_no_existing_table_and_grants_read_only():
                  "drop_column", "drop_index", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "CONCURRENTLY"):
         assert word not in body, word
     assert SRC.count("op.create_table(") == 4
-    assert body.count("GRANT SELECT ON %s TO mcplookup_app") == 1 and body.count("GRANT") == 1
+    assert body.count("GRANT") == 4
+    for t in NEW:
+        assert body.count("GRANT SELECT ON %s TO mcplookup_app; " % t) == 1, t
     assert body.count("op.drop_table(") == 1 and "has_table(name)" in body.split("def downgrade")[1]
+
+
+def test_every_execute_is_one_literal_string():
+    """The pre-fire content grade can only read a literal op.execute() argument; a string built
+    with % / f-string / a variable grades UNKNOWN and holds the deploy carrying this revision."""
+    import ast
+    calls = [n for n in ast.walk(ast.parse(SRC)) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "execute"]
+    assert calls, "expected the GRANT op.execute()"
+    for c in calls:
+        assert len(c.args) == 1 and isinstance(c.args[0], ast.Constant) and isinstance(c.args[0].value, str), \
+            "op.execute() at line %d is not one literal string" % c.lineno

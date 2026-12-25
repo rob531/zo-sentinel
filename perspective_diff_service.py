@@ -47,8 +47,13 @@ def snapshot_perspective(db: Session, perspective_id: str) -> PerspectiveSnapsho
     p = db.get(Perspective, perspective_id)
     if p is None:
         raise ValueError("perspective not found")
-    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=_now(),
-                               membership=current_membership(db, p))
+    # r11-166: read the model, stamp, then compute membership pinned to that model, so
+    # diff_perspective's as_of=taken_at reconstruction returns the model actually used
+    # (a batch landing mid-snapshot can no longer mislabel the baseline).
+    mv = latest_global_model_version(db)
+    taken_at = _now()
+    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=taken_at,
+                               membership=current_membership(db, p, model_version=mv))
     db.add(snap)
     db.commit()
     db.refresh(snap)

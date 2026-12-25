@@ -8,7 +8,9 @@ membership under the model the snapshot was taken with.
 
 Pole A (this file on the fix): a pure model flip queues 0 events; a real same-model
 change still queues its event; no flip -> identical to before.
-Pole B (swap in main's perspective_diff_service.py): the pure-flip test queues 2 events.
+Pole B (swap in main's perspective_diff_service.py): the pure-flip and real-change tests
+fail (s1 'left' / s2 'entered' for nothing); the no-flip and registry-only tests pass on
+both (behaviour unchanged where no model flip is involved).
 """
 from __future__ import annotations
 
@@ -141,7 +143,7 @@ def test_no_flip_is_unchanged(db):
     _score(db, "s3", "HIGH", "v3.0", T0 + timedelta(hours=1), axis="auth_strength")
     db.commit()
     d = pds.diff_perspective(db, "p1", queue_events=True)
-    assert d["model_boundary"] is None
+    assert d.get("model_boundary") is None
     assert d["entered"] == ["s2"] and d["left"] == [], d
     assert _events(db) == [("s2", "entered")]
 
@@ -156,7 +158,7 @@ def test_registry_only_perspective_never_pinned(db):
     _score(db, "s9", "LOW", "v3.4", T0 + timedelta(hours=6))
     db.commit()
     d = pds.diff_perspective(db, "p1", queue_events=True)
-    assert d["model_boundary"] is None
+    assert d.get("model_boundary") is None
     assert d["entered"] == ["s9"], d
 
 

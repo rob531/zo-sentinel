@@ -270,6 +270,34 @@ def residue_verdict(conn, sids, model_version: str = MODEL_VERSION) -> str:
 SNAP_MAX_OVERSHOOT = 0.25
 
 
+def _tie_mix(sid) -> str:
+    """Stable, input-order-independent position of a server inside its cohort."""
+    import hashlib
+    return hashlib.md5(str(sid).encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def refresh_sort_key(changed_priority, distrusted, scored_at):
+    """Sort key for the refresh lane: (changed first, distrusted first, oldest
+    cohort first, then a STABLE HASH of server_id inside a cohort).
+
+    Q0184 (2026-12-25): every row of a wave shares ONE scored_at, so a 130k-row
+    cohort is one giant tie and a capped slice used to inherit the registry's
+    URL-lexicographic order -- 'https://github.com/...' sorts before pypi/npm,
+    so five consecutive waves would each be ~100% github. Those cohorts sit
+    at maintainer_trust UNKNOWN 99.3% (on-ladder rate is a SOURCE property:
+    github 0.7-1.3% vs npm 3-10% in every wave since 10-20), and score_validity
+    refused the 12-23 wave on exactly that. The tie order inside a cohort was
+    never a decision; a hash makes each slice a representative sample of the
+    cohort and keeps waves tiling it deterministically. The gate and its
+    FU-108 bounds are untouched -- this only stops the slicer feeding it a
+    single-source cohort.
+    """
+    return lambda r: (r[0] not in changed_priority,
+                      scored_at[r[0]] not in distrusted,
+                      scored_at[r[0]],
+                      _tie_mix(r[0]))
+
+
 def snap_refresh_to_cohort(refresh_rows, cap, scored_at, judge,
                            max_overshoot: float = SNAP_MAX_OVERSHOOT):
     """Return refresh_rows[:k] with k chosen so the cut does not strand a residue

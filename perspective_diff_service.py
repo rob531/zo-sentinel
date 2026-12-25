@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -140,18 +140,47 @@ def take_snapshot(perspective_id: str, db: Session = Depends(get_session),
             "members": len(snap.membership or {})}
 
 
+DIFF_SAMPLE_DEFAULT = 50   # what perspective_tree_view.html renders per list
+DIFF_SAMPLE_MAX = 1000
+_DIFF_LISTS = ("entered", "left", "tier_changed")
+
+
+def bound_diff(d: dict, sample: int) -> dict:
+    """r11-189: exact per-list counts plus the first `sample` items of each list.
+
+    The full lists can be tens of thousands of server ids (prod 2026-12-25: one
+    cycle queued 84,537 events for one perspective), and the only consumer, the
+    trust-diff panel, renders the counts and the first 50 of each. Counts stay
+    exact and the lists keep their sorted order; `truncated` says a list was cut."""
+    out = dict(d)
+    truncated = False
+    for k in _DIFF_LISTS:
+        full = d.get(k) or []
+        out[k + "_count"] = len(full)
+        if len(full) > sample:
+            truncated = True
+        out[k] = full[:sample]
+    out["sample"] = sample
+    out["truncated"] = truncated
+    return out
+
+
 @router.get("/perspectives/{perspective_id}/diff")
-def get_diff(perspective_id: str, db: Session = Depends(get_session),
+def get_diff(perspective_id: str,
+             sample: int = Query(DIFF_SAMPLE_DEFAULT, ge=0, le=DIFF_SAMPLE_MAX),
+             db: Session = Depends(get_session),
              principal: Principal = Depends(get_principal)) -> dict:
     """Read-only: a GET must NEVER write (council 2026-07-03 -- the v1.1 route
     queued PerspectiveEvent rows on every click: write amplification from
     public reads + unbounded table growth). Event queueing stays available to
     explicit callers (the living-perspectives cron calls diff_perspective
-    directly with queue_events=True)."""
+    directly with queue_events=True, unbounded). The response is bounded:
+    <list>_count is exact, <list> holds at most `sample` items (r11-189)."""
     try:
-        return diff_perspective(db, perspective_id, queue_events=False)
+        d = diff_perspective(db, perspective_id, queue_events=False)
     except ValueError:
         raise HTTPException(status_code=404, detail="Perspective not found")
+    return bound_diff(d, sample)
 
 
 @router.get("/perspectives/{perspective_id}/events")

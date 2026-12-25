@@ -15,17 +15,32 @@ from fastapi.responses import FileResponse
 
 router = APIRouter()
 
+
+def _shipped(directory: pathlib.Path, filename: str, suffixes) -> pathlib.Path:
+    """Return the shipped file named exactly ``filename`` or raise 404.
+
+    A true allowlist: the untrusted name is only ever compared against the
+    names that ship in ``directory``; it never reaches a filesystem call. A
+    stat() on the raw name raised OSError(ENAMETOOLONG) for names over 255
+    bytes, which escaped as an unauthenticated 500 (r11-160).
+    """
+    try:
+        names = {p.name: p for p in directory.iterdir() if p.is_file()}
+    except OSError:
+        names = {}
+    path = names.get(filename)
+    if path is None or path.suffix.lower() not in suffixes:
+        raise HTTPException(status_code=404)
+    return path
+
+
 _MEDIA = pathlib.Path(__file__).resolve().parents[1] / "static" / "media"
 _TYPES = {".mp4": "video/mp4", ".gif": "image/gif", ".png": "image/png"}
 
 
 @router.get("/static/media/{filename}")
 def media_asset(filename: str):
-    if "/" in filename or "\\" in filename or ".." in filename:
-        raise HTTPException(status_code=404)
-    path = _MEDIA / filename
-    if not path.is_file() or path.suffix.lower() not in _TYPES:
-        raise HTTPException(status_code=404)
+    path = _shipped(_MEDIA, filename, _TYPES)
     return FileResponse(
         path,
         media_type=_TYPES[path.suffix.lower()],
@@ -39,11 +54,7 @@ _BRAND = pathlib.Path(__file__).resolve().parents[1] / "static" / "brand"
 
 
 def _brand_svg(filename: str) -> FileResponse:
-    if "/" in filename or "\\" in filename or ".." in filename:
-        raise HTTPException(status_code=404)
-    path = _BRAND / filename
-    if not path.is_file() or path.suffix.lower() != ".svg":
-        raise HTTPException(status_code=404)
+    path = _shipped(_BRAND, filename, (".svg",))
     return FileResponse(
         path,
         media_type="image/svg+xml",

@@ -308,7 +308,7 @@ async function viewCompare(){
     const d=await j('/api/compare?ids='+encodeURIComponent(ids.join(',')));
     const srvs=(d.servers||[]).filter(x=>x.found);
     const axes=['overall_risk','auth_strength','capability_breadth','data_sensitivity','network_egress','maintainer_trust','exploit_surface'];
-    const th=srvs.map(s=>`<th>${navLink('/app/server/'+s.server_id, esc(s.name||s.server_id))}<div>${badge(s.published_overall_risk)}</div></th>`).join('');
+    const th=srvs.map(s=>`<th>${navLink('/app/server/'+s.server_id, esc(s.name||s.server_id))}<div>${badge(s.published_overall_risk)}</div>${(s.masquerade_flag||s.report)?`<div class="note" style="font-size:.75rem;font-weight:normal">${esc(s.display_label||'')}</div>`:''}</th>`).join('');
     const body=axes.map(ax=>'<tr><td><b>'+esc(ax.replace(/_/g,' '))+'</b></td>'+srvs.map(s=>{
       const c=(s.axes&&s.axes[ax])||{};
       const lbl=(c.label||'—').toUpperCase();

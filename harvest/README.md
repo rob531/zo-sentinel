@@ -87,3 +87,24 @@ python3 recon/recon_ids.py   # phases 0,1,2 -- seeded 20260910, reproducible
 python3 recon/recon_1b.py    # name-reuse + transfer screen, zero API cost
 python3 recon/recon_1c.py    # live confirmation of the 368
 ```
+
+## Official MCP Registry
+
+`official_registry_import.py` reads the public list at registry.modelcontextprotocol.io and adds
+the entries that are a new server under `tools/canonical/identity_rules.py`. It is a second,
+independent path into `mcp_server_registry`: it does not use the jsonl files above. It reports
+only, unless `--apply` is given. Each run's rows carry a `harvest_run` id, so one run can be undone.
+
+Entries that name no repository (only an endpoint or a package) could show one server twice, because
+nothing ties them to its GitHub row. `registry_repo_links.py` looks for that repository among those in
+the register and accepts one only on proof from its own files, npm or PyPI. The import then adds an
+entry only if it was checked and no repository was found. The rest are counted under `held_back`.
+A third party's repository can name a vendor's official endpoint, so a link is reason enough not to
+add a row, but `endpoint` evidence alone is not reason enough to merge rows that are already served.
+
+`official_registry_daily.py` runs the fetch, the link check and the import once a day.
+
+```bash
+python harvest/official_registry_import.py --dsn-file <dsn>            # report
+python harvest/official_registry_import.py --dsn-file <dsn> --apply    # last 7 days, at most 5,000
+```

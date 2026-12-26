@@ -73,7 +73,7 @@ _OWN_RE = re.compile(r"registry-tier-drift-guard|agent-signal-watch|tower-health
                      r"assaymark-(?:own|internal|monitor|probe)|"
                      r"zo-(?:slo|health|accept|outside|sentinel)", re.I)
 MCP_SOURCES = {"space", "browser", "client"}
-NOTES = {"netlimit_would", "netlimit_refused"}
+NOTES = {"netlimit_would", "netlimit_refused", "pagelimit_would", "pagelimit_refused"}
 
 
 def is_own(user_agent: str | None) -> bool:

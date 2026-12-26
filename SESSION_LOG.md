@@ -229,3 +229,7 @@ Undo: delete the tool and tests/test_own_review_refresh.py; nothing refers to th
 ## 2026-12-24T21:40:00Z
 Traffic rows are keyed by process start as well as machine and process id, so a restarted worker no longer overwrites the day's earlier counts (12-24 lost its morning to two releases).
 Routes: none
+
+## 2026-12-26T21:10:00Z
+Per-address limit for server and evidence pages, counting only at 20 a minute (fly.toml PUBLIC_PAGE_LIMIT_PER_MIN); refuses nothing unless PUBLIC_PAGE_LIMIT_ENFORCE is set. Search engines exempt.
+Routes: /s/{id}, /evidence/{id}

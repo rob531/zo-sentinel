@@ -117,7 +117,25 @@ def test_badge_ids_and_mcp_names_are_bounded_and_cleaned():
     for i in range(T.MAX_MCP_KEYS + 10):
         c.record_mcp("client", f"c{i}")
     m = c.snapshot()["mcp"]
-    assert len(m) <= T.MAX_MCP_KEYS + 1 and m["client|other"] >= 10
+    assert sum(k.startswith("client|") for k in m) <= T.MAX_MCP_KEYS + 1 and m["client|other"] >= 10
+
+
+def test_outside_client_names_cannot_crowd_out_our_own_counters():
+    """r11-263: clientInfo names are the caller's; filling the cap with them must not push the
+    first src|/tool|/own| key of the day into "<kind>|other" (src|other is dropped by usage_summary)."""
+    c = T.TrafficCounter(flush_every=1e9, sink=lambda s: None)
+    for i in range(T.MAX_MCP_KEYS + 25):
+        c.record_mcp("client", f"prober-{i}")
+    c.record_mcp("tool", "search_servers"); c.record_mcp("src", "client"); c.record_mcp("own", "get_assessment")
+    m = c.snapshot()["mcp"]
+    assert m["src|client"] == 1 and m["tool|search_servers"] == 1 and m["own|get_assessment"] == 1
+    assert not any(k in m for k in ("src|other", "tool|other", "own|other"))
+    s = T.usage_summary([{"day": "2026-12-26", "mcp": m}])
+    assert s["mcp_tool_calls"] == 1 and s["mcp_tool_calls_by_source"]["client"] == 1
+    assert s["mcp_client_kinds"] == T.MAX_MCP_KEYS            # the cap itself still holds
+    for i in range(T.MAX_MCP_KEYS + 5):                        # and every kind stays bounded
+        c.record_mcp("tool", f"t{i}")
+    assert sum(k.startswith("tool|") for k in c.snapshot()["mcp"]) <= T.MAX_MCP_KEYS + 1
 
 
 def test_usage_summary_counts_distinct_across_workers_and_days():

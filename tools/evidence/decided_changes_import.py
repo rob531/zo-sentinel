@@ -67,6 +67,8 @@ def entry_from(row) -> tuple:
         if not isinstance(ev, dict):
             continue
         url, pinned, marker = ev.get("url"), ev.get("pinned"), ev.get("marker")
+        if isinstance(marker, str) and "\n" not in marker and "\r" not in marker:
+            marker = marker.strip()     # an indented source line: its trimmed text is still in the file
         if isinstance(url, str) and isinstance(pinned, str) and _SHA.match(pinned) \
                 and isinstance(marker, str) and 4 <= len(marker) <= 300 and marker == marker.strip() \
                 and "\n" not in marker and "\r" not in marker \

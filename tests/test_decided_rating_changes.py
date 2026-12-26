@@ -113,7 +113,7 @@ def test_a_table_that_is_not_live_publishes_nothing():
     {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT}]},
     {"evidence": []},
     {"evidence": [{"url": f"{URL}/blob/{COMMIT[:12]}/package.json", "pinned": COMMIT[:12], "marker": "-o /tmp/.sshd"}]},
-    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": " padded "}]},
+    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "  ab  "}]},          # too short once trimmed
     {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "two\nlines"}]},
 ])
 def test_rows_this_site_cannot_publish_are_left_out(over):
@@ -231,3 +231,11 @@ def test_two_listings_of_one_repository_share_one_row_unless_they_disagree():
     assert len(t) == 1 and any("second listing" in why for _, why in skipped)
     with pytest.raises(ValueError):
         I.build(table([lowered(**up), lowered(server_id="ffff000011112222")]))
+
+
+def test_an_indented_marker_line_is_carried_trimmed():
+    r = table_row()
+    r["evidence"][0]["marker"] = "    " + r["evidence"][0]["marker"] + "  "
+    decided, _, _, skipped = I.build(table([r]))
+    assert not skipped and len(decided) == 1
+    assert next(iter(decided.values()))["marker"] == r["evidence"][0]["marker"].strip()

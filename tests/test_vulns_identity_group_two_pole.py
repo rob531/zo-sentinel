@@ -105,3 +105,17 @@ def test_kill_switch_off_still_disabled(db, monkeypatch):
     monkeypatch.setattr(V, "kill_switch_on", lambda: False)
     r = V.server_vulns(db, "gl")
     assert r["status"] == "disabled" and r["vulns"] == []
+
+
+def test_canonical_gone_from_registry_keeps_requested_links(db):
+    db.query(Mo.McpServerRegistry).filter_by(server_id="gh").delete()
+    db.commit()
+    assert _ids(V.server_vulns(db, "gl")) == ["GHSA-B", "GHSA-S"]   # never fewer than its own links
+
+
+def test_none_confidence_loses_to_scored_match(db):
+    db.add(Mo.VulnLink(advisory_id="GHSA-A", server_id="gl", match_basis="repo_exact",
+                       match_value="repo:gl-none", match_confidence=None))
+    db.commit()
+    a = [v for v in V.server_vulns(db, "gl")["vulns"] if v["id"] == "GHSA-A"]
+    assert len(a) == 1 and a[0]["match_confidence"] == 1.0

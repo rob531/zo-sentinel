@@ -251,7 +251,12 @@ class TrafficCounter:
         key = f"{kind}|{clean}"
         with self._lock:
             finished = self._roll_day()
-            if key not in self._mcp and len(self._mcp) >= MAX_MCP_KEYS:
+            # The cap is per kind (r11-263). Client names come from the caller's clientInfo, so
+            # with one shared cap 60 outside names filled the row (prod 2026-12-26: 61 keys on
+            # both workers) and our own src|/tool|/own| counters fell into "<kind>|other", where
+            # usage_summary drops src|other from mcp_tool_calls_by_source.
+            if key not in self._mcp and sum(
+                    1 for k in self._mcp if k.startswith(kind + "|")) >= MAX_MCP_KEYS:
                 key = f"{kind}|other"
             self._mcp[key] += 1
         if finished:

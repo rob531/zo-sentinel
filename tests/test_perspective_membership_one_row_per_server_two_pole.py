@@ -69,3 +69,6 @@ def test_prefix_snapshot_alias_not_left(s):
     s.commit()
     d = PD.diff_perspective(s, p.id, queue_events=False)
     assert d["left"] == [] and d["entered"] == []
+    # a genuine departure (a non-alias server that left the view) is still reported
+    s.get(R, "plain").risk_tier = "LOW"; s.commit()
+    assert PD.diff_perspective(s, p.id, queue_events=False)["left"] == ["plain"]

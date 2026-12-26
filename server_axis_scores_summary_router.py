@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpServerRegistry, McpLlmAxisScore
 from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
@@ -36,6 +37,12 @@ class ServerAxisScoresSummary(BaseModel):
 
 @router.get("/servers/{server_id}/axis-scores-summary", response_model=ServerAxisScoresSummary)
 def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = canonical_of(db, server_id)
     # DB-direct (was an HTTP hop + f-string SQL to the :8772 write-service that isn't
     # running in prod -> 500, zo-sentinel #12368). Parameterized ORM, no injection.
     # A SUMMARY: the newest row per axis, the same pick as GET /axis-scores/summary/{id}

@@ -39,6 +39,21 @@ def current_membership(db: Session, perspective: Perspective,
     return query_membership(db, perspective.facet_filters or {}, model_version)
 
 
+def _aliases(db: Session, ids) -> set:
+    """The ids that are alias listings now. Empty when identity resolution is off."""
+    from app.identity import enabled
+    from app.models import ServerIdentity
+    ids = sorted(ids)
+    if not ids or not enabled():
+        return set()
+    out: set = set()
+    for i in range(0, len(ids), 5000):
+        out.update(db.execute(select(ServerIdentity.server_id).where(
+            ServerIdentity.server_id.in_(ids[i:i + 5000]),
+            ServerIdentity.canonical_server_id != ServerIdentity.server_id)).scalars())
+    return out
+
+
 def _uses_axis(perspective: Perspective) -> bool:
     return any(str(k).startswith("axis:") for k in (perspective.facet_filters or {}))
 
@@ -101,7 +116,10 @@ def diff_perspective(db: Session, perspective_id: str,
                               "live_count_current_model": live_now_count}
 
     entered = sorted(set(live) - set(old))
-    left = sorted(set(old) - set(live))
+    # r11-245: membership now counts servers, not listings. A snapshot taken before that
+    # (or before an identity sync made a listing an alias) still holds alias listings;
+    # they did not leave the view, they are the same server as its canonical.
+    left = sorted(set(old) - set(live) - _aliases(db, set(old) - set(live)))
     tier_changed: List[dict] = [
         {"server_id": sid, "old": old[sid], "new": live[sid]}
         for sid in sorted(set(live) & set(old)) if old[sid] != live[sid]]

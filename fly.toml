@@ -30,8 +30,9 @@ primary_region = "ewr" # Or your preferred region
   # Robin's standing yes 2026-12-24. Undo: remove this line and set tools/rescore/rating_change_gate.txt to 0.
   RATING_CHANGE_GATE = "1"
   # Versions table on listing pages, GET /versions/{id} and the `version` argument of the lookup
-  # tool (version_ratings.py). Robin said to switch it on, 2026-12-24. Off again: delete this
-  # line, or set it to "0", and deploy.
+  # tool (version_ratings.py). ON: Robin chose "Yes, switch it on" on the decision card,
+  # 2026-12-25. Off again: set this to "0" and remove the `version` property from get_assessment
+  # in app/mcp_endpoint.py (as PR 18897 did), then deploy.
   VERSION_RATINGS = "1"
   # Per-network limit on server pages (app/public_pages.py), COUNTING ONLY: it records how many
   # requests it would refuse (traffic "note.netlimit_would") and refuses nothing. It refuses only

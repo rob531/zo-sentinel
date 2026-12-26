@@ -71,7 +71,7 @@ def run() -> bool:
             )
         assert response.status_code == 200, response.text
         body = response.json()
-        assert body["server_id"] == 1, body
+        assert body["server_id"] == "1", body
         assert len(body["axes"]) == 2, body
         degraded = next(
             (
@@ -82,7 +82,7 @@ def run() -> bool:
             None,
         )
         assert degraded is not None, body
-        assert degraded["delta"] < 0, body
+        assert degraded["delta"] is None and degraded["direction"] == "model_changed", body
         return True
     finally:
         engine.dispose()

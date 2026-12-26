@@ -28,6 +28,26 @@ def _aware(ts: datetime) -> datetime:
     """Registry timestamps carry a time zone on Postgres and none on sqlite."""
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
+# The registry's first product-side observation (min(last_seen) on prod, measured
+# 2026-12-25: 2026-06-24T19:37:50Z), floored to the day. first_seen is copied from
+# the upstream source on ingest: a GitHub repo's created_at, an MCP-registry
+# publish date. A first_seen before this epoch is that upstream date, not the day
+# the server joined the backlog, so it cannot say how long the server has waited.
+# 3,694 never-scored rows carried one on 2026-12-25 (mcp_registry 3,688, github 6)
+# and, sorted oldest first, they filled pages 1..37 with 184..3085 days pending. Such a
+# row now reports days_pending=null (unknown); first_seen still passes through.
+REGISTRY_EPOCH = datetime(2026, 6, 24, tzinfo=timezone.utc)
+
+
+def _days_pending(first_seen: Optional[datetime], now: datetime) -> Optional[int]:
+    if first_seen is None:
+        return None
+    fs = _aware(first_seen)
+    if fs < REGISTRY_EPOCH:
+        return None
+    return (now - fs).days
+
+
 def get_never_scored_servers(db: Session, limit: int, offset: int = 0) -> List[ServerInfo]:
     """Servers present in registry but absent from scores, oldest first, one page at a time."""
     scored = select(McpLlmAxisScore.id).where(
@@ -42,7 +62,7 @@ def get_never_scored_servers(db: Session, limit: int, offset: int = 0) -> List[S
             name=r.name,
             first_seen=r.first_seen,
             registry_source=r.registry_source,
-            days_pending=(now - _aware(r.first_seen)).days if r.first_seen else None,
+            days_pending=_days_pending(r.first_seen, now),
         )
         for r in rows
     ]

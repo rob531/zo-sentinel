@@ -3,10 +3,17 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import shown_scores, tier_hidden
+from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
 
 router = APIRouter()
+
+
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
+
 
 def get_verdict_summary(server_id: str, session: Session = Depends(get_session)) -> Dict[str, Any]:
     # Fetch server registry data
@@ -16,6 +23,23 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
 
     # Fetch axis scores
     axis_scores = session.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()
+
+    # The SERVED row per axis, the same pick as GET /axis-scores/summary/{id} and
+    # /export/{id} (#18687): the operator serving allowlist first (POSTMORTEM_20261030),
+    # then the newest scored_at per axis (an undated row is oldest; id breaks ties). This
+    # used to loop over EVERY stored row into a dict, so whichever history row came last
+    # in table order won: on prod 2026-12-25, 69 of 225 sampled servers served an older
+    # model version's axes here, 15 with a different overall_risk label than the newest.
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        allowed = set(allowlist)
+        axis_scores = [s for s in axis_scores if s.model_version in allowed]
+    newest = {}
+    for s in axis_scores:
+        cur = newest.get(s.axis_name)
+        if cur is None or _recency(s) > _recency(cur):
+            newest[s.axis_name] = s
+    axis_scores = [newest[k] for k in sorted(newest)]
 
     # Prepare axes data
     axes = {}
@@ -38,10 +62,21 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     except Exception:
         unauth_access = None
 
+    # The tier, as the public page shows it. A held-back (agent-payments) server that is not
+    # hybrid-released has its labels hidden on /s/{id}, the MCP tool and every raw-score route
+    # (shown_scores above already drops its axes), but mcp_server_registry.risk_tier still holds
+    # its pre-recalibration tier: the registry sync leaves that column untouched for the pool. On
+    # prod 2026-12-25 this route served it raw: 1,230 hidden scored servers, 540 of them as HIGH
+    # or CRITICAL (6 of 6 sampled), while all 15 other per-server routes hid them. Withheld -> null
+    # (no tier), never the stale cache. Same for the registry confidence served as overall_risk
+    # (75 of the 1,230 carry one).
+    withheld = tier_hidden(session, server_id)
+
     # Prepare response
     response = {
-        "overall_risk": server_registry.confidence,
-        "risk_tier": server_registry.risk_tier,
+        "overall_risk": None if withheld else server_registry.confidence,
+        "risk_tier": None if withheld else server_registry.risk_tier,
+        "tier_withheld": withheld,
         "axes": axes,
         "unauth_access": unauth_access,
         "meta": {

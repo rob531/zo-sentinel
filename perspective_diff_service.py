@@ -13,13 +13,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import Perspective, PerspectiveEvent, PerspectiveSnapshot
-from perspective_query_api import query_membership
+from facet_enum_service import latest_global_model_version
+from perspective_query_api import _LATEST, query_membership
 from verdict_breakdown_api import Principal, get_principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["perspectives"])
@@ -29,20 +30,30 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def current_membership(db: Session, perspective: Perspective) -> Dict[str, str]:
+def current_membership(db: Session, perspective: Perspective,
+                       model_version=_LATEST) -> Dict[str, str]:
     """Live {server_id: risk_tier} for a perspective. v1.2: tuple-only SQL via
     query_membership -- the v1.1 path hydrated the FULL ORM result with
     page_size=1e9 AND computed facet counts, which made every trust-diff click
     a 10-20s stall (treewalk 2026-07-03)."""
-    return query_membership(db, perspective.facet_filters or {})
+    return query_membership(db, perspective.facet_filters or {}, model_version)
+
+
+def _uses_axis(perspective: Perspective) -> bool:
+    return any(str(k).startswith("axis:") for k in (perspective.facet_filters or {}))
 
 
 def snapshot_perspective(db: Session, perspective_id: str) -> PerspectiveSnapshot:
     p = db.get(Perspective, perspective_id)
     if p is None:
         raise ValueError("perspective not found")
-    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=_now(),
-                               membership=current_membership(db, p))
+    # r11-166: read the model, stamp, then compute membership pinned to that model, so
+    # diff_perspective's as_of=taken_at reconstruction returns the model actually used
+    # (a batch landing mid-snapshot can no longer mislabel the baseline).
+    mv = latest_global_model_version(db)
+    taken_at = _now()
+    snap = PerspectiveSnapshot(perspective_id=perspective_id, taken_at=taken_at,
+                               membership=current_membership(db, p, model_version=mv))
     db.add(snap)
     db.commit()
     db.refresh(snap)
@@ -73,6 +84,22 @@ def diff_perspective(db: Session, perspective_id: str,
                 "live_count": len(live)}
     old: Dict[str, str] = dict(prior.membership or {})
 
+    # r11-166 LIKE-WITH-LIKE. Axis facets resolve against ONE global model_version (the
+    # newest scored_at row anywhere), and that flips with whichever scoring batch wrote
+    # last (prod: v3.4 12-22, v3.0 12-23, v3.4 12-25). Diffing a snapshot taken under one
+    # model against live membership under the other queued ~230-260k entered/left events
+    # per cycle for servers that changed nothing. Compare under the model the snapshot was
+    # taken with; the caller re-baselines under the current model afterwards.
+    model_boundary = None
+    if _uses_axis(p) and prior.taken_at is not None:
+        mv_now = latest_global_model_version(db)
+        mv_prior = latest_global_model_version(db, as_of=prior.taken_at)
+        if mv_prior is not None and mv_prior != mv_now:
+            live_now_count = len(live)
+            live = current_membership(db, p, model_version=mv_prior)
+            model_boundary = {"prior_model": mv_prior, "current_model": mv_now,
+                              "live_count_current_model": live_now_count}
+
     entered = sorted(set(live) - set(old))
     left = sorted(set(old) - set(live))
     tier_changed: List[dict] = [
@@ -98,6 +125,7 @@ def diff_perspective(db: Session, perspective_id: str,
 
     return {"baseline": False, "entered": entered, "left": left,
             "tier_changed": tier_changed, "live_count": len(live),
+            "model_boundary": model_boundary,
             "snapshot_at": prior.taken_at.isoformat() if prior.taken_at else None}
 
 
@@ -112,18 +140,47 @@ def take_snapshot(perspective_id: str, db: Session = Depends(get_session),
             "members": len(snap.membership or {})}
 
 
+DIFF_SAMPLE_DEFAULT = 50   # what perspective_tree_view.html renders per list
+DIFF_SAMPLE_MAX = 1000
+_DIFF_LISTS = ("entered", "left", "tier_changed")
+
+
+def bound_diff(d: dict, sample: int) -> dict:
+    """r11-189: exact per-list counts plus the first `sample` items of each list.
+
+    The full lists can be tens of thousands of server ids (prod 2026-12-25: one
+    cycle queued 84,537 events for one perspective), and the only consumer, the
+    trust-diff panel, renders the counts and the first 50 of each. Counts stay
+    exact and the lists keep their sorted order; `truncated` says a list was cut."""
+    out = dict(d)
+    truncated = False
+    for k in _DIFF_LISTS:
+        full = d.get(k) or []
+        out[k + "_count"] = len(full)
+        if len(full) > sample:
+            truncated = True
+        out[k] = full[:sample]
+    out["sample"] = sample
+    out["truncated"] = truncated
+    return out
+
+
 @router.get("/perspectives/{perspective_id}/diff")
-def get_diff(perspective_id: str, db: Session = Depends(get_session),
+def get_diff(perspective_id: str,
+             sample: int = Query(DIFF_SAMPLE_DEFAULT, ge=0, le=DIFF_SAMPLE_MAX),
+             db: Session = Depends(get_session),
              principal: Principal = Depends(get_principal)) -> dict:
     """Read-only: a GET must NEVER write (council 2026-07-03 -- the v1.1 route
     queued PerspectiveEvent rows on every click: write amplification from
     public reads + unbounded table growth). Event queueing stays available to
     explicit callers (the living-perspectives cron calls diff_perspective
-    directly with queue_events=True)."""
+    directly with queue_events=True, unbounded). The response is bounded:
+    <list>_count is exact, <list> holds at most `sample` items (r11-189)."""
     try:
-        return diff_perspective(db, perspective_id, queue_events=False)
+        d = diff_perspective(db, perspective_id, queue_events=False)
     except ValueError:
         raise HTTPException(status_code=404, detail="Perspective not found")
+    return bound_diff(d, sample)
 
 
 @router.get("/perspectives/{perspective_id}/events")

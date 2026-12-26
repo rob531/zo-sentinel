@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from app.paging import MAX_OFFSET
 from pydantic import BaseModel
 from typing import List, Optional
@@ -10,11 +10,19 @@ from sqlalchemy.orm import Session
 
 router = APIRouter()
 
+# A server's whole score history is read, then paged by pass. Prod 2026-12-25: max 28 rows
+# per server (p99 21). The cap only bounds a pathological server; it is not a page size.
+MAX_HISTORY_ROWS = 5000
+
 AXES = ("overall_risk", "auth_strength", "capability_breadth", "data_sensitivity",
         "network_egress", "maintainer_trust", "exploit_surface")
 
 
 class AxisSnapshot(BaseModel):
+    # When the scoring pass ran, and which model(s) wrote it. Without these a reader saw
+    # three undated snapshots from three different models as one score moving (r11-181).
+    scored_at: Optional[datetime] = None
+    model_versions: List[str] = []
     # An axis a scoring pass did not emit is None, not a 500.
     overall_risk: Optional[dict] = None
     auth_strength: Optional[dict] = None
@@ -46,16 +54,29 @@ def get_scoring_timeline(
         q = q.filter(McpLlmAxisScore.scored_at >= start_date)
     if end_date:
         q = q.filter(McpLlmAxisScore.scored_at <= end_date)
-    rows = (q.order_by(McpLlmAxisScore.scored_at.desc())
-             .limit(limit).offset(offset).all())
+    # id (the PK) breaks scored_at ties: one batch stamps all 7 axes with one
+    # scored_at, so without it offset pages over a server's rows were not stable (r11-147).
+    rows = (q.order_by(McpLlmAxisScore.scored_at.desc(), McpLlmAxisScore.id.desc())
+             .limit(MAX_HISTORY_ROWS).all())
 
+    # limit/offset count SNAPSHOTS (one scoring pass = one scored_at), not rows. They used
+    # to go to SQL as a row LIMIT: one pass writes 7 rows, so the default limit=10 cut the
+    # second pass to 3 axes and served overall_risk as None, i.e. "not emitted" (r11-181).
+    # A server's history is a few passes, so its rows are read whole and paged here, after
+    # shown_scores, so a pass the held-back filter hides never takes a page slot.
     snapshots: dict = {}
     for r in shown_scores(db, rows):
-        key = r.scored_at.isoformat() if r.scored_at else None
-        if r.axis_name in AXES:
-            snapshots.setdefault(key, {})[r.axis_name] = {"p_top": r.p_top, "label": r.label}
+        if r.axis_name not in AXES:
+            continue
+        snap = snapshots.setdefault(r.scored_at, {"scored_at": r.scored_at, "model_versions": set()})
+        snap[r.axis_name] = {"p_top": r.p_top, "label": r.label}
+        if r.model_version:
+            snap["model_versions"].add(r.model_version)
 
-    return {"snapshots": [AxisSnapshot(**snap) for snap in snapshots.values()]}
+    page = list(snapshots.values())[offset:offset + limit]
+    for snap in page:
+        snap["model_versions"] = sorted(snap["model_versions"])
+    return {"snapshots": [AxisSnapshot(**snap) for snap in page]}
 
 
 if __name__ == "__main__":
@@ -95,7 +116,13 @@ if __name__ == "__main__":
     assert r.status_code == 200, r.text
     snaps = r.json()["snapshots"]
     assert len(snaps) == 3, snaps
-    assert all(set(k for k, v in sn.items() if v) == set(AXES) for sn in snaps), snaps
+    assert all(set(k for k in AXES if sn[k]) == set(AXES) for sn in snaps), snaps
+    assert [sn["model_versions"] for sn in snaps] == [["v3"], ["v2"], ["v1"]], snaps
+    assert snaps[0]["scored_at"].startswith("2023-01-03"), snaps
+    # limit counts passes: the default (10) returns all 3 whole, limit=1 one whole pass.
+    assert [sum(1 for k in AXES if sn[k]) for sn in c.get("/servers/test-server-1/scoring-timeline").json()["snapshots"]] == [7, 7, 7]
+    one = c.get("/servers/test-server-1/scoring-timeline?limit=1&offset=1").json()["snapshots"]
+    assert len(one) == 1 and one[0]["model_versions"] == ["v2"], one
     r = c.get("/servers/nobody/scoring-timeline")
     assert r.status_code == 200 and r.json()["snapshots"] == []
     print("PASS")

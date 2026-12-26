@@ -1,3 +1,15 @@
+"""GET /risk_tier_summary: servers per registry risk tier (public, unauthenticated).
+
+r11-172 (2026-12-25): this summary counted one row per directory LISTING, while its own
+docstring (and every per-server surface: /mcp get_assessment, /s/{id}, the sitemap,
+/servers/ranked-by-risk) counts a SERVER, resolving an alias listing to its canonical
+server (app/identity.py). On prod the tiers summed to 692,446 for 604,805 servers:
+87,641 alias listings, 2,308 of the 22,994 CRITICAL. Each tier now subtracts its alias
+listings, from the SAME off-request (tier, source) matrix /report/risk-tiers-by-source
+already reads (r11-167, PR#18844), so the two public reports agree and no new query
+runs on the request path. When the alias counts are not known (IDENTITY_RESOLVE=0, table
+missing, cache cold) the summary fails open to per-listing, the behaviour before.
+"""
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -8,11 +20,26 @@ from typing import Dict
 
 router = APIRouter()
 
+
+def _alias_by_tier() -> Dict[object, int]:
+    """{raw tier: alias listings} summed over sources, {} when not known (fail open)."""
+    try:
+        from risk_tier_by_source_report_api import _alias_matrix
+        matrix = _alias_matrix()
+    except Exception:  # noqa: BLE001 -- a count is display only; never fail the summary
+        return {}
+    by_tier: Dict[object, int] = {}
+    for (tier, _src), n in matrix.items():
+        by_tier[tier] = by_tier.get(tier, 0) + int(n)
+    return by_tier
+
+
 def get_risk_tier_summary(db: Session) -> Dict[str, int]:
     """
     Aggregates risk tier counts across all MCP servers by grouping by risk_tier
     and counting servers in each tier. risk_tier is a column of the server
-    registry, so the count is per registered server.
+    registry; alias listings of one server are subtracted so a server counts once,
+    under its canonical listing's tier.
     """
     arm_statement_timeout(db)
     try:
@@ -20,10 +47,15 @@ def get_risk_tier_summary(db: Session) -> Dict[str, int]:
             McpServerRegistry.risk_tier).all()
     except Exception as exc:
         raise timeout_as_503(exc)
+    aliases = _alias_by_tier()
     summary: Dict[str, int] = {}
     for tier, count in rows:
+        # A cached alias count can trail the live count by up to the cache ttl: clamp.
+        n = max(0, int(count) - int(aliases.get(tier, 0)))
+        if n == 0:
+            continue
         key = tier or "unassessed"
-        summary[key] = summary.get(key, 0) + count
+        summary[key] = summary.get(key, 0) + n
     return summary
 
 @router.get("/risk_tier_summary", response_model=Dict[str, int])

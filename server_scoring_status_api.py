@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.read_surface_guard import arm_statement_timeout, timeout_as_503
 
@@ -111,7 +111,7 @@ def get_scoring_status(
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = canonical_of(session, server_id)
+    server_id = pool_safe_canonical(session, server_id)
     status = get_server_scoring_status(server_id, session)
     return {"status": status}
 

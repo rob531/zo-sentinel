@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 import served_tier
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.rating_view import shown_scores, stored_unrated
 from verdict_breakdown_api import _latest_model_version
 
@@ -57,7 +57,7 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
     # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
     # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
     requested_id = server_id
-    canon = canonical_of(db, server_id)
+    canon = pool_safe_canonical(db, server_id)
     if canon != server_id:
         canon_row = db.get(McpServerRegistry, canon)
         if canon_row is not None:

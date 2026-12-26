@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import shown_scores
 from clerk_m2m_auth import Principal, get_principal
@@ -44,7 +44,7 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = canonical_of(db, server_id)
+    server_id = pool_safe_canonical(db, server_id)
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()

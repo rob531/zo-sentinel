@@ -149,7 +149,7 @@ def test_allowlist_is_one_checked_in_setting_env_overrides(tmp_path, monkeypatch
     assert B._allowlist_from_file(tmp_path / "missing.txt") is None
     monkeypatch.delenv("SERVING_FULL_MODEL_ALLOWLIST", raising=False)
     assert B._allowlist() == B._allowlist_from_file()
-    assert B._allowlist() and "v6c_x402_hybrid" not in B._allowlist()
+    assert {"v3.0_40974559", "v3.4_4971edc314ed", "v5_lifecycle_20261024", "v6c_x402_hybrid"} == set(B._allowlist())
     monkeypatch.setenv("SERVING_FULL_MODEL_ALLOWLIST", "v9_z")
     assert B._allowlist() == ["v9_z"]
 

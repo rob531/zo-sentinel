@@ -102,12 +102,12 @@ def test_released_pool_alias_keeps_canonical(db):
 
 
 def test_ask_citation_tier_matches_page(db):
-    tiers = {c.server_id: c.risk_tier for c in ask_answer_api.ask(db, "weather forecasts", k=5).citations}
-    assert tiers, "no citations"
-    if ALIAS in tiers:
-        assert tiers[ALIAS] == "CRITICAL", tiers
-    if POOL_ALIAS in tiers:
-        assert tiers[POOL_ALIAS] is None, tiers
+    tiers = {c.server_id: c.risk_tier
+             for c in ask_answer_api.ask(db, "weather alias_glama", k=5).citations}
+    assert tiers.get(ALIAS) == "CRITICAL", tiers
+    tiers = {c.server_id: c.risk_tier
+             for c in ask_answer_api.ask(db, "weather pool_npm", k=5).citations}
+    assert POOL_ALIAS in tiers and tiers[POOL_ALIAS] is None, tiers
     assert ask_answer_api._cited_tier(db, ALIAS) == "CRITICAL"
     assert ask_answer_api._cited_tier(db, POOL_ALIAS) is None
     assert ask_answer_api._cited_tier(db, OTHER) == "HIGH"

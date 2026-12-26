@@ -5,6 +5,7 @@ from datetime import datetime
 import base64
 import json
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpLlmAxisScore
 from app.rating_view import shown_scores
 from sqlalchemy import func, and_, or_, desc
@@ -275,6 +276,12 @@ def get_server_axis_scores(
     server_id: str,
     db: Session = Depends(get_session)
 ):
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = canonical_of(db, server_id)
     results = shown_scores(db, _get_axis_scores(db, server_id=server_id, limit=200))
 
     rows = []
@@ -305,6 +312,12 @@ def get_server_axis_summary(
     server_id: str,
     db: Session = Depends(get_session)
 ):
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = canonical_of(db, server_id)
     # Latest row per axis. Was `GROUP BY axis_name` while selecting non-grouped,
     # non-aggregated columns -- invalid in Postgres (500; sqlite tolerated it, which
     # is why it passed the self-test). Use a row_number() window (newest scored_at per

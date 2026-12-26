@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import shown_scores
 from clerk_m2m_auth import Principal, get_principal
@@ -38,6 +39,12 @@ def _recency(r):
 
 
 def _render_server_csv(db: Session, server_id: str, include_headers: bool = True) -> Response:
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = canonical_of(db, server_id)
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()

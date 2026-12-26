@@ -52,7 +52,7 @@ log = logging.getLogger("traffic")
 FLUSH_EVERY_SECS = 300.0
 MAX_REF_HOSTS = 50
 MAX_BADGE_IDS = 500
-MAX_MCP_KEYS = 60
+MAX_MCP_KEYS = 60  # per kind (client|, tool|, own|, src|), not per row (r11-263)
 _CAMO_RE = re.compile(r"github-camo", re.I)
 _CLIENT_NAME_RE = re.compile(r"[^A-Za-z0-9._ /@-]+")
 

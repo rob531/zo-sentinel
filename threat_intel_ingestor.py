@@ -19,7 +19,42 @@ POLL_SECS = 3600
 LOG_FILE = f'/home/workspace/zo_sentinel/logs/{SERVICE_NAME}.log'
 
 OSV_API_BASE = 'https://api.osv.dev/v1'
-OSV_ECOSYSTEMS = ['npm', 'PyPI', 'Go', 'NuGet', 'Maven', 'RubyGems', 'Pub', 'CocoaPods']
+# Ecosystem names must be OSV's own, spelled exactly as in
+# https://osv-vulnerabilities.storage.googleapis.com/ecosystems.txt .
+# 'CocoaPods' is not one of them: every such query came back HTTP 400
+# "invalid ecosystem" (500 wasted requests per hourly cycle, and the only
+# source of the 400s). OSV files Swift and CocoaPods advisories under
+# 'SwiftURL', keyed by repository path (github.com/owner/repo) rather than by
+# a bare package name, so it is queried separately in process_osv_vulns().
+OSV_ECOSYSTEMS = ['npm', 'PyPI', 'Go', 'NuGet', 'Maven', 'RubyGems', 'Pub']
+OSV_REPO_ECOSYSTEMS = ['SwiftURL']
+# Common spellings -> OSV's name. Unknown names pass through unchanged and are
+# switched off for the rest of the process the first time OSV rejects them.
+OSV_ECOSYSTEM_ALIASES = {
+    'npm': 'npm', 'pypi': 'PyPI', 'pip': 'PyPI', 'python': 'PyPI',
+    'go': 'Go', 'golang': 'Go', 'nuget': 'NuGet', 'maven': 'Maven',
+    'rubygems': 'RubyGems', 'gem': 'RubyGems', 'pub': 'Pub', 'dart': 'Pub',
+    'cocoapods': 'SwiftURL', 'swift': 'SwiftURL', 'swifturl': 'SwiftURL',
+    'cargo': 'crates.io', 'crates': 'crates.io', 'crates.io': 'crates.io',
+    'composer': 'Packagist', 'packagist': 'Packagist', 'hex': 'Hex',
+}
+_OSV_REJECTED_ECOSYSTEMS = set()
+
+def osv_ecosystem(name):
+    """OSV's spelling of an ecosystem name."""
+    return OSV_ECOSYSTEM_ALIASES.get(str(name).strip().lower(), str(name).strip())
+
+def github_repo_path(url):
+    """'github.com/owner/repo' for a GitHub URL, else None (the SwiftURL key)."""
+    if not isinstance(url, str):
+        return None
+    m = re.search(r'github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)', url)
+    if not m:
+        return None
+    repo = m.group(2)
+    if repo.endswith('.git'):
+        repo = repo[:-4]
+    return f'github.com/{m.group(1)}/{repo}' if repo else None
 SEVERITY_KEYWORDS = {
     'critical': ['rce', 'remote code execution', 'privilege escalation', '0day', 'zero-day', 'unauthenticated', 'critical', 'severe', 'data breach', 'supply chain attack'],
     'high': ['sql injection', 'xss', 'cross-site scripting', 'path traversal', 'authentication bypass', 'deserialization', 'xxe', 'ssrf', 'command injection', 'buffer overflow'],
@@ -121,8 +156,11 @@ def signal_handler(signum, frame):
     remove_pid_file()
     sys.exit(0)
 
-def threat_already_recorded(server_id, threat_type, evidence_fragment=None):
+def threat_already_recorded(server_id, threat_type, evidence_fragment=None, source=None):
     """True if (server_id, threat_type) already has a row, or if we cannot tell.
+
+    `source` narrows the check to one writer's rows, matching the table's
+    UNIQUE (server_id, threat_type, source) key (2026-12-25).
 
     FU (2026-12-05): the OSV caller passed evidence_fragment 'osv:<id>' while the
     row it writes carries evidence 'OSV:<id> | ...'. LIKE is case-sensitive, so
@@ -137,6 +175,8 @@ def threat_already_recorded(server_id, threat_type, evidence_fragment=None):
     sql = (f"SELECT 1 FROM mcp_threat_associations "
            f"WHERE server_id = '{sanitize_for_sql(server_id)}' "
            f"AND threat_type = '{sanitize_for_sql(threat_type)}'")
+    if source:
+        sql += f" AND source = '{sanitize_for_sql(source)}'"
     if evidence_fragment:
         frag = sanitize_for_sql(str(evidence_fragment)[:50].lower())
         sql += f" AND LOWER(evidence) LIKE '%{frag}%'"
@@ -189,7 +229,7 @@ def create_tables():
             threat_type VARCHAR NOT NULL,
             severity VARCHAR,
             evidence TEXT,
-            source VARCHAR,
+            source VARCHAR NOT NULL DEFAULT 'unknown',
             reported_at TIMESTAMPTZ DEFAULT now(),
             UNIQUE (server_id, threat_type, source)
         )
@@ -286,11 +326,21 @@ def query_osv(ecosystem, package):
     # upstream would raise, so recognise them explicitly and log the honest
     # reason rather than swallowing it in the generic catch below. Returning []
     # means "no vulns learned this cycle" -- scoring/verdicts are unaffected.
+    ecosystem = osv_ecosystem(ecosystem)
+    if ecosystem in _OSV_REJECTED_ECOSYSTEMS:
+        return []
     try:
         payload = {'package': {'name': package, 'ecosystem': ecosystem}, 'version': ''}
         r = requests.post(f'{OSV_API_BASE}/query', json=payload, timeout=15)
         if r.status_code == 200:
             return r.json().get('vulns', [])
+        if r.status_code == 400 and 'invalid ecosystem' in r.text.lower():
+            # A name OSV does not know fails for every package. Say so once and
+            # stop asking, rather than once per server per cycle.
+            _OSV_REJECTED_ECOSYSTEMS.add(ecosystem)
+            log(f'OSV does not know ecosystem {ecosystem!r} (HTTP 400): '
+                f'not querying it again until restart. Fix OSV_ECOSYSTEMS.')
+            return []
         if r.status_code in (402, 429):
             log(f'OSV upstream exhausted/limited (HTTP {r.status_code}) for '
                 f'{ecosystem}/{package} -- DEGRADING this cycle (additive, not '
@@ -387,7 +437,12 @@ def process_osv_vulns():
         if not package:
             continue
         
-        for ecosystem in OSV_ECOSYSTEMS:
+        lookups = [(ecosystem, package) for ecosystem in OSV_ECOSYSTEMS]
+        repo_path = github_repo_path(url)
+        if repo_path:
+            lookups += [(ecosystem, repo_path) for ecosystem in OSV_REPO_ECOSYSTEMS]
+        
+        for ecosystem, package in lookups:
             
             vulns = query_osv(ecosystem, package)
             
@@ -399,7 +454,7 @@ def process_osv_vulns():
                 if not is_relevant_to_mcp(summary):
                     continue
                 
-                if threat_already_recorded(server_id, f'osv:{vuln_id}'):
+                if threat_already_recorded(server_id, f'osv:{vuln_id}', source='osv'):
                     continue
                 
                 # Default to the keyword severity this module already computes,

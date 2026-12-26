@@ -335,3 +335,54 @@ def test_the_founding_case_is_bound_to_the_live_min_cohort(monkeypatch):
     m = _load()
     monkeypatch.setattr(m, "MIN_COHORT", 50)
     assert _load_shadow().retrospect(m) == []
+
+
+# --------------------------------------------------------------------------
+# CAPPED page -- 2026-12-26: 1000 fetched of 2015 open, verdict printed "OK"
+# --------------------------------------------------------------------------
+def _capped(snap, population=2015):
+    return dict(snap, capped=True, open_population=population)
+
+
+def test_a_capped_census_with_no_alarm_is_unknown_not_ok():
+    m = _load()
+    snap = _capped(_snap(_lane(depth=36, checked=36, valid=36, validity=1.0,
+                               opened_24h=4, merged_24h=4, undrained_for=1.0)))
+    assert m.alarms(snap, None) == []
+    assert m.verdict(snap, []) == "UNKNOWN"
+    assert m.EXIT[m.verdict(snap, [])] == 3
+
+
+def test_an_uncapped_census_with_no_alarm_is_still_ok():
+    m = _load()
+    snap = _snap(_lane(depth=36, checked=36, valid=36, validity=1.0))
+    assert m.verdict(snap, []) == "OK"
+    assert m.verdict(dict(snap, capped=False), []) == "OK"
+
+
+def test_a_real_alarm_outranks_the_cap():
+    m = _load()
+    snap = _capped(_snap(_lane(depth=10, checked=10, valid=1, validity=0.1)))
+    a = m.alarms(snap, None)
+    assert [x["kind"] for x in a] == ["VALIDITY_COLLAPSE"]
+    assert m.verdict(snap, a) == "ALARM"
+
+
+def test_diverging_is_not_read_off_a_capped_page():
+    """At the cap the total is pinned; a lane 'growing' inside it is reshuffle."""
+    m = _load()
+    grow = _lane(depth=20, opened_24h=10, merged_24h=1)
+    prev = _snap(_lane(depth=10))
+    assert [x["kind"] for x in m.alarms(_snap(grow), prev)] == ["DIVERGING"]
+    assert m.alarms(_capped(_snap(grow)), prev) == []
+    assert m.alarms(_snap(grow), _capped(prev)) == []
+
+
+def test_render_names_the_cap_and_the_population():
+    m = _load()
+    snap = _capped(dict(_snap(_lane(depth=973)), open_total=1000))
+    out = m.render(snap, _snap(_lane(depth=961)), [])
+    assert "1000 fetched of 2015 open -- CAPPED" in out
+    assert "(+12)" not in out
+    assert out.rstrip().endswith("verdict: UNKNOWN  (0 alarm(s) across 1 lane(s))")
+    assert "of UNKNOWN open" in m.render(_capped(snap, None), None, [])

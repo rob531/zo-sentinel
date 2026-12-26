@@ -215,6 +215,12 @@ def collect(validate: bool = True, merged_sample: int = 200) -> dict:
         print(f"WARNING: open-PR query returned {len(open_prs)} rows against "
               f"--limit {_OPEN_LIMIT}: this is a CAP, not a count. Queue depth "
               f"below is a FLOOR, not the population.", file=sys.stderr)
+    # A capped page is not the queue. Ask GitHub for the population (one search
+    # call, no file payloads) so the table can say how much it did NOT see, and
+    # mark the snapshot so no depth-derived verdict is read off a truncated set.
+    # Measured 2026-12-26: 1000 fetched of 2015 open, verdict printed "OK".
+    capped = len(open_prs) >= _OPEN_LIMIT
+    population = _open_population() if capped else len(open_prs)
     merged = _gh_json("pr", "list", "-R", REPO, "--state", "merged", "--limit",
                       str(merged_sample), "--json",
                       "number,title,mergedAt,labels,files")
@@ -273,7 +279,33 @@ def collect(validate: bool = True, merged_sample: int = 200) -> dict:
         out.append(ln)
 
     return {"at": now.isoformat(), "repo": REPO, "validated": validate,
-            "open_total": len(open_prs), "lanes": out}
+            "open_total": len(open_prs), "capped": capped,
+            "open_population": population, "lanes": out}
+
+
+def _open_population():
+    """True open-PR count from the search API, or None when it cannot be read.
+    None stays None: an unreadable population is UNKNOWN, never the page size."""
+    r = subprocess.run(["gh", "api", "-X", "GET", "search/issues", "-f",
+                        "q=repo:%s is:pr is:open" % REPO, "--jq", ".total_count"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace")
+    try:
+        return int((r.stdout or "").strip()) if r.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def verdict(snap: dict, alarm_list: list) -> str:
+    """ALARM beats everything; otherwise a capped census is UNKNOWN, not OK.
+    Depth is this tool's whole subject, and at the cap it is a floor: the
+    DIVERGING check cannot be evaluated, so silence there is not a clean bill."""
+    if alarm_list:
+        return "ALARM"
+    return "UNKNOWN" if snap.get("capped") else "OK"
+
+
+EXIT = {"OK": 0, "ALARM": 1, "UNKNOWN": 3}
 
 
 # --------------------------------------------------------------------------
@@ -341,7 +373,11 @@ def alarms(snap: dict, prev: dict | None) -> list[dict]:
         #    `was.get("depth", 0)` made every lane look like growth-from-zero on the
         #    first census, fabricating a trend out of a missing baseline. Same defect
         #    the ratchet's trend log avoids by writing empty deltas on its first row.
+        #    Both depths must be COUNTS: at the page cap the total is pinned, so a
+        #    lane's depth moves only by reshuffling within the page -- a trend
+        #    read off that is fabricated, the same defect as a missing baseline.
         if "depth" in was and ln["depth"] >= MIN_COHORT \
+                and not snap.get("capped") and not (prev or {}).get("capped") \
                 and ln["opened_24h"] >= DIVERGENCE_RATIO * max(ln["merged_24h"], 1) \
                 and ln["depth"] > was["depth"]:
             out.append({
@@ -452,15 +488,22 @@ def render(snap: dict, prev: dict | None, alarm_list: list,
            suppressed: list | None = None, declared: dict | None = None,
            halts: list | None = None) -> str:
     prev_lanes = {l["name"]: l for l in (prev or {}).get("lanes", [])}
-    lines = ["", "QUEUE CENSUS  %s  (%s, %d open)"
-             % (snap["at"][:16].replace("T", " "), snap["repo"], snap["open_total"]), ""]
+    if snap.get("capped"):
+        pop = snap.get("open_population")
+        head = "%d fetched of %s open -- CAPPED: depths are FLOORS, DIVERGING not evaluated" % (
+            snap["open_total"], "UNKNOWN" if pop is None else pop)
+    else:
+        head = "%d open" % snap["open_total"]
+    lines = ["", "QUEUE CENSUS  %s  (%s, %s)"
+             % (snap["at"][:16].replace("T", " "), snap["repo"], head), ""]
     lines.append("  %-18s %6s %8s %8s %9s %8s %10s"
                  % ("lane", "depth", "open/24h", "mrg/24h", "validity", "silent", "undrained"))
     lines.append("  " + "-" * 76)
     for ln in snap["lanes"]:
         was = prev_lanes.get(ln["name"], {})
         d = ln["depth"]
-        delta = "" if "depth" not in was else (
+        delta = "" if "depth" not in was or snap.get("capped") or was.get("capped") \
+            else (
             " (%+d)" % (d - was["depth"]) if d != was["depth"] else " ( =)")
         v = "-" if ln["validity"] is None else "%.0f%% %d/%d" % (
             100 * ln["validity"], ln["valid"], ln["checked"])
@@ -501,7 +544,7 @@ def render(snap: dict, prev: dict | None, alarm_list: list,
     if halts:
         lines.append("")
     lines.append("verdict: %s  (%d alarm(s) across %d lane(s))"
-                 % ("ALARM" if alarm_list else "OK", len(alarm_list), len(snap["lanes"])))
+                 % (verdict(snap, alarm_list), len(alarm_list), len(snap["lanes"])))
     return "\n".join(lines)
 
 
@@ -529,10 +572,10 @@ def main(argv=None) -> int:
         print(json.dumps(dict(snap, alarms=alarm_list,
                               suppressed=suppressed, halts=halts), indent=1))
     elif args.quiet:
-        print("verdict: %s (%d alarm)" % ("ALARM" if alarm_list else "OK", len(alarm_list)))
+        print("verdict: %s (%d alarm)" % (verdict(snap, alarm_list), len(alarm_list)))
     else:
         print(render(snap, prev, alarm_list, suppressed, declared, halts))
-    return 1 if alarm_list else 0
+    return EXIT[verdict(snap, alarm_list)]
 
 
 if __name__ == "__main__":

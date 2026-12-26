@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, Optional
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpServerRegistry, McpLlmAxisScore
 from app.rating_view import shown_scores
 from unauth_access import resolve_unauth_access
@@ -77,6 +78,17 @@ def read_server_risk_axes(
     # Verify server exists in registry
     if not db_session.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first():
         raise HTTPException(status_code=404, detail="Server not found")
+    # An alias listing (server_identity: the same server listed by another directory) answers
+    # with its canonical's one assessment, as /s/{alias} (301), the badge and the MCP
+    # get_assessment tool already do (app/identity.py). On prod 2026-12-26 these per-server JSON
+    # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
+    # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
+    # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
+    # (Shape pinned by test_risk_axes_newest_per_axis: no id field is added here.)
+    canon = canonical_of(db_session, server_id)
+    if canon != server_id and db_session.query(McpServerRegistry).filter(
+            McpServerRegistry.server_id == canon).first() is not None:
+        server_id = canon
 
     result = get_server_risk_axes(db_session, server_id, version)
     # additive, fail-open: resolve_unauth_access returns None if the feature is off,

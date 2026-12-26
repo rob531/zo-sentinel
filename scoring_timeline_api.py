@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpLlmAxisScore
 from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
@@ -46,6 +47,12 @@ def get_scoring_timeline(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_session),
 ):
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = canonical_of(db, server_id)
     # GR-29 (2026-11-27): DB-direct. This used to POST its SQL to the factory
     # write_service on 127.0.0.1:8772, which is not in the Fly image, so on Fly the
     # route could only answer 500 (Errno 111). Same rows, parameterized ORM.

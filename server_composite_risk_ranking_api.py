@@ -77,27 +77,57 @@ def _page_without_pool(session, base, order, limit, offset, n):
         m *= 4
 
 
-def _compute_pool_count():
+def _compute_pool_counts() -> dict:
+    """Held-back pool rows by identity class, in ONE off-request read (one ~3 s pool scan).
+
+    {"canonical": canonical pool rows, "alias_by_tier": {raw registry tier: pool ALIAS rows}}.
+    r11-215 (2026-12-26): the tier-filtered list excludes the pool in SQL, so its alias
+    listings are already out of `listings`; _alias_count(tier) counts ALL alias listings of
+    the tier, pool ones included, so without the pool-alias term they were subtracted twice
+    (prod: CRITICAL total 20,149 for 20,267 served rows, 118 = pool CRITICAL aliases)."""
     from sqlalchemy import text as _text
     from app.db import SessionLocal
-    from app.identity import not_alias_sql
-    from server_registry_search_api import _pool_sql
     with SessionLocal() as db:
         if db.bind is not None and db.bind.dialect.name == "postgresql":
             db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
-        return int(db.query(McpServerRegistry).filter(
-            _pool_sql(), _text(not_alias_sql("mcp_server_registry.server_id"))).count())
+        return pool_counts_from(db)
 
 
-_POOL_COUNT = BackgroundValue(_compute_pool_count, ttl=600.0, err_ttl=60.0,
-                              first_wait=1.5, name="ranked_by_risk_pool_count")
+def pool_counts_from(db) -> dict:
+    """The _compute_pool_counts read on an open session (tests run it on their own DB)."""
+    from sqlalchemy import text as _text
+    from app.identity import not_alias_sql
+    from server_registry_search_api import _pool_sql
+    canon = case((_text(not_alias_sql("mcp_server_registry.server_id")), 1), else_=0)
+    rows = (db.query(McpServerRegistry.risk_tier, canon.label("canon"), func.count())
+            .filter(_pool_sql()).group_by(McpServerRegistry.risk_tier, canon).all())
+    out = {"canonical": 0, "alias_by_tier": {}}
+    for tier, is_canon, n in rows:
+        if int(is_canon):
+            out["canonical"] += int(n)
+        else:
+            out["alias_by_tier"][tier] = out["alias_by_tier"].get(tier, 0) + int(n)
+    return out
+
+
+_POOL_COUNTS = BackgroundValue(_compute_pool_counts, ttl=600.0, err_ttl=60.0,
+                               first_wait=1.5, name="ranked_by_risk_pool_count")
 
 
 def _pool_count() -> int:
     """Canonical pool rows left out of the unfiltered list, or 0 when not known yet (fail open:
     `total` is display only, the same rule as _alias_count)."""
     try:
-        return int(_POOL_COUNT.get() or 0)
+        return int((_POOL_COUNTS.get() or {}).get("canonical", 0))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _pool_alias_count(risk_tier: str) -> int:
+    """Pool ALIAS listings of `risk_tier` (already excluded in SQL from the filtered list, but
+    counted by _alias_count), or 0 when not known yet (fail open, the pre-r11-215 total)."""
+    try:
+        return int(((_POOL_COUNTS.get() or {}).get("alias_by_tier") or {}).get(risk_tier, 0))
     except Exception:  # noqa: BLE001
         return 0
 
@@ -178,7 +208,11 @@ def get_servers_ranked_by_risk(
     try:
         with session.begin_nested():
             servers = page(query.filter(text(not_alias_sql("mcp_server_registry.server_id"))))
-        total = max(0, listings - _alias_count(risk_tier) - (0 if risk_tier else _pool_count()))
+        if risk_tier:  # pool rows (aliases too) are out of `listings`: subtract non-pool aliases only
+            # clamped: an unknown alias count (0, fail open) never ADDS the pool term back
+            total = max(0, listings - max(0, _alias_count(risk_tier) - _pool_alias_count(risk_tier)))
+        else:
+            total = max(0, listings - _alias_count(None) - _pool_count())
     except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
         if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
             raise  # timed out: the unfiltered scan is as heavy, so do not run it twice (sitemap precedent)

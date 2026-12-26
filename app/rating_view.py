@@ -37,12 +37,14 @@ def confirmed_fault(db, server_id: str) -> bool:
     """An exact package or repository match to a CRITICAL advisory. Reads False on any error."""
     from sqlalchemy import select
 
+    from .identity import identity_ids
     from .models import VulnAdvisory, VulnLink
+    ids = identity_ids(db, server_id)   # links are per listing; the fault is the server's
     try:
         with db.begin_nested():
             return db.execute(select(VulnLink.id).join(
                 VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
-                VulnLink.server_id == server_id, VulnLink.match_confidence >= 1.0,
+                VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
                 VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)

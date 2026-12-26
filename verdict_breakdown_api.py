@@ -493,6 +493,9 @@ def _hit(db: Session, r, reveal: bool = True) -> dict:
 # r11-267: most LIMIT=limit chunks one risk-filtered page reads to fill itself (each chunk is its
 # own statement under the read budget; the first is the unchanged pre-r11-267 query).
 FILTERED_MAX_CHUNKS = 4
+# ... and stops reading further chunks once this much wall time is spent (the 2-worker pool must
+# not be pinned for several statement budgets by one request; the cursor resumes the rest).
+FILTERED_BUDGET_S = 6.0
 
 
 @router.get("/servers")
@@ -565,6 +568,7 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     try:
         hits, consumed, last, more = [], 0, (after or None), False
         first = True
+        t0 = time.monotonic()
         for _ in range(FILTERED_MAX_CHUNKS if filtered else 1):
             q_ = stmt if last is None else stmt.where(McpServerRegistry.server_id > last)
             # PK-ordered early termination: avoids sorting 80k+ matching rows in memory.
@@ -584,6 +588,8 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                         break
             if len(hits) == limit or not more:
                 break
+            if time.monotonic() - t0 > FILTERED_BUDGET_S:
+                break      # short page, but next_after still resumes after the last row read
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(

@@ -105,10 +105,33 @@ def test_offset_and_keyset_cursors_agree(client):
     assert k["servers"] == m["servers"] and k["count"] == 5
 
 
-def test_window_is_bounded(client):
+def test_whole_tier_in_one_page_has_no_cursor(client):
     j = client.get("/api/servers?risk=CRITICAL&limit=100").json()
-    assert j["count"] == len(client.crit) and j["next_offset"] is None
-    assert V.FILTERED_MAX_CHUNKS <= 4
+    assert j["count"] == len(client.crit) and j["next_offset"] is None and j["next_after"] is None
+
+
+def test_chunk_cap_returns_a_short_page_that_still_resumes(client, monkeypatch):
+    # limit=2 over a prefilter where 2 of every 3 rows are dropped: one chunk keeps <=1 hit.
+    monkeypatch.setattr(V, "FILTERED_MAX_CHUNKS", 1)
+    seen, after, pages = [], "", 0
+    while after is not None:
+        j = client.get(f"/api/servers?risk=CRITICAL&limit=2&after={after}").json()
+        assert j["count"] <= 2
+        seen += [h["server_id"] for h in j["servers"]]
+        after = j["next_after"]; pages += 1
+        assert pages < 60
+    assert seen == client.crit           # short capped pages, still no gap and no repeat
+
+
+def test_time_budget_stops_chunking_but_keeps_the_cursor(client, monkeypatch):
+    monkeypatch.setattr(V, "FILTERED_BUDGET_S", -1.0)   # every chunk is over budget
+    j = client.get("/api/servers?risk=CRITICAL&limit=5").json()
+    assert j["count"] < 5 and j["next_after"] is not None
+
+
+def test_after_past_the_end_and_public_after(client):
+    j = client.get("/api/servers?risk=CRITICAL&limit=5&after=zzzz").json()
+    assert j["count"] == 0 and j["next_after"] is None and j["next_offset"] is None
 
 
 def test_unfiltered_browse_cursor(client):
@@ -118,7 +141,7 @@ def test_unfiltered_browse_cursor(client):
     assert j["count"] == 10 and j["next_offset"] is None
 
 
-def test_spa_pages_on_next_offset():
+def test_spa_pages_on_the_keyset_cursor():
     html = (Path(__file__).resolve().parents[1] / "app" / "static" / "app.html").read_text(encoding="utf-8")
     assert "d.next_after" in html and "after=${encodeURIComponent(exState.after)}" in html
     assert "E('next').disabled=d.servers.length<25" not in html

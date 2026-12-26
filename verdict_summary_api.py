@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.identity import canonical_of
 from app.rating_view import shown_scores, tier_hidden
 from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
@@ -20,6 +21,18 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     server_registry = session.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first()
     if not server_registry:
         raise HTTPException(status_code=404, detail="Server not found")
+    # An alias listing (server_identity: the same server listed by another directory) answers
+    # with its canonical's one assessment, as /s/{alias} (301), the badge and the MCP
+    # get_assessment tool already do (app/identity.py). On prod 2026-12-26 these per-server JSON
+    # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
+    # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
+    # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
+    requested_id = server_id
+    canon = canonical_of(session, server_id)
+    if canon != server_id:
+        canon_row = session.query(McpServerRegistry).filter(McpServerRegistry.server_id == canon).first()
+        if canon_row is not None:
+            server_id, server_registry = canon, canon_row
 
     # Fetch axis scores
     axis_scores = session.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()
@@ -74,6 +87,7 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
 
     # Prepare response
     response = {
+        "server_id": server_id,
         "overall_risk": None if withheld else server_registry.confidence,
         "risk_tier": None if withheld else server_registry.risk_tier,
         "tier_withheld": withheld,
@@ -84,6 +98,8 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
             "source_version": "1.0"
         }
     }
+    if server_id != requested_id:
+        response["requested_server_id"] = requested_id
 
     return response
 

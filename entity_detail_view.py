@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 import served_tier
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.identity import canonical_of
 from app.rating_view import shown_scores, stored_unrated
 from verdict_breakdown_api import _latest_model_version
 
@@ -26,6 +27,7 @@ class AxisScore(BaseModel):
 
 class EntityDetail(BaseModel):
     server_id: str
+    requested_server_id: Optional[str] = None   # set when the requested id is an alias listing
     name: Optional[str] = None
     registry_source: Optional[str] = None
     status: str                      # assessed | unassessed | under_recalibration
@@ -48,6 +50,18 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
     server = db.get(McpServerRegistry, server_id)
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
+    # An alias listing (server_identity: the same server listed by another directory) answers
+    # with its canonical's one assessment, as /s/{alias} (301), the badge and the MCP
+    # get_assessment tool already do (app/identity.py). On prod 2026-12-26 these per-server JSON
+    # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
+    # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
+    # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
+    requested_id = server_id
+    canon = canonical_of(db, server_id)
+    if canon != server_id:
+        canon_row = db.get(McpServerRegistry, canon)
+        if canon_row is not None:
+            server_id, server = canon, canon_row
 
     model_version = _latest_model_version(db, server_id)
     hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
@@ -60,6 +74,7 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
 
     return EntityDetail(
         server_id=server.server_id,
+        requested_server_id=requested_id if requested_id != server_id else None,
         name=server.name,
         registry_source=server.registry_source,
         status="under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",

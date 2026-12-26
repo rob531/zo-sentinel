@@ -210,6 +210,28 @@ class Verdict(BaseModel):
     masquerade_flag: bool = False
     display_label: str = "Automated heuristic assessment"
     rating_evidence: Optional[dict] = None          # what was checked; None unless UNRATED_DISPLAY=1
+    # Additive (r11-259): the listing id asked for when an alias listing is answered by its
+    # canonical, and whether the labels are withheld (held-back pool, as on the public page).
+    requested_server_id: Optional[str] = None
+    tier_withheld: bool = False
+
+
+def _withheld_ids(db: Session, ids) -> set:
+    """Listings whose tier the public page hides: the held-back (agent-payments) pool, not
+    hybrid-released. One rule with /servers/{id}/verdict (server_verdict_router._hidden_ids):
+    a failed pool read withholds every listing asked about."""
+    from server_verdict_router import _hidden_ids   # late: that module imports this one
+    return _hidden_ids(db, ids)
+
+
+def _answering_id(db: Session, server_id: str) -> str:
+    """The listing a per-server answer is read from: the alias's canonical
+    (app.rating_view.pool_safe_canonical, the /verdict_summary and /servers/{id}/verdict rule),
+    or the listing itself when it has no registry-backed canonical."""
+    canon = _rating.pool_safe_canonical(db, server_id)
+    if canon != server_id and db.get(McpServerRegistry, canon) is None:
+        return server_id
+    return canon
 
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
@@ -243,14 +265,24 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     """Per-server verdict = its 7 axis rows for the latest model_version, with the
     trust-gating override applied to the published overall_risk. If a server exists
     in mcp_server_registry without scores yet, return an explicit unassessed payload
-    instead of HTTP 404."""
+    instead of HTTP 404.
+
+    An alias listing answers with its canonical's verdict (r11-259: on prod 2026-12-26 alias
+    listings served their own stale rows here, the class /verdict_summary fixed in #19491). A
+    held-back pool listing whose tier the public page hides serves no labels (status "withheld"),
+    as /servers/{id}/verdict (#19579) and the public page do."""
+    requested = server_id
+    if db.get(McpServerRegistry, server_id) is not None:
+        server_id = _answering_id(db, server_id)
     mv = _latest_model_version(db, server_id)
     reg = db.get(McpServerRegistry, server_id)
+    req_out = requested if requested != server_id else None
     if mv is None:
         if reg is None:
             raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
         return Verdict(
             server_id=server_id,
+            requested_server_id=req_out,
             name=reg.name,
             url=reg.url,
             registry_source=reg.registry_source,
@@ -269,6 +301,18 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
             display_label="Queued for automated 7-axis assessment",
         )
     charge_lookup(db, principal)   # opening a server's breakdown counts as a lookup
+    if server_id in _withheld_ids(db, [server_id]):
+        # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
+        # (app.rating_view.tier_hidden): serve the listing, never a label.
+        return Verdict(
+            server_id=server_id, requested_server_id=req_out,
+            name=reg.name if reg else None, url=reg.url if reg else None,
+            registry_source=(reg.registry_source if reg else None),
+            description=(reg.description if reg else None),
+            status="withheld", scored_at=None, model_version=None, axes={},
+            model_overall_risk=None, published_overall_risk=None,
+            tier_withheld=True, display_label="Rating withheld",
+        )
 
     rows = db.execute(
         select(McpLlmAxisScore).where(
@@ -338,6 +382,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
 
     return Verdict(
         server_id=server_id,
+        requested_server_id=req_out,
         name=name,
         url=url,
         registry_source=(reg.registry_source if reg else None),
@@ -376,9 +421,33 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     if not reveal:
         return [{"server_id": r.server_id, "name": r.name, "url": r.url,
                  "registry_source": r.registry_source,
-                 "published_overall_risk": None, "trusted": None, "hidden": True}
+                 "published_overall_risk": None, "trusted": None, "hidden": True,
+                 "tier_withheld": False}
                 for r in rows]
-    sids = [r.server_id for r in rows]
+    # Each listing answers from its canonical (pool-safe, as on the server page), and a listing
+    # whose answering id is in the held-back pool shows no tier (r11-259).
+    # Batched pool_safe_canonical: a hidden pool alias of a non-pool canonical answers as itself.
+    from app.identity import canonical_map
+    cmap = canonical_map(db, [r.server_id for r in rows])
+    every = sorted({r.server_id for r in rows} | set(cmap.values()))
+    try:
+        with db.begin_nested():
+            held = _rating._held_back_ids(db, every)
+            hidden = held - _rating._released_ids(db, sorted(held)) if held else set()
+    except Exception:  # noqa: BLE001 -- a failed pool read withholds every row (as _withheld_ids)
+        held = hidden = set(every)
+    ans = {}
+    for r in rows:
+        c = cmap.get(r.server_id, r.server_id)
+        own = c == r.server_id or (r.server_id in hidden and c not in held)
+        ans[r.server_id] = r.server_id if own else c
+    withheld = {a for a in ans.values() if a in hidden}
+    regs = {r.server_id: r for r in rows}
+    extra = sorted({a for a in ans.values() if a not in regs})
+    if extra:
+        regs.update({x.server_id: x for x in db.execute(
+            select(McpServerRegistry).where(McpServerRegistry.server_id.in_(extra))).scalars()})
+    sids = sorted(set(ans.values()))
     score_rows = db.execute(
         select(
             McpLlmAxisScore.server_id,
@@ -396,14 +465,21 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
         by_sid.setdefault(sid, {})[axis_name] = label
     out = []
     for r in rows:
-        lab = by_sid.get(r.server_id, {})
-        gate = trust_gate(r.url, r.name, {k: lab.get(k) for k in lab})
+        a = ans[r.server_id]
+        src = regs.get(a, r)
+        if a in withheld:
+            out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
+                        "registry_source": r.registry_source, "published_overall_risk": None,
+                        "trusted": None, "hidden": False, "tier_withheld": True})
+            continue
+        lab = by_sid.get(a, {})
+        gate = trust_gate(src.url, src.name, {k: lab.get(k) for k in lab})
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
-            "published_overall_risk": (UNRATED if _rating.stored_unrated(r) else
+            "published_overall_risk": (UNRATED if _rating.stored_unrated(src) else
                                        gate.get("published_overall_risk") or lab.get("overall_risk")),
-            "trusted": bool(gate.get("trusted")), "hidden": False,
+            "trusted": bool(gate.get("trusted")), "hidden": False, "tier_withheld": False,
         })
     return out
 
@@ -449,6 +525,10 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
             )
         )
     if not q.strip():   # default browse: hide blank/1-char junk-named rows from the first impression
+        # One row per server, not per directory listing (the /servers rule, #19490): an alias
+        # listing is found by a query and then answers with its canonical's tier (_hits_batch).
+        from app.identity import not_alias_sql
+        conds.append(text(not_alias_sql("mcp_server_registry.server_id")))
         conds.append(McpServerRegistry.name.isnot(None))
         conds.append(func.length(func.trim(McpServerRegistry.name)) >= 2)
     stmt = select(McpServerRegistry)
@@ -568,11 +648,15 @@ def top_servers(risk: str = "CRITICAL", limit: int = 24,
     want = risk.strip().upper()
     limit = max(1, min(limit, 100))
     # Filter on PUBLISHED (post-trust-gate) tier so the list agrees with the badges.
+    # One row per server (r11-259): alias listings are dropped before the candidate LIMIT, so
+    # they cannot crowd out servers.
+    from app.identity import not_alias_sql
     sub = select(McpLlmAxisScore.server_id).where(
         McpLlmAxisScore.axis_name == "overall_risk",
-        McpLlmAxisScore.label == want).limit(limit * 8)
+        McpLlmAxisScore.label == want,
+        text(not_alias_sql("mcp_llm_axis_scores.server_id"))).limit(limit * 8)
     cands = db.execute(select(McpServerRegistry).where(
-        McpServerRegistry.server_id.in_(sub)).limit(limit * 8)).scalars().all()
+        McpServerRegistry.server_id.in_(sub))).scalars().all()
     out = []
     for h in _hits_batch(db, cands, True):
         if (h.get("published_overall_risk") or "").upper() == want:

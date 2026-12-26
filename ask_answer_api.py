@@ -105,16 +105,33 @@ def _maybe_polish(answer: str) -> tuple:
     return answer, False
 
 
+def _cited_tier(db: Session, server_id: str) -> Optional[str]:
+    """The tier the cited listing's public page shows (r11-235), not the listing row's own
+    registry column: an alias listing answers with its canonical's tier
+    (app.rating_view.pool_safe_canonical), and a tier the held-back pool hides
+    (app.rating_view.tier_hidden) is withheld (None). Any read failure withholds."""
+    try:
+        from app.rating_view import pool_safe_canonical, tier_hidden
+        ans = pool_safe_canonical(db, server_id)
+        if tier_hidden(db, ans):
+            return None
+        reg = db.get(McpServerRegistry, ans)
+        return reg.risk_tier if reg is not None else None
+    except Exception:  # noqa: BLE001 -- never cite a tier we could not check
+        return None
+
+
 def ask(db: Session, query: str, k: int = MAX_CITED) -> AskResponse:
     hits = retrieve(db, query, k=min(max(k, 1), MAX_CITED))
     if not hits or hits[0]["score"] < MIN_SCORE:
         return AskResponse(status="insufficient", query=query,
                            answer=None, citations=[])
-    # Resolve human-readable names/tiers for the citations (one bounded query).
+    # Resolve human-readable names/tiers for the citations (bounded: k <= MAX_CITED).
     meta = {sid: (nm, rt) for sid, nm, rt in db.execute(
         select(McpServerRegistry.server_id, McpServerRegistry.name,
                McpServerRegistry.risk_tier)
         .where(McpServerRegistry.server_id.in_([h["server_id"] for h in hits])))}
+    meta = {sid: (nm, _cited_tier(db, sid)) for sid, (nm, _) in meta.items()}
     answer, polished = _maybe_polish(compose_answer(query, hits))
     return AskResponse(
         status="ok", query=query, answer=answer, llm_polished=polished,

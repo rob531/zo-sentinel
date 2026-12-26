@@ -52,7 +52,7 @@ log = logging.getLogger("traffic")
 FLUSH_EVERY_SECS = 300.0
 MAX_REF_HOSTS = 50
 MAX_BADGE_IDS = 500
-MAX_MCP_KEYS = 60
+MAX_MCP_KEYS = 60  # per kind (client|, tool|, own|, src|), not per row (r11-263)
 _CAMO_RE = re.compile(r"github-camo", re.I)
 _CLIENT_NAME_RE = re.compile(r"[^A-Za-z0-9._ /@-]+")
 
@@ -251,7 +251,12 @@ class TrafficCounter:
         key = f"{kind}|{clean}"
         with self._lock:
             finished = self._roll_day()
-            if key not in self._mcp and len(self._mcp) >= MAX_MCP_KEYS:
+            # The cap is per kind (r11-263). Client names come from the caller's clientInfo, so
+            # with one shared cap 60 outside names filled the row (prod 2026-12-26: 61 keys on
+            # both workers) and our own src|/tool|/own| counters fell into "<kind>|other", where
+            # usage_summary drops src|other from mcp_tool_calls_by_source.
+            if key not in self._mcp and sum(
+                    1 for k in self._mcp if k.startswith(kind + "|")) >= MAX_MCP_KEYS:
                 key = f"{kind}|other"
             self._mcp[key] += 1
         if finished:

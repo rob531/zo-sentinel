@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, Optional
 from app.db import get_session
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.models import McpServerRegistry, McpLlmAxisScore
 from app.rating_view import shown_scores
 from unauth_access import resolve_unauth_access
@@ -85,7 +85,7 @@ def read_server_risk_axes(
     # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
     # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
     # (Shape pinned by test_risk_axes_newest_per_axis: no id field is added here.)
-    canon = canonical_of(db_session, server_id)
+    canon = pool_safe_canonical(db_session, server_id)
     if canon != server_id and db_session.query(McpServerRegistry).filter(
             McpServerRegistry.server_id == canon).first() is not None:
         server_id = canon

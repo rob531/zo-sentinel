@@ -221,6 +221,8 @@ def collect(validate: bool = True, merged_sample: int = 200) -> dict:
     # Measured 2026-12-26: 1000 fetched of 2015 open, verdict printed "OK".
     capped = len(open_prs) >= _OPEN_LIMIT
     population = _open_population() if capped else len(open_prs)
+    if capped and population == len(open_prs):
+        capped = False   # exactly one full page: complete, not truncated
     merged = _gh_json("pr", "list", "-R", REPO, "--state", "merged", "--limit",
                       str(merged_sample), "--json",
                       "number,title,mergedAt,labels,files")
@@ -294,6 +296,14 @@ def _open_population():
         return int((r.stdout or "").strip()) if r.returncode == 0 else None
     except ValueError:
         return None
+
+
+def _was_capped(snap: dict | None) -> bool:
+    """Snapshots written before 2026-12-26 carry no `capped` key; one whose total
+    sat at the page size was capped all the same."""
+    if not snap:
+        return False
+    return bool(snap.get("capped", snap.get("open_total", 0) >= 1000))
 
 
 def verdict(snap: dict, alarm_list: list) -> str:
@@ -377,7 +387,7 @@ def alarms(snap: dict, prev: dict | None) -> list[dict]:
         #    lane's depth moves only by reshuffling within the page -- a trend
         #    read off that is fabricated, the same defect as a missing baseline.
         if "depth" in was and ln["depth"] >= MIN_COHORT \
-                and not snap.get("capped") and not (prev or {}).get("capped") \
+                and not _was_capped(snap) and not _was_capped(prev) \
                 and ln["opened_24h"] >= DIVERGENCE_RATIO * max(ln["merged_24h"], 1) \
                 and ln["depth"] > was["depth"]:
             out.append({

@@ -386,3 +386,10 @@ def test_render_names_the_cap_and_the_population():
     assert "(+12)" not in out
     assert out.rstrip().endswith("verdict: UNKNOWN  (0 alarm(s) across 1 lane(s))")
     assert "of UNKNOWN open" in m.render(_capped(snap, None), None, [])
+
+
+def test_a_legacy_snapshot_at_the_page_size_counts_as_capped():
+    m = _load()
+    grow = _lane(depth=20, opened_24h=10, merged_24h=1)
+    legacy = dict(_snap(_lane(depth=10)), open_total=1000)   # no `capped` key
+    assert m.alarms(_snap(grow), legacy) == []

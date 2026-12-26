@@ -168,7 +168,7 @@ def list_watchlist(
             "risk_tier": tier,
             # Additive (r11-254): the canonical answering for an alias listing, and whether the
             # tier is withheld (held-back pool, as on the public page).
-            "canonical_server_id": canon if canon and canon != sid else None,
+            "canonical_server_id": canon if canon and canon != sid and not withheld else None,
             "tier_withheld": withheld,
             "decision": meta.get("decision", "watching"),
             "condition": meta.get("condition", ""),

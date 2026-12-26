@@ -82,4 +82,17 @@ def test_plain_and_missing_unchanged(client):
 
 def test_kill_switch_restores_per_listing(client, monkeypatch):
     monkeypatch.setenv("IDENTITY_RESOLVE", "0")
-    assert _items(client)[ALIAS]["risk_tier"] == "unassessed"
+    it = _items(client)
+    assert it[ALIAS]["risk_tier"] == "unassessed"
+    assert it[POOL]["risk_tier"] is None and it[POOL]["tier_withheld"] is True
+
+
+def test_failed_pool_read_withholds(client, monkeypatch):
+    import app.rating_view as RV
+
+    def boom(*a, **k):
+        raise RuntimeError("pool read failed")
+    monkeypatch.setattr(RV, "_held_back_ids", boom)
+    it = _items(client)
+    assert all(it[s]["risk_tier"] is None and it[s]["tier_withheld"] for s in (ALIAS, POOL, SOLO))
+    assert it[ALIAS]["canonical_server_id"] is None

@@ -278,7 +278,8 @@ class SharedSnapshot:
             return False
 
     def refresh_if_stale(self, force: bool = False) -> bool:
-        """If this surface's row is missing or older than refresh_interval, try
+        """If this surface's row is missing, older than refresh_interval, or (with an
+        is_current hook) not of the current kind, try
         to grab the advisory lock and recompute+persist it. Returns True if THIS
         call did the compute. Never raises (records _last_error). Safe to call
         from any worker: the lock serialises the heavy work to one at a time."""

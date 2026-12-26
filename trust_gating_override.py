@@ -813,7 +813,20 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
     else:
         report = None
 
-    if report and report.get("kind") == "version_floor":
+    # A tier the rating-change gate decided (decided_rating_changes.DECIDED_TIERS; None while its
+    # switch is off). It never touches a listing a report names, an impersonation flag, or a tier a
+    # trust cap already changed, and it applies only while the model's tier is the one it was
+    # decided against.
+    if report is None and not masquerade and not changed and not unrecognized_label and original in RISK_ORDER:
+        import decided_rating_changes
+        decided = decided_rating_changes.tier_for(_repo_key(safe_url), original)
+        if decided and decided["tier"] in RISK_ORDER and decided["tier"] != REPORTED_TIER \
+                and not (trust_basis and RISK_ORDER[decided["tier"]] > RISK_ORDER[CAP_TIER]):
+            capped, report = decided["tier"], decided
+
+    if report and report.get("kind") == "decided_tier":
+        display = f"Rated from our own review of its public code dated {report['date']}"
+    elif report and report.get("kind") == "version_floor":
         display = f"Current release listed in {report['source']} record {report['advisory']}"
     elif report and report.get("kind") == "own_review":
         display = f"Rated from our own review of its public code dated {report['date']}"

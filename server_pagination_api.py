@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from app.db import get_session
 from app.models import McpServerRegistry
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 import logging
 
@@ -38,8 +38,27 @@ def get_servers(
 
     query = query.order_by(McpServerRegistry.server_id).limit(limit)
 
-    result = db.execute(query)
-    servers = result.scalars().all()
+    # r11-210 (2026-12-26): this unauth cursor list served one row per directory
+    # LISTING. /s/{id}, /mcp, /servers/search, the sitemap and /servers/ranked-by-risk
+    # (#18803) resolve an alias listing to its server (app/identity.py); here a sample
+    # of 200 prod rows held 13 alias listings, 10 of them under a tier their server
+    # does not serve (e.g. 'unassessed' for a server /verdict_summary calls CRITICAL),
+    # and `total` counted 692,446 listings. Rows now exclude alias listings with the
+    # sitemap's predicate (a PK-ordered page, so one indexed probe per row); `total`
+    # subtracts the alias count ranked-by-risk keeps OFF the request path. Both fail
+    # open together to the per-listing list, the behaviour before migration 0018.
+    from app.identity import not_alias_sql
+    alias_filtered = True
+    try:
+        with db.begin_nested():
+            servers = db.execute(query.where(text(
+                not_alias_sql("mcp_server_registry.server_id")))).scalars().all()
+    except Exception as e:  # noqa: BLE001 -- identity overlay unreadable: per-listing list, never none
+        if getattr(getattr(e, "orig", None), "sqlstate", None) == "57014":
+            raise  # timed out: the unfiltered read is no lighter, do not run it twice
+        log.warning("/servers identity filter failed open", exc_info=True)
+        alias_filtered = False
+        servers = db.execute(query).scalars().all()
 
     shown = _shown_pool_tiers(db, servers)
     server_list = []
@@ -61,6 +80,9 @@ def get_servers(
         next_cursor = server_list[-1]["server_id"]
 
     total = db.execute(select(func.count()).select_from(McpServerRegistry)).scalar()
+    if alias_filtered:
+        from server_composite_risk_ranking_api import _alias_count
+        total = max(0, int(total or 0) - _alias_count(None))
 
     return ServerListResponse(
         servers=server_list,

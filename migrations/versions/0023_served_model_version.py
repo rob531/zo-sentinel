@@ -12,6 +12,7 @@ index), so the reader needs the served model stored on the registry row (r11-231
 Additive, EXPAND-ONLY: one nullable column, no default, no backfill in this revision, no index.
 NULL = "not yet written". The writer is tools/rescore/apply_risk_tier_backfill.py
 --served-model-version (opt-in); nothing reads the column in this revision.
+lock_timeout 10s (PostgreSQL only): a held table fails the release instead of stalling reads.
 Rollback: `alembic downgrade 0022_twin_source_tables` (drops the column).
 """
 from alembic import op
@@ -24,6 +25,10 @@ depends_on = None
 
 
 def upgrade():
+    # ADD COLUMN NULL (no default) is metadata-only, but it still needs a brief ACCESS EXCLUSIVE lock.
+    # Fail the release fast instead of queueing every registry read behind a long-held reader.
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column("mcp_server_registry",
                   sa.Column("served_model_version", sa.Text(), nullable=True))
 

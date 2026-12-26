@@ -132,8 +132,9 @@ def plan_served_mv(rows: Iterable[tuple]) -> list:
 
 def served_mv_column_present(cur) -> bool:
     """True when migration 0023 is applied on this database (read, never assumed)."""
-    cur.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'mcp_server_registry' "
-                "AND column_name = 'served_model_version' AND table_schema = current_schema()")
+    # Resolve the table the way this session's queries do (search_path), not by a schema guess.
+    cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('mcp_server_registry') "
+                "AND attname = 'served_model_version' AND NOT attisdropped")
     return cur.fetchone() is not None
 
 

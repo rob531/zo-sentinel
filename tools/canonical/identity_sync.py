@@ -42,7 +42,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from identity_rules import RULES_VERSION, SCORED_TIERS, assign, parse_listing  # noqa: E402
+import identity_links  # noqa: E402
+from identity_rules import RULES_VERSION, SCORED_TIERS, assign, base_key, parse_listing  # noqa: E402
 
 DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
                               r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
@@ -54,6 +55,10 @@ LOCK_KEY = 7_270_018         # pg advisory lock shared by the importer hook and 
 KILL_FILE = os.environ.get("IDENTITY_SYNC_OFF",
                            r"D:\zo\runs\identity\IDENTITY_SYNC_OFF" if os.name == "nt"
                            else "/tmp/IDENTITY_SYNC_OFF")
+
+# Append-only history of every regrouping: server_identity itself keeps only the latest state.
+EVENTS_FILE = os.environ.get("IDENTITY_EVENTS", r"D:\zo\runs\identity\identity_events.jsonl" if os.name == "nt"
+                             else "/tmp/identity_events.jsonl")
 
 _ROW_SQL = ("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier "
             "FROM mcp_server_registry r ")
@@ -76,8 +81,9 @@ def pg_conn(dsn_file, port=15432):
     return psycopg2.connect(dsn)
 
 
-def _listings(rows):
-    return [parse_listing(*r) for r in rows]
+def _listings(rows, links=None):
+    links = links or {}
+    return [identity_links.apply(parse_listing(*r), links) for r in rows]
 
 
 def _stream(cur, sql, params=None, size=20000):
@@ -92,20 +98,31 @@ def _stream(cur, sql, params=None, size=20000):
 def load_all(con):
     cur = con.cursor(name="identity_all")   # server-side cursor: bounded memory
     cur.itersize = 20000
-    return _listings(_stream(cur, _ROW_SQL))
+    return _listings(_stream(cur, _ROW_SQL), identity_links.load())
 
 
 def load_incremental(con):
     """Rows to (re)assign: unassigned listings + groups needing a canonical re-pick,
     each expanded to its complete base-key group."""
-    from identity_rules import base_key
+    links = identity_links.load()
     scur = con.cursor(name="identity_new")
     scur.itersize = 5000
     new = _listings(_stream(scur, _ROW_SQL + "LEFT JOIN server_identity si ON si.server_id = r.server_id "
-                                             "WHERE si.server_id IS NULL"))
+                                             "WHERE si.server_id IS NULL"), links)
     scur.close()
     cur = con.cursor()
     keys = {base_key(l) for l in new}
+    # Listings whose proven repository was added or withdrawn since they were last assigned:
+    # recompute the group they leave and the group they join.
+    ids = sorted(links)
+    for i in range(0, len(ids), 5000):
+        cur.execute(_ROW_SQL.replace("r.risk_tier", "r.risk_tier, si.base_key") + "JOIN server_identity si "
+                    "ON si.server_id = r.server_id WHERE r.server_id = ANY(%s)", (ids[i:i + 5000],))
+        for *row, stored in cur.fetchall():
+            item = _listings([row], links)[0]
+            if base_key(item)[:700] != stored:
+                new.append(item)
+                keys |= {stored, base_key(item)}
     # Hash plan for this one query. The planner has no stats on upper(coalesce(risk_tier,'')), so
     # it guesses ~13k scored listings (real ~394k) and picks a nested loop. On prod 2026-12-21
     # that plan ran past the 900s statement_timeout (hourly ZoIdentitySync red from 20:48Z); the
@@ -142,7 +159,7 @@ def load_incremental(con):
         cur.execute(_ROW_SQL + "JOIN server_identity si ON si.server_id = r.server_id "
                     "WHERE si.base_key = ANY(%s)", (klist[i:i + 5000],))
         rows += [r for r in cur.fetchall() if r[0] not in seen]
-    return new + _listings(rows), keys
+    return new + _listings(rows, links), keys
 
 
 def current_canonicals(con, identity_keys=None):
@@ -158,7 +175,31 @@ def current_canonicals(con, identity_keys=None):
     return dict(cur.fetchall())
 
 
+def _record(cur, run) -> bool:
+    """Append the regroupings this write is about to make: a listing that changes group or main listing,
+    or a new one that joins another. Before the commit, so no merge can happen without its history."""
+    cur.execute("SELECT DISTINCT ON (n.server_id) n.server_id, s.identity_key, s.canonical_server_id, s.rule, "
+                "n.identity_key, n.canonical_server_id, n.rule FROM _si_new n LEFT JOIN server_identity s USING (server_id) "
+                "WHERE CASE WHEN s.server_id IS NULL THEN n.canonical_server_id <> n.server_id ELSE "
+                "(s.identity_key, s.canonical_server_id) IS DISTINCT FROM (n.identity_key, n.canonical_server_id) END "
+                "ORDER BY n.server_id")
+    rows = cur.fetchall()
+    if rows:
+        _append([{"event": "regrouped", "run": run, "server_id": i, "from": k0 and {"group": k0, "main": c0, "rule": r0},
+                  "to": {"group": k1, "main": c1, "rule": r1}, "rules": RULES_VERSION} for i, k0, c0, r0, k1, c1, r1 in rows])
+    return bool(rows)
+
+
+def _append(events):
+    os.makedirs(os.path.dirname(EVENTS_FILE) or ".", exist_ok=True)
+    with open(EVENTS_FILE, "a", encoding="utf-8") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def write(con, assignments) -> int:
+    run = datetime.now(timezone.utc).isoformat()
     cur = con.cursor()
     cur.execute("CREATE TEMP TABLE IF NOT EXISTS _si_new (server_id varchar(128), base_key varchar(700), "
                 "identity_key varchar(900), identity_class varchar(32), "
@@ -171,6 +212,7 @@ def write(con, assignments) -> int:
     buf.seek(0)
     if assignments:
         cur.copy_expert("COPY _si_new FROM STDIN WITH (FORMAT csv)", buf)
+    recorded = _record(cur, run)
     cur.execute(
         "INSERT INTO server_identity AS s (server_id, base_key, identity_key, identity_class, "
         "canonical_server_id, rule) SELECT DISTINCT ON (server_id) server_id, base_key, identity_key, "
@@ -187,6 +229,8 @@ def write(con, assignments) -> int:
                 "(SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.server_id)")
     n += cur.rowcount
     con.commit()
+    if recorded:
+        _append([{"event": "committed", "run": run}])        # a run without this line did not take effect
     return n
 
 

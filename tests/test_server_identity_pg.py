@@ -14,7 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _run(tmp, *args):
-    env = {**os.environ, "IDENTITY_NO_PROXY": "1", "IDENTITY_SYNC_OFF": str(tmp / "off")}
+    env = {**os.environ, "IDENTITY_NO_PROXY": "1", "IDENTITY_SYNC_OFF": str(tmp / "off"),
+           "IDENTITY_EVENTS": str(tmp / "events.jsonl")}
     p = subprocess.run([sys.executable, str(ROOT / "tools/canonical/identity_sync.py"), "--dsn-file", DSN,
                         "--flag", str(tmp / "flag.json"), *args], capture_output=True, text=True, env=env)
     lines = [ln for ln in p.stdout.splitlines() if ln.startswith("{")]
@@ -64,3 +65,34 @@ def test_orphan_singleton_pruned_and_kill_switch(con, tmp_path):
     assert rc == 0 and "kill switch" in out[0]["skipped"]
     cur.execute("SELECT count(*) FROM server_identity")
     assert cur.fetchone()[0] == 0                                     # nothing repopulated
+
+
+def test_proven_link_joins_and_undo_restores(con, tmp_path):
+    cur = con.cursor()
+    cur.execute("INSERT INTO mcp_server_registry(server_id, registry_source, url, name, risk_tier, first_seen) VALUES "
+                "('p', 'npm', 'https://www.npmjs.com/package/foo', 'foo', 'HIGH', now() - interval '1 day')")
+    con.commit()
+    links = tmp_path / "links.jsonl"
+    os.environ["IDENTITY_LINKS"] = str(links)
+    try:
+        def canon():
+            con.rollback()
+            cur.execute("SELECT server_id, canonical_server_id FROM server_identity")
+            return dict(cur.fetchall())
+        _run(tmp_path, "--full", "--apply")
+        before = canon()
+        assert before["p"] == "p"
+        links.write_text('{"server_id": "p", "repo": "github.com/x/foo"}\n')
+        rc, out = _run(tmp_path, "--apply", "--check")                    # the hourly pass picks it up
+        assert rc == 0 and out[0]["changed"] == 1 and canon() == {**before, "p": before["gh"]}
+        assert _run(tmp_path, "--apply")[1][0]["changed"] == 0            # and settles
+        ev = [json.loads(ln) for ln in (tmp_path / "events.jsonl").read_text().splitlines()]
+        assert ev[-1] == {"event": "committed", "run": ev[-2]["run"]}
+        assert (ev[-2]["server_id"], ev[-2]["from"]["main"], ev[-2]["to"]["main"]) == ("p", "p", before["gh"])
+        assert _run(tmp_path, "--full", "--dry-run")[0] == 0 and _run(tmp_path, "--full", "--apply")[1][0]["changed"] == 0
+        with links.open("a") as f:
+            f.write('{"server_id": "p", "repo": null}\n')
+        rc, out = _run(tmp_path, "--apply", "--check")
+        assert rc == 0 and canon() == before
+    finally:
+        del os.environ["IDENTITY_LINKS"]

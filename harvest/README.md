@@ -87,3 +87,47 @@ python3 recon/recon_ids.py   # phases 0,1,2 -- seeded 20260910, reproducible
 python3 recon/recon_1b.py    # name-reuse + transfer screen, zero API cost
 python3 recon/recon_1c.py    # live confirmation of the 368
 ```
+
+## Official MCP Registry
+
+`official_registry_import.py` reads the public list at registry.modelcontextprotocol.io and adds
+the entries that are a new server under `tools/canonical/identity_rules.py`. It is a second,
+independent path into `mcp_server_registry`: it does not use the jsonl files above. It reports
+only, unless `--apply` is given. Each run's rows carry a `harvest_run` id, so one run can be undone.
+
+Entries that name no repository (only an endpoint or a package) could show one server twice, because
+nothing ties them to its GitHub row. `registry_repo_links.py` looks for that repository among those in
+the register and accepts one only on proof from its own files, npm or PyPI. The import then adds an
+entry only if it was checked and no repository was found. The rest are counted under `held_back`.
+A third party's repository can name a vendor's official endpoint, so a link is reason enough not to
+add a row, but `endpoint` evidence alone is not reason enough to merge rows that are already served.
+
+`official_registry_daily.py` runs the fetch, the link check and the import once a day.
+
+```bash
+python harvest/official_registry_import.py --dsn-file <dsn>            # report
+python harvest/official_registry_import.py --dsn-file <dsn> --apply    # last 7 days, at most 5,000
+```
+
+## Listings that name no repository
+
+`tools/canonical/identity_judge.py` decides, unattended, which repository such a listing belongs to, so one
+server shows one rating. Fixed proof (both sides name each other) decides first. Weaker evidence goes to a
+language model, which is believed only in batches where it also gets every hidden known question right. Its
+module docstring has the exact rules and limits.
+
+- It never writes to the database. It appends to `identity_links.jsonl`, and the hourly `identity_sync.py`
+  applies that. A repository the listing names itself always comes first.
+- Undo one run: `identity_judge.py --undo RUN`, then wait for the next hourly pass. Undo everything: move the
+  links file away and run `identity_sync.py --full --apply`.
+- Every process that runs `identity_sync` against the same database must see the same links file
+  (`IDENTITY_LINKS`), or it would move linked listings back.
+- Every regrouping is appended to `identity_events.jsonl` (`IDENTITY_EVENTS`) before it is committed: old and
+  new group, main listing, rule and time. `server_identity` itself keeps only the latest state.
+- When the model gets a case wrong, add that case to `identity_judge_exam.json`.
+
+## History of the registry list
+
+`harvest/registry_sightings.py` runs before each daily load and appends to `sightings.jsonl`: when a name first
+appeared, changed, disappeared or came back, with its owner, repository id, packages and endpoints that day.
+If today's list can't be recorded, nothing is loaded.

@@ -40,7 +40,7 @@ from app.db import SessionLocal, get_session
 from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
                                     RequestDeadline, SharedSnapshot,
                                      is_statement_timeout)
-from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
+from app.models import McpLlmAxisScore, McpServerRegistry, ServerIdentity, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
                                 cached_facets, latest_global_model_version)
 from perspective_model import get_perspective, validate_facet_filters
@@ -92,6 +92,22 @@ def _band_expr(lo: float, hi: float):
                 else_=TRUST_BANDS[3])
 
 
+# r11-245: a perspective lists SERVERS, not directory listings (same rule as /servers,
+# r11-210 #19490). An alias listing's page shows its canonical's assessment, so keyed on
+# its own registry tier it sat in the wrong view (prod: 12,228 alias listings stored
+# HIGH/CRITICAL; 50/300 sampled show the page a lower tier) and every alias of a listed
+# server was counted twice. The canonical listing carries the server. Applied to every
+# predicate set (count, page, conditional facets, trust-diff membership) so they agree.
+# Kill switch: IDENTITY_RESOLVE=0 (app.identity.enabled) -> per-listing, as before.
+def _not_alias_pred():
+    from app.identity import enabled
+    if not enabled():
+        return None
+    return ~exists(select(ServerIdentity.server_id).where(and_(
+        ServerIdentity.server_id == McpServerRegistry.server_id,
+        ServerIdentity.canonical_server_id != ServerIdentity.server_id)))
+
+
 def compile_filters(filters: dict, model_version: Optional[str],
                     exclude: Optional[str] = None,
                     trust_bounds: Optional[Tuple[float, float]] = None):
@@ -133,6 +149,12 @@ def compile_filters(filters: dict, model_version: Optional[str],
                     McpLlmAxisScore.label.in_(vals),
                     McpLlmAxisScore.model_version == model_version,
                 ))))
+    if filters:
+        # Any filtered view, including its exclude-own-group facet counts. The empty
+        # selection is the global universe served from the shared facet cache, unchanged.
+        na = _not_alias_pred()
+        if na is not None:
+            preds.append(na)
     return preds
 
 
@@ -596,7 +618,7 @@ if __name__ == "__main__":
 
     # compile: both predicate classes present, values bound (no interpolation)
     preds = compile_filters({"risk_tier": ["HIGH"], "axis:auth_strength": ["WEAK"]}, "v3")
-    assert len(preds) == 2
+    assert len(preds) == 3   # 2 facets + the r11-245 not-alias predicate
     compiled = str(select(McpServerRegistry).where(and_(*preds)))
     assert "IN (" in compiled and "EXISTS" in compiled.upper()
     assert "WEAK" not in compiled and "HIGH" not in compiled, \
@@ -641,7 +663,7 @@ if __name__ == "__main__":
     # FU-005: has_known_cve compiles into the SQL path (vuln_link membership,
     # values bound) instead of being silently dropped.
     cve_preds = compile_filters({"has_known_cve": ["true"]}, "v3")
-    assert len(cve_preds) == 1
+    assert len(cve_preds) == 2   # cve + the r11-245 not-alias predicate
     cve_sql = str(select(McpServerRegistry).where(and_(*cve_preds)))
     assert "EXISTS" in cve_sql.upper() and "vuln_links" in cve_sql
     hit, cve_total, cve_fc = query_perspective_servers(s, {"has_known_cve": ["true"]})
@@ -662,7 +684,9 @@ if __name__ == "__main__":
     assert query_membership(s, {"has_known_cve": ["true"]}) == {"s1": "HIGH"}
     # kill-switch off => the key compiles to NOTHING and counts show no trace.
     os.environ["ZO_VULN_ENABLED"] = "0"
-    assert compile_filters({"has_known_cve": ["true"]}, "v3") == []
+    # (r11-245: a filtered view still lists servers, so only the not-alias predicate remains)
+    assert all("vuln_links" not in str(p)
+               for p in compile_filters({"has_known_cve": ["true"]}, "v3"))
     _, off_total, off_fc = query_perspective_servers(s, {"has_known_cve": ["true"]})
     assert off_total == 2 and "has_known_cve" not in off_fc, (off_total, sorted(off_fc))
     os.environ["ZO_VULN_ENABLED"] = "1"

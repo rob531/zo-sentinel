@@ -104,7 +104,8 @@ def _compute_default(db: Session) -> dict:
 
 _snapshot = SharedSnapshot(
     "axis_distribution", _compute_default, SessionLocal,
-    advisory_lock_key=667005, ttl_seconds=SNAPSHOT_TTL_SECONDS)
+    advisory_lock_key=667005, ttl_seconds=SNAPSHOT_TTL_SECONDS,
+    is_current=lambda payload: isinstance(payload, dict) and payload.get("basis") == BASIS)
 
 
 def _newest(axes: List[str]):

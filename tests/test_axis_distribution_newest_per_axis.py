@@ -189,3 +189,27 @@ def test_postgres_order_puts_undated_rows_last():
     pg = str(dist._newest(["overall_risk"]).select().compile(dialect=postgresql.dialect())).lower()
     order = pg.split("order by", 1)[1].split(")", 1)[0]
     assert order.index("scored_at is null") < order.index("scored_at desc") < order.index(".id desc")
+
+
+def test_a_recent_old_basis_snapshot_is_replaced_on_the_first_refresh(factory):
+    """Red-team catch: the refresher judged freshness by computed_at alone, so the pre-deploy
+    all-rows snapshot read as fresh for up to SNAPSHOT_REFRESH_SECONDS (6h) and every default
+    request ran live meanwhile. An old-basis row is stale whatever its age."""
+    _history(factory)
+    with factory() as s:
+        s.add(FreshnessStat(surface="axis_distribution", computed_at=datetime.utcnow(),
+                            payload={"axes": {a: {"total_rows": 0, "band_edges": [0.0] * 6,
+                                                  "band_counts": [0] * 5} for a in dist.AXES}}))
+        s.commit()
+    assert dist._snapshot.refresh_if_stale() is True, dist._snapshot._last_error
+    with factory() as s:
+        assert s.get(FreshnessStat, "axis_distribution").payload.get("basis") == dist.BASIS
+    assert dist._snapshot.refresh_if_stale() is False  # now current and recent: left alone
+
+
+def test_snapshots_without_is_current_keep_the_age_only_rule(factory):
+    from app.read_surface_guard import SharedSnapshot
+    calls = []
+    snap = SharedSnapshot("probe_surface", lambda db: calls.append(1) or {"x": 1}, factory,
+                          advisory_lock_key=1)
+    assert snap.refresh_if_stale() is True and snap.refresh_if_stale() is False and calls == [1]

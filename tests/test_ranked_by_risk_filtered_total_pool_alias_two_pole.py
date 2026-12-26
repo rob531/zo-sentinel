@@ -92,8 +92,8 @@ def test_unfiltered_total_unchanged(client):
     assert j["total"] == 2
 
 
-def test_unknown_alias_counts_fail_open_never_overcount(client, monkeypatch):
+def test_unknown_alias_counts_fail_open_to_listings(client, monkeypatch):
     monkeypatch.setattr(RR._ALIAS_COUNTS, "get", lambda: {})
     j = client.get("/servers/ranked-by-risk?risk_tier=CRITICAL").json()
-    # listings = z + gl (pool out in SQL); unknown alias counts fail open to listings, never more
+    # listings = z + gl (pool out in SQL); unknown alias counts fail open to listings (pre-0018 rule); the pool term is never added back
     assert j["total"] == 2

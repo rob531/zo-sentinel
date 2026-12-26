@@ -117,6 +117,34 @@ class WatchlistCreateRequest(BaseModel):
     reason: str = ""
 
 
+def _served_state(db: Session, sid: str) -> tuple:
+    """(the listing's registry row, served tier, tier_withheld, canonical id) for a watched listing.
+
+    A watch is created for ANY server_id (POST does not check it), so reading the raw registry
+    row here served what the public page hides: an alias listing's own stale tier instead of its
+    canonical's (the /verdict_summary rule, app.rating_view.pool_safe_canonical), and the stale
+    pre-recalibration tier of a held-back (agent-payments) pool listing (app.rating_view.tier_hidden;
+    served_tier.registry_target leaves the pool's registry tier untouched on purpose). The same
+    rule as GET /servers/{id}/verdict (r11-250, #19579). A failed pool read withholds the tier."""
+    reg = db.get(McpServerRegistry, sid) if sid else None
+    if reg is None:
+        return None, "unknown", False, None
+    from app.rating_view import pool_safe_canonical
+    from server_verdict_router import _hidden_ids
+
+    src = reg
+    canon = pool_safe_canonical(db, sid)
+    if canon != sid:
+        canon_row = db.get(McpServerRegistry, canon)
+        if canon_row is not None:
+            src = canon_row
+        else:
+            canon = sid
+    if src.server_id in _hidden_ids(db, [src.server_id]):
+        return reg, None, True, canon
+    return reg, (src.risk_tier or "unassessed"), False, canon
+
+
 @router.get("/api/watchlist")
 def list_watchlist(
     db: Session = Depends(get_session),
@@ -131,13 +159,17 @@ def list_watchlist(
     for p in rows:
         meta = dict(p.facet_filters or {})
         sid = str(meta.get("server_id") or "")
-        reg = db.get(McpServerRegistry, sid) if sid else None
+        reg, tier, withheld, canon = _served_state(db, sid)
         items.append({
             "id": p.id,
             "server_id": sid,
             "server_name": reg.name if reg else sid,
             "url": reg.url if reg else "",
-            "risk_tier": (reg.risk_tier or "unassessed") if reg else "unknown",
+            "risk_tier": tier,
+            # Additive (r11-254): the canonical answering for an alias listing, and whether the
+            # tier is withheld (held-back pool, as on the public page).
+            "canonical_server_id": canon if canon and canon != sid else None,
+            "tier_withheld": withheld,
             "decision": meta.get("decision", "watching"),
             "condition": meta.get("condition", ""),
             "expires_at": meta.get("expires_at"),

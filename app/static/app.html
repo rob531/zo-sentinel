@@ -267,7 +267,7 @@ function rowHtml(x,showCmp=true){
   return `<div class="row"><a class="nm" href="/app/server/${esc(x.server_id)}" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();go('/app/server/${esc(x.server_id)}');}">
   <b>${esc(x.name||x.server_id)}</b><span>${esc(x.url||x.registry_source||'')}</span></a>${cb}${b}</div>`;}
 
-let exState={q:'',risk:'',offset:0};
+let exState={q:'',risk:'',after:'',next:null,back:[]},exSeq=0;
 function viewExplore(){
   E('pageTitle').textContent='Explore the registry';
   E('view').innerHTML=`<div id="cmpbar" class="cmpbar" style="display:none"></div>
@@ -287,15 +287,22 @@ function viewExplore(){
 async function shadowDecide(q,risk){if(!q)return;try{const t=await tok();fetch('/api/decide/shadow',{method:'POST',
   headers:Object.assign({'Content-Type':'application/json'},t?{Authorization:'Bearer '+t}:{}),
   body:JSON.stringify({q:q.slice(0,300),actual:'explore',risk:risk||null}),keepalive:true}).catch(()=>{});}catch(e){}}
-async function doSearch(off){exState.q=E('q').value.trim();exState.risk=E('risk').value;exState.offset=Math.max(0,off);
-  if(off===0)shadowDecide(exState.q,exState.risk);
+async function doSearch(after,back){exState.q=E('q').value.trim();exState.risk=E('risk').value;exState.after=after||'';
+  exState.back=back||[];exState.next=null;const seq=++exSeq;E('next').disabled=true;
+  if(!after)shadowDecide(exState.q,exState.risk);
   E('results').innerHTML='<p class="muted">searching…</p>';
-  try{const d=await j(`/api/servers?q=${encodeURIComponent(exState.q)}&risk=${exState.risk}&limit=25&offset=${exState.offset}`);
-    E('results').innerHTML=d.servers.length?d.servers.map(x=>rowHtml(x,true)).join(''):'<p class="muted">no matches</p>';
-    E('prev').disabled=exState.offset===0; E('next').disabled=d.servers.length<25;
+  try{const d=await j(`/api/servers?q=${encodeURIComponent(exState.q)}&risk=${exState.risk}&limit=25&after=${encodeURIComponent(exState.after)}`);
+    if(seq!==exSeq)return;   // a newer search or page replaced this one
+    E('results').innerHTML=d.servers.length?d.servers.map(x=>rowHtml(x,true)).join(''):
+      (d.next_after?'<p class="muted">no matches in this stretch of the registry; next › keeps looking</p>':'<p class="muted">no matches</p>');
+    // r11-267: a risk-filtered page can hold fewer than 25 rows and still have more after it;
+    // page on the server's keyset cursor (next_after), never on a short page.
+    exState.next=d.next_after||null;
+    E('prev').disabled=!exState.after; E('next').disabled=exState.next===null;
     refreshMe();
-  }catch(e){E('results').innerHTML='<p style="color:var(--HIGH)">⚠ '+esc(e.message)+'</p>';}}
-function page(d){doSearch(exState.offset+d*25);}
+  }catch(e){if(seq===exSeq)E('results').innerHTML='<p style="color:var(--HIGH)">⚠ '+esc(e.message)+'</p>';}}
+function page(d){if(d>0){if(exState.next===null)return;doSearch(exState.next,exState.back.concat([exState.after]));}
+  else{const b=exState.back.slice(),prev=b.pop()||'';doSearch(prev,prev?b:[]);}}
 
 async function viewCompare(){
   E('pageTitle').textContent='Side-by-side comparison';

@@ -490,9 +490,17 @@ def _hit(db: Session, r, reveal: bool = True) -> dict:
     return _hits_batch(db, [r], reveal=reveal)[0]
 
 
+# r11-267: most LIMIT=limit chunks one risk-filtered page reads to fill itself (each chunk is its
+# own statement under the read budget; the first is the unchanged pre-r11-267 query).
+FILTERED_MAX_CHUNKS = 4
+# ... and stops reading further chunks once this much wall time is spent (the 2-worker pool must
+# not be pinned for several statement budgets by one request; the cursor resumes the rest).
+FILTERED_BUDGET_S = 6.0
+
+
 @router.get("/servers")
 def search_servers(q: str = "", risk: str = "", source: str = "",
-                   limit: int = 30, offset: int = 0,
+                   limit: int = 30, offset: int = 0, after: str = "",
                    db: Session = Depends(get_session),
                    principal: Principal = Depends(get_principal)) -> dict:
     """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination."""
@@ -531,11 +539,11 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
         conds.append(text(not_alias_sql("mcp_server_registry.server_id")))
         conds.append(McpServerRegistry.name.isnot(None))
         conds.append(func.length(func.trim(McpServerRegistry.name)) >= 2)
+    filtered = bool(risk.strip()) and reveal
+    want = risk.strip().upper()
     stmt = select(McpServerRegistry)
     if conds:
         stmt = stmt.where(and_(*conds))
-    # PK-ordered early termination: avoids sorting 80k+ matching rows in memory on broad queries.
-    stmt = stmt.order_by(McpServerRegistry.server_id).offset(offset).limit(limit)
     # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
     # plus the EXISTS risk predicate cannot use a btree index, so a filtered Explore
     # search (e.g. q=stripe&risk=CRITICAL) can seq-scan the full 600k+ registry on the
@@ -546,9 +554,42 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     # sqlite (dev/CI). The root cure -- a trigram / lower(name) index -- is a prod-schema
     # change (HELD); this guard is the behaviour-preserving availability floor under it.
     arm_statement_timeout(db)
+    # r11-267: the risk prefilter is a superset (any overall_risk row of that label, from any
+    # model), and the published-tier post-filter drops the rest, so a page of `limit` rows came
+    # back short on prod (risk=CRITICAL: 21-28 of 30 on 10/10 pages) and the /app Explore view
+    # disabled "next" on page 1 (servers.length < 25), hiding the rest of the tier. A short
+    # filtered page now reads further chunks by keyset (server_id > last row read), each the
+    # same LIMIT=limit statement as the first. A wider LIMIT flips the prod plan to a full
+    # label scan and 503s risk=HIGH, and so does a deep OFFSET (prod, risk=HIGH: offset<=25
+    # 0.04s, offset>=50 7-14s against the 8s budget; the same rows by keyset 0.09s). So it
+    # returns next_after, a keyset cursor (the last listing read; pass it back as `after`, which
+    # replaces offset), plus next_offset for offset callers; both None once nothing is left.
+    after = after.strip()[:512]
     try:
-        rows = db.execute(stmt).scalars().all()
-        hits = _hits_batch(db, rows, reveal)
+        hits, consumed, last, more = [], 0, (after or None), False
+        first = True
+        t0 = time.monotonic()
+        for _ in range(FILTERED_MAX_CHUNKS if filtered else 1):
+            q_ = stmt if last is None else stmt.where(McpServerRegistry.server_id > last)
+            # PK-ordered early termination: avoids sorting 80k+ matching rows in memory.
+            q_ = q_.order_by(McpServerRegistry.server_id).limit(limit)
+            if first and not after:
+                q_ = q_.offset(offset)
+            first = False
+            rows = db.execute(q_).scalars().all()
+            more = len(rows) == limit          # a full chunk: the prefilter may hold more rows
+            for i, h in enumerate(_hits_batch(db, rows, reveal)):
+                consumed += 1
+                last = rows[i].server_id
+                if not filtered or (h.get("published_overall_risk") or "").upper() == want:
+                    hits.append(h)
+                    if len(hits) == limit:
+                        more = more or i + 1 < len(rows)
+                        break
+            if len(hits) == limit or not more:
+                break
+            if time.monotonic() - t0 > FILTERED_BUDGET_S:
+                break      # short page, but next_after still resumes after the last row read
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -558,11 +599,13 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                         "or a source filter) and retry"),
             ) from e
         raise
-    if risk.strip() and reveal:   # keep results consistent with badges (published tier)
-        want = risk.strip().upper()
-        hits = [h for h in hits if (h.get("published_overall_risk") or "").upper() == want]
+    next_after = last if more else None
+    next_offset = offset + consumed if more and not after else None
+    if next_offset is not None and next_offset > MAX_OFFSET:
+        next_offset = None   # the offset clamp would re-serve an earlier page
     return {"servers": hits, "count": len(hits),
-            "offset": offset, "limit": limit, "reveal": reveal}
+            "offset": offset, "limit": limit, "reveal": reveal,
+            "next_offset": next_offset, "next_after": next_after}
 
 
 def _compute_summary(db: Session) -> dict:

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 import served_tier
 from app.db import get_session
+from app.identity import canonical_of
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import stored_unrated
 from app.read_surface_guard import require_small_corpus
@@ -33,6 +34,7 @@ class ScoringConsistencyResponse(BaseModel):
     none. consistency_score is 1.0 on a match and null when there is nothing to compare.
     """
     server_id: str
+    requested_server_id: Optional[str] = None   # set when the requested id is an alias listing
     name: Optional[str] = None
     status: str                      # assessed | unassessed | unrated | under_recalibration
     sft_risk_tier: Optional[str] = None
@@ -117,9 +119,24 @@ def get_scoring_consistency(server_id: str, session=Depends(get_session)):
     server = session.get(McpServerRegistry, server_id)
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
+    # An alias listing (server_identity: the same server listed by another directory) answers
+    # with its canonical's one assessment, as /s/{alias} (301), the badge and the MCP
+    # get_assessment tool already do (app/identity.py). On prod 2026-12-26 these per-server JSON
+    # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
+    # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
+    # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
+    requested_id = server_id
+    canon = canonical_of(session, server_id)
+    if canon != server_id:
+        canon_row = session.get(McpServerRegistry, canon)
+        if canon_row is not None:
+            server_id, server = canon, canon_row
     scores = session.execute(
         select(McpLlmAxisScore).where(McpLlmAxisScore.server_id == server_id)).scalars().all()
-    return _assess(server, scores)
+    found = _assess(server, scores)
+    if requested_id != server_id:
+        found.requested_server_id = requested_id
+    return found
 
 
 @router.get("/scoring/consistency-anomalies", response_model=AnomalyListResponse)

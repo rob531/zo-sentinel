@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 import served_tier
 from app.db import get_session
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import stored_unrated
 from app.read_surface_guard import require_small_corpus
@@ -126,7 +126,7 @@ def get_scoring_consistency(server_id: str, session=Depends(get_session)):
     # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
     # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
     requested_id = server_id
-    canon = canonical_of(session, server_id)
+    canon = pool_safe_canonical(session, server_id)
     if canon != server_id:
         canon_row = session.get(McpServerRegistry, canon)
         if canon_row is not None:

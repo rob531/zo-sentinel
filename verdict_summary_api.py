@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.identity import canonical_of
+from app.rating_view import pool_safe_canonical
 from app.rating_view import shown_scores, tier_hidden
 from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
@@ -28,7 +28,7 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
     # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
     requested_id = server_id
-    canon = canonical_of(session, server_id)
+    canon = pool_safe_canonical(session, server_id)
     if canon != server_id:
         canon_row = session.query(McpServerRegistry).filter(McpServerRegistry.server_id == canon).first()
         if canon_row is not None:

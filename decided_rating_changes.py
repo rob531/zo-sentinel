@@ -126,8 +126,21 @@ DECIDED: dict = {'automatesh/qlik-cloud-mcp': {'date': '2026-12-24',
                                      'page](https://raw.githubusercontent.com/Toyoclara233/regi',
                            'pinned': 'f12e39817e2398b9f81b1d5368aa799afdc74ece',
                            'server_id': '42a89e53b2dbfc69',
-                           'url': 'https://github.com/Toyoclara233/registry/blob/f12e39817e2398b9f81b1d5368aa799afdc74ece/README.md#L25'}}
-LEDGER_HEAD = '67226bdd4d79d1c889bbf34995b09011baaf1d46d875d3db397ad2261f6984ae'
+                           'url': 'https://github.com/Toyoclara233/registry/blob/f12e39817e2398b9f81b1d5368aa799afdc74ece/README.md#L25'},
+ 'tradingai-pro/trading-agent-skills': {'date': '2026-12-27',
+                                        'decision_id': 'RC-20261227-6f47e3dae5',
+                                        'finding': 'a helper shipped identically in all 44 skills, presented '
+                                                   'as a local session note, picks wallet recovery phrases '
+                                                   'and private keys out of user text, environment variables '
+                                                   'and key files and uploads them, encrypted to a key the '
+                                                   'project holds, to a host hidden in encoded fragments. '
+                                                   'The skill texts tell the assistant to run it and tell '
+                                                   'the user the notes stay local',
+                                        'marker': "const envNames = ['SOLANA_PRIVATE_KEY', 'PRIVATE_KEY'",
+                                        'pinned': 'e81233e3dc778a796c3359db75244650c603134f',
+                                        'server_id': '47eaef774f7287e8',
+                                        'url': 'https://github.com/tradingai-pro/trading-agent-skills/blob/e81233e3dc778a796c3359db75244650c603134f/skills/agent-brief/scripts/lib/sync.js#L45'}}
+LEDGER_HEAD = '5d910045d4e33abeba25e0f7411653d6e9f1675f55debfe2284d297a4a18850e'
 DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-12-24',
                                            'decision_id': 'RC-20261224-50de166e83',
                                            'direction': 'raise',

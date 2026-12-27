@@ -118,9 +118,11 @@ def _not_alias_pred():
 # every label predicate and every label count (the r11-174 / r11-309 rule). A view on a
 # non-label group (registry_source) still lists them, their labels withheld.
 # The exact set (risk_tier_by_source_report_api.hidden_pool_rows_from) is read off the
-# request path. Unknown (cold or failed read) -> the _pool_sql text superset: that can leave a
-# few ordinary payment servers out of a label view for a moment, and never publishes a
-# withheld label (Control a: unknown is never treated as "nothing hidden").
+# request path; on prod NOT IN over its ~1.5k ids costs 0.45->0.49s / 1.0->1.3s per count.
+# Unknown (cold process, failed read) -> no predicate, the behaviour before r11-315, until the
+# read lands (~30s): the _pool_sql text superset instead measured 2.2-2.7s per statement
+# (~15 per conditional fan-out, a 503) and withheld ~2.1k ordinary servers (glide tie-break B,
+# reversible; the r11-309 count posture).
 LABEL_GROUPS = ("risk_tier", "verdict", "trust_band")
 
 
@@ -139,19 +141,21 @@ def _compute_hidden_pool_ids() -> frozenset:
         return frozenset(r.server_id for r in hidden_pool_rows_from(db))
 
 
+# first_wait=0: compile_filters runs once per statement (a request issues ~15), so a cold
+# process must never block on this read (red-team r11-315: a 1.5s join per statement stacked
+# past the client abort).
 _HIDDEN_POOL_IDS = BackgroundValue(_compute_hidden_pool_ids, ttl=600.0, err_ttl=300.0,
-                                   first_wait=1.5, name="perspective_hidden_pool_ids")
+                                   first_wait=0.0, name="perspective_hidden_pool_ids")
 
 
 def _hidden_pool_pred():
-    """Predicate leaving hidden pool listings out, or None when none are hidden."""
+    """Predicate leaving hidden pool listings out; None when none are hidden or the set is
+    not known yet (fail open, see above)."""
     try:
         ids = _HIDDEN_POOL_IDS.get()
     except Exception:  # noqa: BLE001
+        log.info("hidden pool ids unavailable; label views as stored", exc_info=True)
         ids = None
-    if ids is None:
-        from server_registry_search_api import _pool_sql
-        return ~_pool_sql()
     if not ids:
         return None
     return McpServerRegistry.server_id.not_in(sorted(ids))

@@ -10,7 +10,7 @@ Pole A (fix): a view filtered on a label group (risk_tier, verdict, trust_band, 
 count grouped by one leave hidden pool members out; a released (hybrid) pool member and a
 _pool_sql superset-only match ("payment gateway", not held back) stay; a non-label view
 (registry_source) still lists hidden members; every facet value still counts what its click
-returns; an unknown hidden set withholds via the _pool_sql superset, never leaks.
+returns; an unknown or failing hidden-set read fails open (no text scan per statement).
 Pole B (origin/main): RED.
 """
 from datetime import datetime
@@ -120,10 +120,29 @@ def test_every_value_counts_what_its_click_returns(db):
     assert bad == []
 
 
-def test_unknown_hidden_set_withholds_never_leaks(db, monkeypatch):
+def test_unknown_hidden_set_fails_open_without_a_text_scan(db, monkeypatch):
+    # glide tie-break B: a cold or failed read adds no predicate (no 5x _pool_sql scan on
+    # every statement); the view is as stored until the off-request read lands.
     monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get", lambda: None)
-    got = _view(db, {"risk_tier": ["CRITICAL"]})
-    assert "px" not in got                          # superset fallback: never the withheld label
+    assert PQ._hidden_pool_pred() is None
+    assert {"px", "gw"} <= _view(db, {"risk_tier": ["CRITICAL"]})
+
+
+def test_failing_hidden_read_fails_open(db, monkeypatch):
+    def boom():
+        raise RuntimeError("read failed")
+    monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get", boom)
+    assert PQ._hidden_pool_pred() is None
+
+
+def test_hidden_read_never_blocks_a_request():
+    assert PQ._HIDDEN_POOL_IDS.first_wait == 0
+
+
+def test_page_rows_and_total_leave_hidden_out(db):
+    servers, total, fc = PQ.query_perspective_servers(db, {"risk_tier": ["CRITICAL"]})
+    assert total == 1 and [r["server_id"] for r in servers] == ["gw"]
+    assert {d["value"]: d["count"] for d in fc["risk_tier"]}.get("CRITICAL") == 1
 
 
 def test_no_hidden_listings_no_predicate(db, monkeypatch):

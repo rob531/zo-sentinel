@@ -128,6 +128,14 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
             aliases += 1
         if t is None:
             hidden += 1
+            # Reverse of held_but_served below: the site hides a row the planner would write a tier
+            # for (Fly's allowlist dropped a version the tower copy still lists), so the sync would
+            # publish into the registry a tier the page withholds (red-team r11-322 #4).
+            if planned.get(canon) is not None:
+                planner_mism += 1
+                if len(planner_examples) < 5:
+                    planner_examples.append({"server_id": sid, "canonical": canon,
+                                             "planner": planned[canon], "served": "hidden"})
             continue
         reg = registry.get(canon)
         if reg != t:                   # exact, as registry readers compare
@@ -135,24 +143,78 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
             if len(examples) < 5:
                 examples.append({"server_id": sid, "canonical": canon, "registry": reg, "served": t})
         target = planned.get(canon)
-        if target is not None and target != t:
+        # A planner target of None means "held back, leave untouched". The site serving a tier for
+        # that server is a planner/live disagreement too: the tower's allowlist leaves out a version
+        # Fly serves, so the sync never writes the row (r11-322: v6c_x402_hybrid, 966 stale rows).
+        held_but_served = canon in planned and target is None
+        if held_but_served or (target is not None and target != t):
             planner_mism += 1
             if len(planner_examples) < 5:
-                planner_examples.append({"server_id": sid, "canonical": canon, "planner": target,
+                planner_examples.append({"server_id": sid, "canonical": canon,
+                                         "planner": target if target is not None else "held_back",
                                          "served": t})
     return {"mismatch": mism, "hidden_skipped": hidden, "aliases_resolved": aliases,
             "examples": examples, "planner_vs_live_mismatch": planner_mism,
             "planner_examples": planner_examples}
 
 
-def sample(conn, n: int, origin: str) -> dict:
+# Same superset as server_registry_search_api._POOL_NEEDLES; served_tier.held_back is the exact rule.
+POOL_NEEDLES = ("payment", "commerce", "x402", "ap2", "ucp")
+_POOL_SQL = ("SELECT server_id, name, description, url FROM mcp_server_registry WHERE "
+             + " OR ".join(["(coalesce(name,'') || ' ' || coalesce(description,'') || ' ' || "
+                            "coalesce(url,'')) ILIKE %s"] * len(POOL_NEEDLES)))
+
+
+def pool_ids(cur, k: int, rng=random) -> list:
+    """Up to k random members of the agent-payments pool (served_tier.held_back). The pool is ~0.6%
+    of the registry, so a uniform sample of 200 holds about one member, and the pool is exactly where
+    the tower's and Fly's allowlists can differ (r11-322). A failed read rolls back to its savepoint
+    and raises PoolReadFailed; sample() then reports pool_error, never a clean pool."""
+    if k <= 0:
+        return []
+    cur.execute("SAVEPOINT guard_pool")
+    try:
+        cur.execute(_POOL_SQL, ["%" + n + "%" for n in POOL_NEEDLES])
+        ids = [r[0] for r in cur.fetchall() if ST.held_back(r[1], r[2], r[3])]
+        cur.execute("RELEASE SAVEPOINT guard_pool")
+    except Exception:  # noqa: BLE001 -- fail soft: the full pass and uniform sample still judge
+        cur.execute("ROLLBACK TO SAVEPOINT guard_pool")
+        raise PoolReadFailed()
+    return rng.sample(ids, min(k, len(ids)))
+
+
+class PoolReadFailed(RuntimeError):
+    """The pool read failed; sample() records pool_error and carries on without the stratum."""
+
+
+def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
+    """Live sample of n uniform registry rows, plus up to pool_n agent-payments pool members."""
     cur = conn.cursor()
     cur.execute("SELECT server_id FROM mcp_server_registry TABLESAMPLE SYSTEM (0.5) LIMIT %s", (n * 3,))
     rows = [r[0] for r in cur.fetchall()]
     random.shuffle(rows)
-    errors, live = 0, {}
+    pool_error = None
+    try:
+        drawn = pool_ids(cur, pool_n)
+        pool = [p for p in drawn if p not in rows]
+        if pool_n > 0 and not drawn:   # the pool holds thousands: empty = the rule or SQL regressed
+            pool_error = "pool empty"
+    except PoolReadFailed:
+        pool, pool_error = [], "pool read failed"
+    errors, live, pool_live, pool_errors = 0, {}, 0, 0
+    for sid in pool:
+        try:
+            t, ok = live_tier_paced(origin, sid)
+        except Exception:  # noqa: BLE001 -- counted, never silent
+            pool_errors += 1
+            continue
+        if not ok:
+            pool_errors += 1
+            continue
+        live[sid] = t
+        pool_live += 1
     for sid in rows:
-        if len(live) >= n:
+        if len(live) - pool_live >= n:
             break
         try:
             t, ok = live_tier_paced(origin, sid)
@@ -185,7 +247,9 @@ def sample(conn, n: int, origin: str) -> dict:
             registry[r[0]] = r[4]
             target, _ = B.plan_row(*r, withhold=r[0] in held)
             planned[r[0]] = target
-    out = {"checked": len(live), "errors": errors}
+    out = {"checked": len(live), "errors": errors, "pool_checked": pool_live, "pool_errors": pool_errors}
+    if pool_n > 0 and (pool_error or (pool and not pool_live)):
+        out["pool_error"] = pool_error or "every pool lookup failed"
     out.update(compare_live(live, cmap, registry, planned))
     return out
 
@@ -444,6 +508,9 @@ def main(argv=None) -> int:
                     help="connect to --port as is (no live-proxy check, never starts a proxy)")
     ap.add_argument("--origin", default="https://ai-assaymark.ai")
     ap.add_argument("--sample", type=int, default=60)
+    ap.add_argument("--pool-sample", type=int, default=20,
+                    help="extra live lookups drawn from the agent-payments pool, where the tower and "
+                         "Fly allowlists can differ (r11-322); 0 = uniform sample only, as before")
     ap.add_argument("--skip-full", action="store_true", help="live sample only (fast)")
     ap.add_argument("--status-out", default=None, help="write the JSON summary here")
     ap.add_argument("--alert", action="store_true")
@@ -505,14 +572,14 @@ def main(argv=None) -> int:
             # --since-hours cure can never reach? (verdict/alert below are unchanged.)
             summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours,
                                                    a.sync_cadence_hours, since=sync_since)
-        summary["live_sample"] = sample(conn, a.sample, a.origin)
+        summary["live_sample"] = sample(conn, a.sample, a.origin, a.pool_sample)
         conn.close()
     except Exception as e:  # noqa: BLE001
         summary["error"] = f"{type(e).__name__}: {e}"[:400]
         rc = 3
     if rc == 0:
         ls = summary["live_sample"]
-        if ls["checked"] < max(10, a.sample // 3):
+        if ls["checked"] - ls.get("pool_checked", 0) < max(10, a.sample // 3):
             summary["verdict"] = "UNKNOWN (live sample too small)"
             rc = 3
         drift = (summary.get("full", {}).get("drift_rows", 0) + ls["mismatch"]
@@ -521,7 +588,8 @@ def main(argv=None) -> int:
             summary["verdict"] = "DRIFT"
             rc = 2
         elif rc == 0:
-            summary["verdict"] = "OK"
+            summary["verdict"] = ("OK (pool stratum unavailable: %s)" % ls["pool_error"]
+                                  if ls.get("pool_error") else "OK")
     else:
         summary["verdict"] = "UNKNOWN (measurement failed)"
     page = False

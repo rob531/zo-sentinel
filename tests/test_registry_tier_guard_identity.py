@@ -48,9 +48,12 @@ def test_real_drift_on_the_canonical_is_still_caught():
     assert r["examples"][0]["canonical"] == "canon1"
 
 
-def test_hidden_and_held_back_are_skipped():
+def test_hidden_is_skipped_but_held_back_yet_served_is_a_planner_mismatch():
+    # x: the site hides it -> skipped. y: the planner holds it back (leave untouched) while the site
+    # serves LOW -> the tower and Fly allowlists differ, which is a planner/live disagreement (r11-322;
+    # this test used to assert 0 here, the blind spot that let 966 released x402 rows stay stale).
     r = G.compare_live({"x": None, "y": "LOW"}, {}, registry={"y": "LOW"}, planned={"y": None})
-    assert r["hidden_skipped"] == 1 and r["mismatch"] == 0 and r["planner_vs_live_mismatch"] == 0
+    assert r["hidden_skipped"] == 1 and r["mismatch"] == 0 and r["planner_vs_live_mismatch"] == 1
 
 
 def test_canonical_map_resolves_from_server_identity(monkeypatch):

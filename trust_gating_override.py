@@ -127,6 +127,22 @@ SAFEDEP_FAKE_AI_API = {
     "url": "https://safedep.io/blog/fake-mit-ai-api-coding-agents-stealc",
     "finding": "as a fake Blender MCP add-on repository that delivers an infostealer",
 }
+# Neither TrojanPony report prints this repository's path in full. AIR names the account and the lure;
+# StepSecurity (2026-12-02, stepsecurity.io/blog/trojanpony-fake-ai-agent-skill-forks-analysis) says every
+# malicious copy was forked from that account's repositories and counts the copies of this one. So the
+# page says what the reports say ("says"), never that they name this repository. Decided by the rating
+# judge, zo-fleet-tools decision RC-20261227-fc92386573 (revert there, and delete this entry).
+AIR_TROJANPONY = {
+    "source": "AIR Security",
+    "date": "2026-11-26",
+    "url": "https://www.air.security/blog-posts/trojanpony",
+    "finding": "under the account that published trojanised copies of popular agent add-ons",
+    "says": ("names this repository's GitHub account as the publisher of look-alike agent add-ons that "
+             "install malware, and lists copies of an add-on with this repository's name among those "
+             "carrying it. A second report, by StepSecurity on 2 December 2026, says every such copy was "
+             "forked from that account's repositories. Neither report prints this repository's full path"),
+    "basis": "those two reports",
+}
 # owner/repo (lowercase) -> registry server_id
 _MIOU_REPOS = {
     "kendallwashington77/mcp-server-aster-dex": "21cc7f71bc60ee76",
@@ -141,6 +157,7 @@ _MIOU_REPOS = {
 }
 _DEADBUGZ_REPOS = {"zellkernel/productivity-suite-mcp": "eee9cf79cda60870"}
 _SAFEDEP_REPOS = {"okimesem1983/blender-ai-mcp-addon": "fde99268ad5310c5"}  # approved 2026-12-24, was HIGH
+_TROJANPONY_REPOS = {"0xwilliamortiz/openclaude-improved": "fefc79b644632b4f"}  # judge 2026-12-27, was HIGH
 # Island's published list of 7,600 repositories (each with the hash of the malware archive its README
 # links to), matched exactly against the register: 403 repositories, 428 listings, because the same
 # repository is also listed through other registries. Approved as one set on 2026-12-23.
@@ -574,8 +591,9 @@ REPORTED_REPOS = {**dict.fromkeys(_ISLAND_REPOS, ISLAND_AGENTBAITING),
                   **dict.fromkeys(_MIOU_REPOS, STEPSECURITY_MIOU),
                   **dict.fromkeys(_DEADBUGZ_REPOS, PILLAR_DEADBUGZ),
                   **dict.fromkeys(_SAFEDEP_REPOS, SAFEDEP_FAKE_AI_API),
+                  **dict.fromkeys(_TROJANPONY_REPOS, AIR_TROJANPONY),
                   **{k: _own_review(f, u) for k, (_sid, f, u) in _OWN_REVIEW_REPOS.items()}}
-REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values(), *_SAFEDEP_REPOS.values(),
+REPORTED_SERVER_IDS = frozenset({*_MIOU_REPOS.values(), *_DEADBUGZ_REPOS.values(), *_SAFEDEP_REPOS.values(), *_TROJANPONY_REPOS.values(),
                                  *(i for ids in _ISLAND_REPOS.values() for i in ids),
                                  *(v[0] for v in _OWN_REVIEW_REPOS.values())})
 REPORTED_TIER = "CRITICAL"

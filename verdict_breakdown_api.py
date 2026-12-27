@@ -588,9 +588,8 @@ FILTERED_MAX_CHUNKS = 4
 # ... and stops reading further chunks once this much wall time is spent (the 2-worker pool must
 # not be pinned for several statement budgets by one request; the cursor resumes the rest).
 FILTERED_BUDGET_S = 6.0
-# r11-285: the alias statement joins an offset page only this shallow (it must merge offset+limit
-# rows of both streams; the keyset cursor `after` has no such bound).
-ALIAS_OFFSET_MAX = 200
+class _AliasOffsetTimeout(Exception):
+    """The alias statement timed out on an offset page past the first (r11-289): 503, retry."""
 
 
 @router.get("/servers")
@@ -633,8 +632,6 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     # canonical, as a second statement merged by server_id (see _alias_listing_stmt).
     alias_stmt = (_alias_listing_stmt(q_conds, want)
                   if filtered and q.strip() and want != UNRATED else None)
-    if alias_stmt is not None and not after and offset + limit > ALIAS_OFFSET_MAX:
-        alias_stmt = None
     if conds:
         stmt = stmt.where(and_(*conds))
     # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
@@ -681,13 +678,18 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                 if st is stmt:
                     got = db.execute(q_).scalars().all()
                 elif alias_buf is not None:
-                    got = [r for r in alias_buf if last is None or r.server_id > last][:n]
-                    rows.extend(got)
-                    continue      # exhausted stream: a buffer read never implies more rows
+                    left = [r for r in alias_buf if last is None or r.server_id > last]
+                    more = more or len(left) > n   # a buffer filled at n=skip+limit can outlast n
+                    rows.extend(left[:n])
+                    continue
                 else:
                     got = _read_alias_stream(db, q_)
-                    if got is None:   # timed out: serve this page as before r11-285
-                        alias_stmt, got = None, []
+                    if got is None:
+                        if skip:
+                            # an offset page counts rows of the merged stream; serving it from
+                            # the main stream alone would skip main rows (red-team r11-289 F2)
+                            raise _AliasOffsetTimeout()
+                        alias_stmt, got = None, []   # serve this page as before r11-285
                     elif len(got) < n:
                         alias_buf = got
                 more = more or len(got) == n
@@ -711,6 +713,10 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                 break
             if time.monotonic() - t0 > FILTERED_BUDGET_S:
                 break      # short page, but next_after still resumes after the last row read
+    except _AliasOffsetTimeout:
+        raise HTTPException(status_code=503, detail=(
+            "search exceeded the read budget -- this filter combination is too slow to serve "
+            "right now; page with next_after instead of offset, or narrow it and retry"))
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(

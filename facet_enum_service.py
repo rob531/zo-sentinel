@@ -85,14 +85,37 @@ def trust_band_for(score: Optional[float], lo: float, hi: float) -> Optional[str
     return TRUST_BANDS[idx]
 
 
+def _server_pred():
+    """r11-311: the membership rule a FILTERED perspective counts with
+    (perspective_query_api.compile_filters appends its r11-245 not-alias predicate to
+    every non-empty filter set): one row per server, its canonical listing. The global
+    universe below is what /api/facets and an unfiltered perspective show, and clicking
+    one of its values IS that filtered view, so it counts the same rows: before this, a
+    facet button promised every directory listing (aliases included) and the click
+    returned fewer. None when identity resolution is off (IDENTITY_RESOLVE=0): per
+    listing, as before, which is also what compile_filters does then."""
+    from perspective_query_api import _not_alias_pred   # lazy: that module imports this one
+    return _not_alias_pred()
+
+
 def compute_facets(db: Session) -> Dict[str, List[dict]]:
-    """The full facet universe with counts. One bounded aggregate per facet."""
+    """The full facet universe with counts. One bounded aggregate per facet.
+
+    Every CLICKABLE group (registry facets, trust_band, axis:*, has_known_cve) counts
+    servers as a filtered perspective counts them (_server_pred), so a value's count
+    equals the total of the view {group: [value]}. referenced_in_threat_intel has no
+    filter predicate (compile_filters ignores it) and is counted as before."""
     facets: Dict[str, List[dict]] = {}
+    member = _server_pred()
+
+    def _where(q, *preds):
+        preds = [p for p in (*preds, member) if p is not None]
+        return q.where(*preds) if preds else q
 
     for col_name in REGISTRY_FACETS:
         col = getattr(McpServerRegistry, col_name)
         rows = db.execute(
-            select(col, func.count()).where(col.is_not(None)).group_by(col)
+            _where(select(col, func.count()), col.is_not(None)).group_by(col)
         ).all()
         facets[col_name] = sorted(
             ({"value": str(v), "count": int(c)} for v, c in rows if v),
@@ -113,16 +136,24 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
                     (ts < lo_f + 2 * width, TRUST_BANDS[1]),
                     (ts < lo_f + 3 * width, TRUST_BANDS[2]),
                     else_=TRUST_BANDS[3])
-        for b, c in db.execute(select(band, func.count())
-                               .where(ts.is_not(None)).group_by(band)):
+        for b, c in db.execute(_where(select(band, func.count()), ts.is_not(None))
+                               .group_by(band)):
             band_counts[str(b)] = int(c)
     facets["trust_band"] = [{"value": b, "count": band_counts[b]} for b in TRUST_BANDS]
 
     mv = latest_global_model_version(db)
     if mv:
+        # Servers in the registry holding that label at mv: the rows the axis filter
+        # (an EXISTS on mcp_llm_axis_scores at mv) selects. Counting score rows alone
+        # also counted scores of servers with no registry listing and of alias listings.
+        # A plain join is exact without DISTINCT: (server_id, axis_name, model_version)
+        # is unique on the score table and server_id is the registry primary key.
         rows = db.execute(
-            select(McpLlmAxisScore.axis_name, McpLlmAxisScore.label, func.count())
-            .where(McpLlmAxisScore.model_version == mv,
+            _where(select(McpLlmAxisScore.axis_name, McpLlmAxisScore.label, func.count())
+                   .select_from(McpLlmAxisScore)
+                   .join(McpServerRegistry,
+                         McpServerRegistry.server_id == McpLlmAxisScore.server_id),
+                   McpLlmAxisScore.model_version == mv,
                    McpLlmAxisScore.label.is_not(None))
             .group_by(McpLlmAxisScore.axis_name, McpLlmAxisScore.label)
         ).all()
@@ -138,7 +169,7 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
     # module leaves the facet universe untouched.
     try:
         from vuln_facet_extension import extend_facets
-        extend_facets(db, facets)
+        extend_facets(db, facets, member=member)
     except Exception:
         pass
     return facets

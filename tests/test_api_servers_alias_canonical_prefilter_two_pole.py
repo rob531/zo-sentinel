@@ -73,13 +73,13 @@ def client(monkeypatch):
 
 
 def _ids(client, q, risk):
-    j = client.get(f"/api/servers?q={q}&risk={risk}&limit=50").json()
+    j = client.get(f"/api/servers?q={q}&risk={risk}&limit=50&after=").json()
     assert all(h["published_overall_risk"] == risk for h in j["servers"]), j
     return {h["server_id"] for h in j["servers"]}
 
 
 def test_q_alone_shows_the_alias_answering_its_canonical_tier(client):
-    j = client.get("/api/servers?q=al-canhigh&limit=50").json()
+    j = client.get("/api/servers?q=al-canhigh&limit=50&after=").json()
     assert [(h["server_id"], h["published_overall_risk"]) for h in j["servers"]] == [("al-canhigh", "HIGH")]
 
 
@@ -131,8 +131,10 @@ def test_keyset_walk_merges_own_and_alias_streams_without_gap_or_repeat(client):
             assert _walk(client, "can", risk, limit) == want, (risk, limit)
 
 
-def test_offset_walk_over_merged_streams(client):
-    # offset is a raw-row cursor (next_offset = offset + rows consumed), as before r11-285
+def test_offset_caller_reads_the_main_stream_only(client, monkeypatch):
+    # r11-293: no `after` = an offset caller, served exactly as before r11-285 (no alias read)
+    calls = []
+    monkeypatch.setattr(V, "_read_alias_stream", lambda db, q_: calls.append(1) or [], raising=False)
     seen, off = [], 0
     for _ in range(20):
         j = client.get(f"/api/servers?q=can&risk=HIGH&limit=1&offset={off}").json()
@@ -140,14 +142,15 @@ def test_offset_walk_over_merged_streams(client):
         if j["next_offset"] is None:
             break
         off = j["next_offset"]
-    assert seen == ["al-canhigh", "canhigh"]
+    assert seen == ["canhigh"] and calls == []
 
 
-def test_alias_stream_timeout_serves_the_main_page_not_503(client, monkeypatch):
+def test_alias_timeout_before_any_row_is_503_not_a_silent_drop(client, monkeypatch):
+    # red-team r11-289 N2: serving the main rows alone would move next_after past al-canhigh
     monkeypatch.setattr(V, "_read_alias_stream", lambda db, q_: None)
-    r = client.get("/api/servers?q=can&risk=HIGH&limit=50")
-    assert r.status_code == 200
-    assert [h["server_id"] for h in r.json()["servers"]] == ["canhigh"]
+    assert client.get("/api/servers?q=can&risk=HIGH&limit=50&after=").status_code == 503
+    r = client.get("/api/servers?q=can&risk=HIGH&limit=50")   # offset callers never read it
+    assert r.status_code == 200 and [h["server_id"] for h in r.json()["servers"]] == ["canhigh"]
 
 
 def test_read_alias_stream_returns_none_only_on_statement_timeout(monkeypatch):
@@ -200,7 +203,7 @@ def test_exhausted_alias_stream_is_read_once_across_chunks(client, monkeypatch):
     calls = []
     real = V._read_alias_stream
     monkeypatch.setattr(V, "_read_alias_stream", lambda db, q_: calls.append(1) or real(db, q_))
-    j = client.get("/api/servers?q=can&risk=HIGH&limit=2").json()
+    j = client.get("/api/servers?q=can&risk=HIGH&limit=2&after=").json()
     assert [h["server_id"] for h in j["servers"]] == ["al-canhigh", "canhigh"]
     assert len(calls) == 1, calls
     for limit in (1, 2, 3, 50):
@@ -250,24 +253,86 @@ def wide(monkeypatch):
     return TestClient(app)
 
 
-WANT_WIDE = sorted(["c-y"] + [f"b-{i:02d}" for i in range(30)] + [f"m-{i:02d}" for i in range(40)])
+WANT_OWN = sorted(["c-y"] + [f"b-{i:02d}" for i in range(30)])
+WANT_WIDE = sorted(WANT_OWN + [f"m-{i:02d}" for i in range(40)])
 
 
-def test_buffer_filled_at_an_offset_does_not_end_paging(wide):
-    # coverage (not a reproducer: passes pre-fix too): a limit=2 offset walk over junk + own +
-    # aliases sees every HIGH row once; the reproducer is test_buffer_cut_reproducer_from_red_team
-    seen, off = [], 0
-    for _ in range(100):
-        j = wide.get(f"/api/servers?q=-&risk=HIGH&limit=2&offset={off}").json()
+def test_offset_walk_is_the_main_stream_and_keyset_walk_reaches_every_alias(wide, monkeypatch):
+    # red-team r11-289 F2/N1: an offset walk never changes units (no skip, no repeat), and N3: it
+    # never reads offset+limit rows of a second stream. The keyset walk sees every HIGH row once.
+    calls = []
+    real = V._read_alias_stream
+    monkeypatch.setattr(V, "_read_alias_stream", lambda db, q_: calls.append(1) or real(db, q_))
+    for limit in (1, 2, 3, 7, 30):
+        seen, off = [], 0
+        for _ in range(200):
+            j = wide.get(f"/api/servers?q=-&risk=HIGH&limit={limit}&offset={off}").json()
+            seen += [h["server_id"] for h in j["servers"]]
+            if j["next_offset"] is None:
+                break
+            off = j["next_offset"]
+        assert seen == WANT_OWN, limit
+    assert calls == []
+    for limit in (1, 2, 3, 7, 30):
+        assert _walk(wide, "-", "HIGH", limit) == WANT_WIDE, limit
+
+
+def test_merged_first_page_next_offset_continues_the_main_stream(wide):
+    # page 1 by keyset (Explore), then an offset follow-up: next_offset counts MAIN rows only
+    for limit in (2, 5, 30):
+        j = wide.get(f"/api/servers?q=-&risk=HIGH&limit={limit}&after=").json()
+        first = [h["server_id"] for h in j["servers"]]
+        seen, off = [], j["next_offset"]
+        while off is not None:
+            k = wide.get(f"/api/servers?q=-&risk=HIGH&limit={limit}&offset={off}").json()
+            seen += [h["server_id"] for h in k["servers"]]
+            off = k["next_offset"]
+        own_first = [x for x in first if x in WANT_OWN]
+        assert own_first + seen == WANT_OWN, (limit, first, seen)
+
+
+def test_all_alias_page_gives_no_offset_that_re_serves_it(alias_first):
+    j = alias_first.get("/api/servers?q=-&risk=HIGH&limit=2&after=").json()
+    assert [h["server_id"] for h in j["servers"]] == ["a-y0", "a-y1"]
+    assert j["next_offset"] is None and j["next_after"] == "a-y1", j
+
+
+def test_alias_timeout_on_a_later_chunk_ends_the_page_and_resumes_without_gap(wide, monkeypatch):
+    # widen the main prefilter's junk so a limit=5 page needs several chunks; the alias read
+    # times out on every third read: the page ends before that chunk and the
+    # cursor resumes there, so the walk still sees every HIGH row once
+    real = V._read_alias_stream
+    n = {"c": 0}
+
+    def flaky(db, q_):
+        n["c"] += 1
+        return None if n["c"] % 3 == 0 else real(db, q_)
+    monkeypatch.setattr(V, "_read_alias_stream", flaky)
+    monkeypatch.setattr(V, "FILTERED_MAX_CHUNKS", 6)
+    seen, after = [], ""
+    for _ in range(200):
+        r = wide.get(f"/api/servers?q=-&risk=HIGH&limit=5&after={after}")
+        if r.status_code == 503:
+            continue
+        j = r.json()
         seen += [h["server_id"] for h in j["servers"]]
-        if j["next_offset"] is None:
+        if not j["next_after"]:
             break
-        off = j["next_offset"]
+        after = j["next_after"]
     assert seen == WANT_WIDE
 
 
-def test_buffer_cut_reproducer_from_red_team(monkeypatch):
-    # the red-team's exact case: 10 junk rows that fail the post-filter, 5 HIGH aliases
+def _app(db):
+    app = FastAPI()
+    app.include_router(V.router)
+    app.dependency_overrides[get_session] = lambda: db
+    app.dependency_overrides[V.get_principal] = lambda: V.Principal(user_id="t", role="admin")
+    return TestClient(app)
+
+
+@pytest.fixture
+def alias_first(monkeypatch):
+    """HIGH aliases a-y0..a-y4 of canonical z-y sort before every main-stream row."""
     for k in ("SERVING_FULL_MODEL_ALLOWLIST", "IDENTITY_RESOLVE", "UNRATED_DISPLAY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(T, "reported_server_ids", lambda: frozenset())
@@ -275,53 +340,18 @@ def test_buffer_cut_reproducer_from_red_team(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
-    db.add(McpServerRegistry(server_id="c-y", name="c-y", registry_source="x", url="https://e/cy",
+    db.add(McpServerRegistry(server_id="z-y", name="z-y", registry_source="x", url="https://e/zy",
                              scan_count=1, risk_tier="HIGH"))
     for k, (axis, label) in enumerate((("overall_risk", "HIGH"), ("maintainer_trust", "UNKNOWN"))):
-        db.add(McpLlmAxisScore(id=k + 1, server_id="c-y", axis_name=axis, label=label, label_index=1,
+        db.add(McpLlmAxisScore(id=k + 1, server_id="z-y", axis_name=axis, label=label, label_index=1,
                                p_top=0.9, model_version="v3.4_test", scored_at=T0))
-    db.add(ServerIdentity(server_id="c-y", base_key="c-y", identity_key="c-y", identity_class="c",
-                          canonical_server_id="c-y", rule="self"))
-    for i in range(10):
-        db.add(McpServerRegistry(server_id=f"a-j{i:02d}", name=f"a-j{i:02d}", registry_source="x",
-                                 url=f"https://e/j{i}", scan_count=1))
+    db.add(ServerIdentity(server_id="z-y", base_key="z-y", identity_key="z-y", identity_class="c",
+                          canonical_server_id="z-y", rule="self"))
     for i in range(5):
-        sid = f"z-y{i}"
-        db.add(McpServerRegistry(server_id=sid, name=sid, registry_source="y", url=f"https://e/z{i}",
+        sid = f"a-y{i}"
+        db.add(McpServerRegistry(server_id=sid, name=sid, registry_source="y", url=f"https://e/a{i}",
                                  scan_count=1))
-        db.add(ServerIdentity(server_id=sid, base_key="c-y", identity_key="c-y", identity_class="c",
-                              canonical_server_id="c-y", rule="t"))
+        db.add(ServerIdentity(server_id=sid, base_key="z-y", identity_key="z-y", identity_class="c",
+                              canonical_server_id="z-y", rule="t"))
     db.commit()
-    monkeypatch.setattr(V, "_published_tier_prefilter",
-                        lambda want: McpServerRegistry.server_id.like("a-%"))
-    app = FastAPI()
-    app.include_router(V.router)
-    app.dependency_overrides[get_session] = lambda: db
-    app.dependency_overrides[V.get_principal] = lambda: V.Principal(user_id="t", role="admin")
-    c = TestClient(app)
-    j = c.get("/api/servers?q=-&risk=HIGH&limit=2&offset=8").json()
-    assert [h["server_id"] for h in j["servers"]] == ["z-y0", "z-y1"]
-    assert j["next_after"] is not None and j["next_offset"] is not None, j
-
-
-def test_offset_and_keyset_walks_see_every_row_once(wide, monkeypatch):
-    # red-team r11-289 F2: an offset walk must not change units mid-walk (r11-285 dropped the
-    # alias stream past ALIAS_OFFSET_MAX=200; set low here so a pre-fix build crosses it)
-    monkeypatch.setattr(V, "ALIAS_OFFSET_MAX", 10, raising=False)
-    for limit in (3, 7, 30):
-        seen, off = [], 0
-        for _ in range(100):
-            j = wide.get(f"/api/servers?q=-&risk=HIGH&limit={limit}&offset={off}").json()
-            seen += [h["server_id"] for h in j["servers"]]
-            if j["next_offset"] is None:
-                break
-            off = j["next_offset"]
-        assert seen == WANT_WIDE, limit
-        assert _walk(wide, "-", "HIGH", limit) == WANT_WIDE, limit
-
-
-def test_alias_timeout_on_a_later_offset_page_is_503_not_a_gap(wide, monkeypatch):
-    monkeypatch.setattr(V, "_read_alias_stream", lambda db, q_: None)
-    assert wide.get("/api/servers?q=-&risk=HIGH&limit=5&offset=5").status_code == 503
-    j = wide.get("/api/servers?q=-&risk=HIGH&limit=5").json()   # first page: main stream alone
-    assert [h["server_id"] for h in j["servers"]] == ["b-00", "b-01", "b-02", "b-03", "b-04"]
+    return _app(db)

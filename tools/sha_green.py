@@ -104,6 +104,9 @@ IGNORED = ("treewalk-smoke",)
 
 GREEN, RED, UNKNOWN = 0, 1, 2
 
+# _judge reasons meaning "gh could not be asked", as opposed to an answer.
+QUERY_FAILED_REASONS = ("query_failed", "redirect_query_failed")
+
 
 def _gh(path: str):
     """One gh api call. Returns parsed JSON, or None if the call itself failed."""
@@ -208,10 +211,16 @@ def latest_per_name(runs):
     return out
 
 
+class _QueryFailed(Exception):
+    """A gh call failed -- distinct from a query that answered 'nothing'."""
+
+
 def associated_pr_head(repo: str, sha: str):
     """The PR this sha came from -- used only to redirect a tip sha to the head
     where the required contexts actually ran."""
     j = _gh(f"repos/{repo}/commits/{sha}/pulls?per_page=10")
+    if j is None:
+        raise _QueryFailed(f"gh api commits/{sha[:8]}/pulls failed")
     if not j:
         return None, None
     for pr in j:
@@ -245,10 +254,22 @@ def _judge(repo: str, sha: str, allow_redirect: bool):
     # this against the live tip after the self-test fixtures already passed --
     # pre-flight cases must mirror real runtime variance, not just the clean shapes.)
     missing_required = [n for n in REQUIRED if n not in present]
+    # FU-204 (2026-12-27): a redirect whose OWN gh query failed used to be swallowed,
+    # so the tip answered a plain 'absent contexts' UNKNOWN indistinguishable from a
+    # genuinely incomplete sha -- and --self-test read that transient gh failure as a
+    # classifier FAIL (rc=1), which fu_verify reads as RED and auto-reopened FU-204
+    # (12-26 sweep). The verdict is unchanged (still UNKNOWN); only its REASON now says
+    # the query failed, so callers can tell cannot-evaluate from incomplete.
+    redirect_failed = None
     if missing_required and allow_redirect:
-        num, head = associated_pr_head(repo, sha)
+        try:
+            num, head = associated_pr_head(repo, sha)
+        except _QueryFailed as e:
+            num, head, redirect_failed = None, None, str(e)
         if head and head != sha:
             sub = _judge(repo, head, allow_redirect=False)
+            if sub.get("reason") == "query_failed":
+                redirect_failed = f"check-runs for PR #{num} head {head[:8]} failed"
             # Only ADOPT the redirect when it is conclusive. If the PR head is
             # itself incomplete, redirecting has not bought an answer, and the
             # honest verdict is the one about the sha actually asked about.
@@ -291,7 +312,10 @@ def _judge(repo: str, sha: str, allow_redirect: bool):
         if unfinished:
             bits.append("not completed/success (in-flight, skipped or cancelled -- "
                         "a skip is not a pass): " + ", ".join(sorted(unfinished)))
-        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha, reason="incomplete",
+        if redirect_failed:
+            bits.append(f"PR-head redirect could not be evaluated ({redirect_failed})")
+        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha,
+                    reason="redirect_query_failed" if redirect_failed else "incomplete",
                     detail="; ".join(bits) + ". In-flight is NOT red (FU-195) and absent "
                            "is NOT green -- this is cannot-evaluate.",
                     contexts=contexts, total_runs=len(runs))
@@ -413,15 +437,27 @@ def self_test(repo: str) -> int:
                       "origin/main tip -- must resolve via PR-head redirect, "
                       "NOT by reading 6 absent contexts as a verdict"))
 
-    bad = 0
+    bad = unevaluable = 0
     for expected, sha, why in cases:
         got = judge(repo, sha)
+        if got.get("reason") in QUERY_FAILED_REASONS:
+            # gh itself failed: this case says nothing about the classifier in either
+            # direction -- not a FAIL (which fu_verify reads as RED and reopens on),
+            # and not an ok (an expected-UNKNOWN case must not pass on a dead query).
+            unevaluable += 1
+            print(f"[??  ] expect {expected:<7} got {got['verdict']:<7} {sha[:8]}  ({why})")
+            print("        CANNOT EVALUATE: " + got["detail"])
+            continue
         ok = got["verdict"] == expected
         bad += 0 if ok else 1
         print(f"[{'ok  ' if ok else 'FAIL'}] expect {expected:<7} got {got['verdict']:<7} "
               f"{sha[:8]}  ({why})")
         if not ok:
             print("        " + got["detail"])
+    if unevaluable and bad == 0 and rc_controls == 0:
+        print(f"\nself-test: UNKNOWN -- {unevaluable}/{len(cases)} case(s) could not be "
+              f"evaluated (gh query failed); no verdict about the classifier either way.")
+        return 2
     print(f"\nself-test: {len(cases) - bad}/{len(cases)} verdicts as expected"
           + ("" if bad else " -- GREEN, RED and UNKNOWN each demonstrated on real data"))
     return 0 if (bad == 0 and rc_controls == 0) else 1

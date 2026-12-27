@@ -499,9 +499,9 @@ def _published_tier_labels(want: str) -> list[str]:
 def _published_tier_prefilter(want: str):
     """SQL superset of the listings whose PUBLISHED tier is `want` (r11-272). The post-filter on
     the published tier (_hits_batch) stays the precise test; this only must never miss one. It
-    tests the listing's OWN rows and id: an alias found by `q` that answers from a capped or
-    report-named canonical, and a garbage label published as UNKNOWN, are still missed (both
-    pre-r11-272). The reported id table matched reported(url) 441/441 on prod (2026-12-27).
+    tests the listing's OWN rows and id (an alias found by `q` is read by _alias_listing_stmt on
+    keyset pages, r11-285/r11-293). A garbage label published as UNKNOWN is still missed
+    (pre-r11-272). The reported id table matched reported(url) 441/441 on prod (2026-12-27).
     Before r11-272 it matched `label == want` alone, so on prod 878 trust-capped listings could
     never be fetched by risk=MEDIUM, and 396 listings named in a security report (published at
     REPORTED_TIER with no row of that label) never by risk=CRITICAL."""
@@ -524,6 +524,60 @@ def _published_tier_prefilter(want: str):
     return cond
 
 
+def _alias_listing_stmt(q_conds: list, want: str):
+    """The alias half of a `q` + risk search (r11-285, r11-289): the q-matched alias listings
+    whose canonical's registry tier is `want`. A `q` search is the only read that returns alias
+    listings, and each answers with its canonical's tier (_hits_batch), but the tier prefilter
+    tests the listing's own rows and id, so on prod (2026-12-27) 53,304 alias listings (LOW
+    2,327, MEDIUM 29,592, HIGH 17,119, CRITICAL 4,266) could never be fetched under the tier they
+    answer. It is its own statement, merged by server_id in search_servers; the published-tier
+    post-filter stays the precise test.
+    The bound is the canonical's registry risk_tier (the published tier the backfill writes): on
+    prod (2026-12-27, 600 random aliases) it equalled the alias's published tier on 596/596
+    aliases that publish one (the other 4 publish none, so no risk filter reaches them). Without
+    it (r11-285) every q-matched alias of any tier filled the merged chunks and the post-filter
+    dropped them: stripe|MEDIUM 2.8s -> 8.7s, server|LOW 25 -> 17 rows. Shapes that do not work:
+    an EXISTS over the canonical's score rows here hash-joins every overall_risk row of the
+    label (rare q, HIGH: 25.1s), and any alias branch inside the main statement's OR flips that
+    plan (q=github&risk=HIGH 0.58s -> 8s 503, r11-277). None when identity resolution is off (an
+    alias then answers as itself)."""
+    from app.identity import enabled as _identity_on
+    if not _identity_on():
+        return None
+    from sqlalchemy.orm import aliased
+    from app.models import ServerIdentity
+    canon = aliased(McpServerRegistry)
+    return (select(McpServerRegistry)
+            .join(ServerIdentity, ServerIdentity.server_id == McpServerRegistry.server_id)
+            .join(canon, canon.server_id == ServerIdentity.canonical_server_id)
+            .where(and_(*q_conds,
+                        ServerIdentity.canonical_server_id != ServerIdentity.server_id,
+                        func.upper(canon.risk_tier) == want)))
+
+
+# r11-285: the alias stream is one more scan of the q match (a rare q reads the whole registry:
+# prod 1.0s with the r11-289 tier bound, 3.2-4.1s without), so it runs under its own tighter
+# budget. When it is cancelled the page ends before that chunk, or 503s if it has no row yet
+# (r11-293: serving the chunk without it would move the cursor past aliases never read).
+ALIAS_STATEMENT_TIMEOUT_MS = 5000
+
+
+def _read_alias_stream(db: Session, q_):
+    """Rows of the alias statement, or None when it ran past ALIAS_STATEMENT_TIMEOUT_MS."""
+    try:
+        with db.begin_nested():
+            arm_statement_timeout(db, ALIAS_STATEMENT_TIMEOUT_MS)
+            return db.execute(q_).scalars().all()
+    except OperationalError as e:
+        if not is_statement_timeout(e):
+            raise
+        logging.getLogger(__name__).warning("r11-285 alias stream cancelled at %sms; page ends before this chunk",
+                    ALIAS_STATEMENT_TIMEOUT_MS)
+        return None
+    finally:
+        arm_statement_timeout(db)   # the rest of the request keeps the read-surface budget
+
+
 def _hit(db: Session, r, reveal: bool = True) -> dict:
     """Registry row -> search-result dict. For public users (reveal=False) the risk
     tier is withheld -> they must open the detail (spend a lookup) to see it."""
@@ -536,14 +590,18 @@ FILTERED_MAX_CHUNKS = 4
 # ... and stops reading further chunks once this much wall time is spent (the 2-worker pool must
 # not be pinned for several statement budgets by one request; the cursor resumes the rest).
 FILTERED_BUDGET_S = 6.0
+class _AliasReadTimeout(Exception):
+    """The alias statement timed out before this page read a row (r11-293): 503, retry."""
 
 
 @router.get("/servers")
 def search_servers(q: str = "", risk: str = "", source: str = "",
-                   limit: int = 30, offset: int = 0, after: str = "",
+                   limit: int = 30, offset: int = 0, after: Optional[str] = None,
                    db: Session = Depends(get_session),
                    principal: Principal = Depends(get_principal)) -> dict:
-    """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination."""
+    """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination.
+    Passing `after` (even empty, as /app Explore does on page 1) selects keyset paging; only a
+    keyset page of a q + risk search also reads alias listings (r11-293)."""
     charge_lookup(db, principal)   # a search counts as a lookup
     reveal = _reveal(principal)
     limit = max(1, min(limit, 100)); offset = max(0, min(offset, MAX_OFFSET))
@@ -558,6 +616,7 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                          McpServerRegistry.server_id.ilike(like, escape="\\")))
     if source.strip():
         conds.append(McpServerRegistry.registry_source == source.strip())
+    q_conds = list(conds)   # q + source: the alias statement's own match (r11-285)
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)
         want = risk.strip().upper()
         # UNRATED is a registry value, never an axis label.
@@ -573,6 +632,10 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     filtered = bool(risk.strip()) and reveal
     want = risk.strip().upper()
     stmt = select(McpServerRegistry)
+    # r11-285: a q + risk search also reads the alias listings that answer `want` from their
+    # canonical, as a second statement merged by server_id (see _alias_listing_stmt).
+    alias_stmt = (_alias_listing_stmt(q_conds, want)
+                  if filtered and q.strip() and want != UNRATED else None)
     if conds:
         stmt = stmt.where(and_(*conds))
     # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
@@ -595,10 +658,24 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     # 0.04s, offset>=50 7-14s against the 8s budget; the same rows by keyset 0.09s). So it
     # returns next_after, a keyset cursor (the last listing read; pass it back as `after`, which
     # replaces offset), plus next_offset for offset callers; both None once nothing is left.
-    after = after.strip()[:512]
+    keyset = after is not None
+    after = (after or "").strip()[:512]
+    # r11-293: the alias stream is merged on KEYSET pages only: the caller passed `after` (even
+    # empty, which /app Explore sends on page 1) and no offset. An offset page reads the main
+    # stream exactly as before r11-285: merging two streams under one OFFSET has no consistent
+    # unit (red-team r11-289 F2/N1: skip + repeat), and each stream would have to read its first
+    # offset+limit rows (N3: unbounded deep reads). On a merged page next_offset counts MAIN rows
+    # only, so an offset follow-up continues the main stream with no gap or repeat.
+    if not keyset or (offset and not after):
+        alias_stmt = None
     try:
-        hits, consumed, last, more = [], 0, (after or None), False
+        hits, consumed_main, last, more = [], 0, (after or None), False
         first = True
+        # r11-289: once the alias statement returns fewer than `limit` rows it has no row past
+        # what it returned, so later chunks serve the rest from this buffer instead of re-reading
+        # it (prod: stripe|MEDIUM reads 4 chunks; the alias read was repeated in each).
+        alias_buf = None
+        main_ids = set()   # rows the MAIN stream returned (an alias can also match it)
         t0 = time.monotonic()
         for _ in range(FILTERED_MAX_CHUNKS if filtered else 1):
             q_ = stmt if last is None else stmt.where(McpServerRegistry.server_id > last)
@@ -609,8 +686,34 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
             first = False
             rows = db.execute(q_).scalars().all()
             more = len(rows) == limit          # a full chunk: the prefilter may hold more rows
+            main_ids.update(r.server_id for r in rows)
+            if alias_stmt is not None:
+                if alias_buf is None:
+                    a_ = alias_stmt if last is None else alias_stmt.where(McpServerRegistry.server_id > last)
+                    got = _read_alias_stream(db, a_.order_by(McpServerRegistry.server_id).limit(limit))
+                    if got is None:
+                        # red-team r11-289 N2: serving this chunk without the alias stream would
+                        # move the cursor past aliases never read. End the page before it (the
+                        # cursor resumes exactly here; a page of 0 hits with next_after is the
+                        # r11-267 "keeps looking" page) or, with no row read yet, 503.
+                        if last == (after or None):
+                            raise _AliasReadTimeout()
+                        more = True
+                        break
+                    if len(got) < limit:
+                        alias_buf = got
+                else:
+                    got = [r for r in alias_buf if last is None or r.server_id > last]
+                more = more or len(got) == limit
+                # keyset merge of two server_id-ordered streams: the union's first `limit` rows
+                # all lie within each stream's first `limit`
+                uniq = sorted({r.server_id: r for r in rows + got}.values(), key=lambda r: r.server_id)
+                more = more or len(uniq) > limit
+                rows = uniq[:limit]
+            # more: a full chunk, the prefilter may hold more rows
             for i, h in enumerate(_hits_batch(db, rows, reveal)):
-                consumed += 1
+                if rows[i].server_id in main_ids:
+                    consumed_main += 1
                 last = rows[i].server_id
                 if not filtered or (h.get("published_overall_risk") or "").upper() == want:
                     hits.append(h)
@@ -621,6 +724,10 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                 break
             if time.monotonic() - t0 > FILTERED_BUDGET_S:
                 break      # short page, but next_after still resumes after the last row read
+    except _AliasReadTimeout:
+        raise HTTPException(status_code=503, detail=(
+            "search exceeded the read budget -- this filter combination is too slow to serve "
+            "right now; narrow it (add a longer query term or a source filter) and retry"))
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -631,7 +738,9 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
             ) from e
         raise
     next_after = last if more else None
-    next_offset = offset + consumed if more and not after else None
+    next_offset = offset + consumed_main if more and not after else None
+    if alias_stmt is not None and not consumed_main:
+        next_offset = None   # all-alias page: offset 0 again would re-serve it (r11-293)
     if next_offset is not None and next_offset > MAX_OFFSET:
         next_offset = None   # the offset clamp would re-serve an earlier page
     return {"servers": hits, "count": len(hits),

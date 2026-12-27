@@ -76,6 +76,10 @@ def get_timeline(perspective_id: str,
     more = len(rows) > limit
     rows = rows[:limit]
     names = fetch_server_names(sorted({r.server_id for r in rows}), session)
+    # r11-319: never serve a hidden pool listing's withheld tier (events queued before the
+    # trust-diff fix stored it); same exact per-page check as GET /api/perspectives/{id}/events.
+    from perspective_diff_service import mask_event_tiers
+    _t = mask_event_tiers(session, rows)
     return TimelineResponse(
         perspective_id=perspective_id,
         events=[
@@ -84,8 +88,8 @@ def get_timeline(perspective_id: str,
                 server_id=r.server_id,
                 server_name=names.get(r.server_id) or f"server_{r.server_id}",
                 change_type=r.change_type,
-                old_tier=r.old_tier,
-                new_tier=r.new_tier,
+                old_tier=_t(r, r.old_tier),
+                new_tier=_t(r, r.new_tier),
                 seen=bool(r.seen),
                 created_at=r.created_at,
             )

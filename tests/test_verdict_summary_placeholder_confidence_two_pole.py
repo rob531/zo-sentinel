@@ -34,6 +34,8 @@ ROWS = {
     "srv_unknown_real_conf": ("unknown", 0.37, "MEDIUM"),
     "srv_verdict_zero": ("safe", 0.0, "LOW"),
     "srv_null_conf": ("unknown", None, "HIGH"),
+    "srv_placeholder_unassessed": ("unknown", 0.0, "unassessed"),
+    "srv_empty_verdict_real_conf": ("", 0.37, "MEDIUM"),
 }
 
 
@@ -66,7 +68,7 @@ def _get(c, sid):
 
 
 @pytest.mark.parametrize("sid", ["srv_placeholder_critical", "srv_placeholder_high_case",
-                                 "srv_placeholder_no_verdict"])
+                                 "srv_placeholder_no_verdict", "srv_placeholder_unassessed"])
 def test_placeholder_confidence_is_not_served_as_zero_risk(client, sid):
     d = _get(client, sid)
     assert d["overall_risk"] is None
@@ -80,7 +82,8 @@ def test_placeholder_matches_the_null_confidence_sibling(client):
 
 
 @pytest.mark.parametrize("sid,want", [("srv_real_conf", 0.37), ("srv_unknown_real_conf", 0.37),
-                                      ("srv_verdict_zero", 0.0), ("srv_null_conf", None)])
+                                      ("srv_verdict_zero", 0.0), ("srv_null_conf", None),
+                                      ("srv_empty_verdict_real_conf", 0.37)])
 def test_real_values_served_unchanged(client, sid, want):
     d = _get(client, sid)
     if want is None:

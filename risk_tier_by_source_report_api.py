@@ -102,13 +102,13 @@ def served_versions(db, ids) -> Dict[str, Optional[str]]:
     return out
 
 
-def hidden_pool_matrix_from(db) -> dict:
-    """{(raw tier, raw source, is_alias): hidden pool listings} on an open session.
+def hidden_pool_rows_from(db) -> list:
+    """The hidden pool listings (served_tier.is_hidden, exact) on an open session, as rows of
+    (server_id, name, description, url, risk_tier, registry_source, canon).
 
     _pool_sql narrows in SQL, served_tier.held_back confirms in Python, and a held-back row is
-    released (counted as usual) only when the version its page serves is hybrid
-    (served_versions, the batched _latest_model_version). Only rows holding a hybrid score at
-    all need that read."""
+    released (not hidden) only when the version its page serves is hybrid (served_versions,
+    the batched _latest_model_version). Only rows holding a hybrid score at all need that read."""
     import served_tier as S
     from sqlalchemy import case, text as _text
     from app.identity import not_alias_sql
@@ -129,10 +129,14 @@ def hidden_pool_matrix_from(db) -> dict:
             McpLlmAxisScore.server_id.in_(ids[i:i + 1000]),
             McpLlmAxisScore.model_version.in_(S.HYBRID_MODEL_VERSIONS)).distinct())
     served = served_versions(db, sorted(hybrid))
+    return [r for r in held
+            if S.is_hidden(r.name, r.description, r.url, served.get(r.server_id))]
+
+
+def hidden_pool_matrix_from(db) -> dict:
+    """{(raw tier, raw source, is_alias): hidden pool listings} on an open session."""
     out: Dict[tuple, int] = {}
-    for r in held:
-        if not S.is_hidden(r.name, r.description, r.url, served.get(r.server_id)):
-            continue
+    for r in hidden_pool_rows_from(db):
         k = (r.risk_tier, r.registry_source, not int(r.canon))
         out[k] = out.get(k, 0) + 1
     return out

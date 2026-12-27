@@ -25,6 +25,10 @@ Properties:
   * reversible: --apply writes <out>/rollback_<utc>.sql (restores every changed row) BEFORE writing;
   * never writes mcp_llm_axis_scores or anything the page reads for its tier: served scores unchanged;
   * last_assessed is left as it is.
+  * --served-model-version (opt-in, r11-255) also writes mcp_server_registry.served_model_version =
+    the model_version this run just read as the server's served one (the same `lm` pick), with the
+    same CAS guard and its own rollback lines. If the column does not exist yet (migration 0023 not
+    served) it writes nothing and reports served_mv.column = "absent"; the tier pass is unchanged.
 DEFAULT IS DRY-RUN; pass --apply to write.
 
 Usage:
@@ -113,14 +117,36 @@ def plan(rows: Iterable[tuple], held: frozenset = frozenset()) -> tuple[list, Co
     return changes, stats
 
 
-def rollback_sql(changes: list) -> str:
+def plan_served_mv(rows: Iterable[tuple]) -> list:
+    """rows: the 9-column rows read with with_smv=True (... model_version at [5], stored
+    served_model_version at [8]). (server_id, old, new) for every row whose stored value differs
+    from the model_version this read picked as served. NULL picked (no allowlisted score) is written
+    as NULL: the column states the served model, and a server with none has none."""
+    out = []
+    for r in rows:
+        sid, picked, stored = r[0], r[5], r[8]
+        if stored != picked:
+            out.append((sid, stored, picked))
+    return out
+
+
+def served_mv_column_present(cur) -> bool:
+    """True when migration 0023 is applied on this database (read, never assumed)."""
+    # Resolve the table the way this session's queries do (search_path), not by a schema guess.
+    cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('mcp_server_registry') "
+                "AND attname = 'served_model_version' AND NOT attisdropped")
+    return cur.fetchone() is not None
+
+
+def rollback_sql(changes: list, column: str = "risk_tier") -> str:
     def lit(v):
         return "NULL" if v is None else "'" + str(v).replace("'", "''") + "'"
-    out = ["-- rollback for apply_risk_tier_backfill (restores risk_tier only where it still holds our value)",
+    assert column in ("risk_tier", "served_model_version")
+    out = [f"-- rollback for apply_risk_tier_backfill (restores {column} only where it still holds our value)",
            "BEGIN;"]
     for sid, old, new in changes:
-        out.append(f"UPDATE mcp_server_registry SET risk_tier = {lit(old)} "
-                   f"WHERE server_id = {lit(sid)} AND risk_tier IS NOT DISTINCT FROM {lit(new)};")
+        out.append(f"UPDATE mcp_server_registry SET {column} = {lit(old)} "
+                   f"WHERE server_id = {lit(sid)} AND {column} IS NOT DISTINCT FROM {lit(new)};")
     out.append("COMMIT;")
     return "\n".join(out) + "\n"
 
@@ -312,6 +338,19 @@ LEFT JOIN mcp_llm_axis_scores m ON m.server_id = lm.server_id AND m.model_versio
 """
 
 
+def _select_sql(with_smv: bool) -> str:
+    """_SELECT, or with with_smv the same read plus reg.served_model_version as a 9th column.
+    The 8-column read is what the drift guard and the tier plan use, and it stays byte-identical."""
+    if not with_smv:
+        return _SELECT
+    s = _SELECT.replace("SELECT server_id, name, description, url, risk_tier FROM mcp_server_registry",
+                        "SELECT server_id, name, description, url, risk_tier, served_model_version "
+                        "FROM mcp_server_registry", 1)
+    s = s.replace("       o.label, m.label\n", "       o.label, m.label, reg.served_model_version\n", 1)
+    assert s.count("served_model_version") == 2, "the _SELECT shape changed: update _select_sql"
+    return s
+
+
 def prepare_session(conn, timeout_s: float) -> None:
     """Arm the server-side limits and COMMIT them: a plain SET is undone by a later rollback.
 
@@ -352,7 +391,7 @@ def release_tier_lock(conn) -> None:
     conn.commit()
 
 
-def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
+def iter_rows(cur, since_hours: Optional[float], with_smv: bool = False) -> Iterator[list]:
     """Yield batches of registry rows joined to their newest model_version labels.
 
     Needs the tier lock. Taking it here again is free for a session that already holds it (advisory
@@ -361,7 +400,7 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     if not cur.fetchone()[0]:
         raise TierLockBusy(f"tier lock {TIER_LOCK_KEY} is held by another tier sync, backfill or guard")
     try:
-        yield from _iter_rows(cur, since_hours)
+        yield from _iter_rows(cur, since_hours, with_smv)
     finally:
         try:
             cur.execute("SELECT pg_advisory_unlock(%s)", (TIER_LOCK_KEY,))
@@ -369,8 +408,9 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             pass
 
 
-def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
+def _iter_rows(cur, since_hours: Optional[float], with_smv: bool = False) -> Iterator[list]:
     allow = _allowlist()
+    sql = _select_sql(with_smv)
     mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
     if since_hours is not None:
         since = _dt.datetime.utcnow() - _dt.timedelta(hours=since_hours)
@@ -381,7 +421,7 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             ids |= _new_evidence_ids(cur, since)
         ids = sorted(ids)
         for i in range(0, len(ids), 5000):
-            cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
+            cur.execute(sql.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
                         [ids[i:i + 5000]] + mv_params)
             yield cur.fetchall()
         return
@@ -394,7 +434,7 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             conds.append("server_id >= %s"); params.append(lo)
         if hi is not None:
             conds.append("server_id < %s"); params.append(hi)
-        cur.execute(_SELECT.format(where=" AND ".join(conds) or "TRUE", mv_filter=mv_filter),
+        cur.execute(sql.format(where=" AND ".join(conds) or "TRUE", mv_filter=mv_filter),
                     params + mv_params)
         yield cur.fetchall()
 
@@ -413,8 +453,13 @@ def _run(a, conn) -> dict:
     wait_s = a.lock_wait_s if a.lock_wait_s is not None else (0.0 if incremental else FULL_LOCK_WAIT_S)
     take_tier_lock(conn, wait_s)
     cur = conn.cursor()
-    changes, stats = [], Counter()
-    for batch in iter_rows(cur, a.since_hours):
+    want_smv = bool(getattr(a, "served_model_version", False))
+    with_smv = want_smv and served_mv_column_present(cur)
+    changes, stats, smv_changes = [], Counter(), []
+    for batch in iter_rows(cur, a.since_hours, with_smv):
+        if with_smv:
+            smv_changes += plan_served_mv(batch)
+            batch = [r[:8] for r in batch]
         ch, st = plan(batch, withheld(cur, batch))
         changes += ch
         stats.update(st)
@@ -426,6 +471,9 @@ def _run(a, conn) -> dict:
               "changed": stats["changed"], "unchanged": stats["unchanged"],
               "held_back_untouched": stats["held_back_untouched"],
               "transitions": {k[2:]: v for k, v in sorted(stats.items()) if k.startswith("t:")}}
+    if want_smv:
+        report["served_mv"] = {"column": "present" if with_smv else "absent",
+                               "changed": len(smv_changes)}
     if a.apply and changes:
         out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
         stamp = _dt.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
@@ -442,6 +490,22 @@ def _run(a, conn) -> dict:
             conn.commit()
             written += len(part)
         report["written"] = written
+    if a.apply and smv_changes:
+        from psycopg2.extras import execute_batch
+        out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+        stamp = _dt.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        rb = out / f"rollback_served_mv_{stamp}.sql"
+        rb.write_text(rollback_sql(smv_changes, "served_model_version"), encoding="utf-8")  # BEFORE any UPDATE
+        report["served_mv"]["rollback_sql"] = str(rb)
+        written = 0
+        for i in range(0, len(smv_changes), 2000):
+            part = smv_changes[i:i + 2000]
+            execute_batch(cur, "UPDATE mcp_server_registry SET served_model_version = %s "
+                               "WHERE server_id = %s AND served_model_version IS NOT DISTINCT FROM %s",
+                          [(new, sid, old) for sid, old, new in part], page_size=500)
+            conn.commit()
+            written += len(part)
+        report["served_mv"]["written"] = written
     return report
 
 
@@ -469,6 +533,9 @@ def parse_args(argv=None):
                     help="where --apply writes its rollback SQL")
     ap.add_argument("--apply", action="store_true", help="actually write (default dry-run)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--served-model-version", action="store_true",
+                    help="also write mcp_server_registry.served_model_version (needs migration 0023; "
+                         "absent column -> writes nothing, reported)")
     ap.add_argument("--statement-timeout-s", type=_positive_seconds, default=STATEMENT_TIMEOUT_S,
                     help="statement_timeout for this run's session (default %(default)ss)")
     ap.add_argument("--lock-wait-s", type=float, default=None,
@@ -479,7 +546,7 @@ def parse_args(argv=None):
 
 RUN_LOG = "runs.jsonl"
 _REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "held_back_untouched",
-                "rollback_sql", "reason")
+                "rollback_sql", "reason", "served_mv")
 _SECRET_RES = (
     (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
     (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),

@@ -98,15 +98,25 @@ def _server_pred():
     return _not_alias_pred()
 
 
+def _label_pred():
+    """r11-315: label groups (perspective_query_api.is_label_group) leave hidden pool
+    listings out, exactly as a click on one of their values does."""
+    from perspective_query_api import _hidden_pool_pred   # lazy: that module imports this one
+    return _hidden_pool_pred()
+
+
 def compute_facets(db: Session) -> Dict[str, List[dict]]:
     """The full facet universe with counts. One bounded aggregate per facet.
 
     Every CLICKABLE group (registry facets, trust_band, axis:*, has_known_cve) counts
     servers as a filtered perspective counts them (_server_pred), so a value's count
     equals the total of the view {group: [value]}. referenced_in_threat_intel has no
-    filter predicate (compile_filters ignores it) and is counted as before."""
+    filter predicate (compile_filters ignores it) and is counted as before. Label groups
+    (risk_tier, verdict, trust_band, axis:*) leave hidden pool listings out (r11-315)."""
+    from perspective_query_api import is_label_group   # lazy: that module imports this one
     facets: Dict[str, List[dict]] = {}
     member = _server_pred()
+    label = _label_pred()
 
     def _where(q, *preds):
         preds = [p for p in (*preds, member) if p is not None]
@@ -114,8 +124,9 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
 
     for col_name in REGISTRY_FACETS:
         col = getattr(McpServerRegistry, col_name)
+        lp = label if is_label_group(col_name) else None
         rows = db.execute(
-            _where(select(col, func.count()), col.is_not(None)).group_by(col)
+            _where(select(col, func.count()), col.is_not(None), lp).group_by(col)
         ).all()
         facets[col_name] = sorted(
             ({"value": str(v), "count": int(c)} for v, c in rows if v),
@@ -136,7 +147,7 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
                     (ts < lo_f + 2 * width, TRUST_BANDS[1]),
                     (ts < lo_f + 3 * width, TRUST_BANDS[2]),
                     else_=TRUST_BANDS[3])
-        for b, c in db.execute(_where(select(band, func.count()), ts.is_not(None))
+        for b, c in db.execute(_where(select(band, func.count()), ts.is_not(None), label)
                                .group_by(band)):
             band_counts[str(b)] = int(c)
     facets["trust_band"] = [{"value": b, "count": band_counts[b]} for b in TRUST_BANDS]
@@ -154,12 +165,12 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
                    .join(McpServerRegistry,
                          McpServerRegistry.server_id == McpLlmAxisScore.server_id),
                    McpLlmAxisScore.model_version == mv,
-                   McpLlmAxisScore.label.is_not(None))
+                   McpLlmAxisScore.label.is_not(None), label)
             .group_by(McpLlmAxisScore.axis_name, McpLlmAxisScore.label)
         ).all()
-        for axis, label, count in rows:
+        for axis, value, count in rows:
             facets.setdefault(f"axis:{axis}", []).append(
-                {"value": str(label), "count": int(count)})
+                {"value": str(value), "count": int(count)})
         for k in list(facets):
             if k.startswith("axis:"):
                 facets[k].sort(key=lambda d: -d["count"])

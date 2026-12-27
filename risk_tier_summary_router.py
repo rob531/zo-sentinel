@@ -9,6 +9,10 @@ listings, from the SAME off-request (tier, source) matrix /report/risk-tiers-by-
 already reads (r11-167, PR#18844), so the two public reports agree and no new query
 runs on the request path. When the alias counts are not known (IDENTITY_RESOLVE=0, table
 missing, cache cold) the summary fails open to per-listing, the behaviour before.
+
+r11-309 (2026-12-27): hidden agent-payments pool listings (served_tier.is_hidden) are left out
+too. Their registry tier is stale on purpose and every per-server surface withholds it, but
+this public summary still published it as a count. See risk_tier_by_source_report_api.
 """
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
@@ -22,15 +26,19 @@ router = APIRouter()
 
 
 def _alias_by_tier() -> Dict[object, int]:
-    """{raw tier: alias listings} summed over sources, {} when not known (fail open)."""
+    """{raw tier: listings to leave out} summed over sources, {} when not known (fail open):
+    alias listings (r11-172) plus hidden agent-payments pool listings (r11-309), from the same
+    two off-request matrices /report/risk-tiers-by-source subtracts, so the reports agree."""
     try:
-        from risk_tier_by_source_report_api import _alias_matrix
+        from risk_tier_by_source_report_api import _alias_matrix, _hidden_pool
         matrix = _alias_matrix()
+        pool = _hidden_pool(bool(matrix))
     except Exception:  # noqa: BLE001 -- a count is display only; never fail the summary
         return {}
     by_tier: Dict[object, int] = {}
-    for (tier, _src), n in matrix.items():
-        by_tier[tier] = by_tier.get(tier, 0) + int(n)
+    for m in (matrix, pool):
+        for (tier, _src), n in m.items():
+            by_tier[tier] = by_tier.get(tier, 0) + int(n)
     return by_tier
 
 

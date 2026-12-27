@@ -17,6 +17,7 @@ import os
 import time
 import urllib.request
 from datetime import date
+from itertools import zip_longest
 from typing import Dict, Optional
 
 import jwt
@@ -484,6 +485,45 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     return out
 
 
+def _published_tier_labels(want: str) -> list[str]:
+    """overall_risk labels a listing can hold and still be PUBLISHED at `want` (r11-272).
+    trust_gate caps a trusted publisher's higher tier down to CAP_TIER, so a CAP_TIER listing
+    may hold only HIGH/CRITICAL rows."""
+    from trust_gating_override import CAP_TIER, RISK_ORDER
+    labels = [want]
+    if want == CAP_TIER:
+        labels += [t for t, r in RISK_ORDER.items() if r > RISK_ORDER[CAP_TIER]]
+    return labels
+
+
+def _published_tier_prefilter(want: str):
+    """SQL superset of the listings whose PUBLISHED tier is `want` (r11-272). The post-filter on
+    the published tier (_hits_batch) stays the precise test; this only must never miss one. It
+    tests the listing's OWN rows and id: an alias found by `q` that answers from a capped or
+    report-named canonical, and a garbage label published as UNKNOWN, are still missed (both
+    pre-r11-272). The reported id table matched reported(url) 441/441 on prod (2026-12-27).
+    Before r11-272 it matched `label == want` alone, so on prod 878 trust-capped listings could
+    never be fetched by risk=MEDIUM, and 396 listings named in a security report (published at
+    REPORTED_TIER with no row of that label) never by risk=CRITICAL."""
+    from trust_gating_override import REPORTED_TIER, reported_server_ids
+    labels = _published_tier_labels(want)
+    cond = exists(
+        select(McpLlmAxisScore.id).where(
+            and_(
+                McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+                McpLlmAxisScore.axis_name == "overall_risk",
+                McpLlmAxisScore.label == want if len(labels) == 1 else
+                McpLlmAxisScore.label.in_(labels),
+            )
+        )
+    )
+    if want == REPORTED_TIER:
+        ids = sorted(reported_server_ids())
+        if ids:
+            cond = or_(cond, McpServerRegistry.server_id.in_(ids))
+    return cond
+
+
 def _hit(db: Session, r, reveal: bool = True) -> dict:
     """Registry row -> search-result dict. For public users (reveal=False) the risk
     tier is withheld -> they must open the detail (spend a lookup) to see it."""
@@ -522,16 +562,7 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
         want = risk.strip().upper()
         # UNRATED is a registry value, never an axis label.
         conds.append(McpServerRegistry.risk_tier == UNRATED if want == UNRATED else
-            exists(
-                select(McpLlmAxisScore.id).where(
-                    and_(
-                        McpLlmAxisScore.server_id == McpServerRegistry.server_id,
-                        McpLlmAxisScore.axis_name == "overall_risk",
-                        McpLlmAxisScore.label == want,
-                    )
-                )
-            )
-        )
+                     _published_tier_prefilter(want))
     if not q.strip():   # default browse: hide blank/1-char junk-named rows from the first impression
         # One row per server, not per directory listing (the /servers rule, #19490): an alias
         # listing is found by a query and then answers with its canonical's tier (_hits_batch).
@@ -694,12 +725,33 @@ def top_servers(risk: str = "CRITICAL", limit: int = 24,
     # One row per server (r11-259): alias listings are dropped before the candidate LIMIT, so
     # they cannot crowd out servers.
     from app.identity import not_alias_sql
+    # r11-272: listings named in a security report publish at REPORTED_TIER with no row of that
+    # label, so the label sample alone never offers them; they are added (and lead) here. The
+    # trust-capped MEDIUM superset is NOT widened in: an 8x sample of HIGH/CRITICAL rows would
+    # mostly post-filter away and thin the curated MEDIUM list.
+    from trust_gating_override import REPORTED_TIER, reported_server_ids
     sub = select(McpLlmAxisScore.server_id).where(
         McpLlmAxisScore.axis_name == "overall_risk",
         McpLlmAxisScore.label == want,
         text(not_alias_sql("mcp_llm_axis_scores.server_id"))).limit(limit * 8)
-    cands = db.execute(select(McpServerRegistry).where(
-        McpServerRegistry.server_id.in_(sub))).scalars().all()
+    pick = McpServerRegistry.server_id.in_(sub)
+    if want == REPORTED_TIER:
+        rep = sorted(reported_server_ids())
+        if rep:
+            rep_rows = db.execute(select(McpServerRegistry).where(
+                McpServerRegistry.server_id.in_(rep),
+                text(not_alias_sql("mcp_server_registry.server_id")))
+                .order_by(McpServerRegistry.server_id).limit(limit * 8)).scalars().all()
+        else:
+            rep_rows = []
+    else:
+        rep_rows = []
+    # Interleave the two sources so neither fills the curated list alone (441 report-named ids
+    # would otherwise take every slot of a 24-row list in server_id order).
+    seen = {r.server_id for r in rep_rows}
+    lab_rows = [r for r in db.execute(select(McpServerRegistry).where(pick)).scalars().all()
+                if r.server_id not in seen]
+    cands = [r for pair in zip_longest(rep_rows, lab_rows) for r in pair if r is not None]
     out = []
     for h in _hits_batch(db, cands, True):
         if (h.get("published_overall_risk") or "").upper() == want:

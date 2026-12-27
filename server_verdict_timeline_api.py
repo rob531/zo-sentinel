@@ -4,6 +4,8 @@ Exposes GET /servers/{server_id}/verdict-timeline and GET /servers/{server_id}/t
 both reading from the perspective_events table (change_type, old_tier, new_tier, seen,
 created_at) ordered by created_at DESC. Supports ?limit=N.
 """
+# r11-319: NOT spine-mounted. PerspectiveEvent tiers of hidden pool listings are withheld
+# tiers; before mounting this, mask them with perspective_diff_service.mask_event_tiers.
 from __future__ import annotations
 
 from datetime import datetime

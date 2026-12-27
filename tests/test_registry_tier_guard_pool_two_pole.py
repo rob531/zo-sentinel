@@ -48,6 +48,15 @@ def test_held_but_served_counts_as_planner_mismatch():
     assert out["mismatch"] == 1
 
 
+def test_hidden_but_planned_counts_as_planner_mismatch():
+    """Reverse direction: Fly drops a version the tower still lists -> the page hides a row the
+    sync would write a tier for."""
+    out = G.compare_live({"s1": None}, {"s1": "s1"}, {"s1": "HIGH"}, {"s1": "CRITICAL"})
+    assert out["hidden_skipped"] == 1 and out["planner_vs_live_mismatch"] == 1
+    assert out["planner_examples"][0] == {"server_id": "s1", "canonical": "s1", "planner": "CRITICAL",
+                                          "served": "hidden"}
+
+
 def test_control_held_and_hidden_is_still_skipped():
     out = G.compare_live({"s1": None}, {"s1": "s1"}, {"s1": "HIGH"}, {"s1": None})
     assert out == {**out, "mismatch": 0, "planner_vs_live_mismatch": 0, "hidden_skipped": 1}
@@ -60,10 +69,13 @@ def test_control_agreeing_row_and_missing_registry_row():
 
 
 class _Cur:
-    def __init__(self, uniform, registry):
-        self.uniform, self.registry, self._rows = uniform, registry, []
+    def __init__(self, uniform, registry, pool_fails=False):
+        self.uniform, self.registry, self._rows, self.pool_fails, self.sql = uniform, registry, [], pool_fails, []
 
     def execute(self, sql, params=None):
+        self.sql.append(sql)
+        if "ILIKE" in sql and self.pool_fails:
+            raise RuntimeError("canceling statement due to statement timeout")
         if "TABLESAMPLE" in sql:
             self._rows = [(u,) for u in self.uniform]
         elif "ILIKE" in sql:
@@ -101,3 +113,27 @@ def test_pool_ids_zero_and_exact_rule():
     cur = _Cur([], {"p1": X402, "n1": ("shop", "commerce", "https://e.com")})
     assert G.pool_ids(cur, 0) == []
     assert G.pool_ids(cur, 5, rng=random.Random(1)) == ["p1"]
+
+
+def test_pool_read_failure_fails_soft(monkeypatch):
+    """A failed pool read rolls back to its savepoint and the uniform sample still judges."""
+    cur = _Cur(["u%d" % i for i in range(30)], {"p1": X402}, pool_fails=True)
+    monkeypatch.setattr(G, "live_tier_paced", lambda origin, sid: ("LOW", True))
+    monkeypatch.setattr(G, "canonical_map", lambda c, ids: {s: s for s in ids})
+    out = G.sample(_Conn(cur), 10, "https://x", pool_n=5)
+    assert out["pool_error"] == "pool read failed" and out["pool_checked"] == 0
+    assert out["checked"] == 10
+    assert "ROLLBACK TO SAVEPOINT guard_pool" in cur.sql
+
+
+def test_pool_lookup_errors_do_not_spend_the_uniform_budget(monkeypatch):
+    def live(origin, sid):
+        if sid.startswith("p"):
+            raise OSError("throttled")
+        return "LOW", True
+    registry = {"p%d" % i: X402 for i in range(20)}
+    monkeypatch.setattr(G, "live_tier_paced", live)
+    monkeypatch.setattr(G, "canonical_map", lambda c, ids: {s: s for s in ids})
+    out = G.sample(_Conn(_Cur(["u%d" % i for i in range(30)], registry)), 10, "https://x", pool_n=20)
+    assert out["checked"] == 10 and out["errors"] == 0 and out["pool_errors"] == 20
+    assert out["pool_error"] == "every pool lookup failed"

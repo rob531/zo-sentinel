@@ -128,6 +128,14 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
             aliases += 1
         if t is None:
             hidden += 1
+            # Reverse of held_but_served below: the site hides a row the planner would write a tier
+            # for (Fly's allowlist dropped a version the tower copy still lists), so the sync would
+            # publish into the registry a tier the page withholds (red-team r11-322 #4).
+            if planned.get(canon) is not None:
+                planner_mism += 1
+                if len(planner_examples) < 5:
+                    planner_examples.append({"server_id": sid, "canonical": canon,
+                                             "planner": planned[canon], "served": "hidden"})
             continue
         reg = registry.get(canon)
         if reg != t:                   # exact, as registry readers compare
@@ -160,13 +168,23 @@ _POOL_SQL = ("SELECT server_id, name, description, url FROM mcp_server_registry 
 def pool_ids(cur, k: int, rng=random) -> list:
     """Up to k random members of the agent-payments pool (served_tier.held_back). The pool is ~0.6%
     of the registry, so a uniform sample of 200 holds about one member, and the pool is exactly where
-    the tower's and Fly's allowlists can differ (r11-322). A failed read returns [] and is counted
-    by the caller as pool_checked=0, never as a clean pool."""
+    the tower's and Fly's allowlists can differ (r11-322). A failed read rolls back to its savepoint
+    and raises PoolReadFailed; sample() then reports pool_error, never a clean pool."""
     if k <= 0:
         return []
-    cur.execute(_POOL_SQL, ["%" + n + "%" for n in POOL_NEEDLES])
-    ids = [r[0] for r in cur.fetchall() if ST.held_back(r[1], r[2], r[3])]
+    cur.execute("SAVEPOINT guard_pool")
+    try:
+        cur.execute(_POOL_SQL, ["%" + n + "%" for n in POOL_NEEDLES])
+        ids = [r[0] for r in cur.fetchall() if ST.held_back(r[1], r[2], r[3])]
+        cur.execute("RELEASE SAVEPOINT guard_pool")
+    except Exception:  # noqa: BLE001 -- fail soft: the full pass and uniform sample still judge
+        cur.execute("ROLLBACK TO SAVEPOINT guard_pool")
+        raise PoolReadFailed()
     return rng.sample(ids, min(k, len(ids)))
+
+
+class PoolReadFailed(RuntimeError):
+    """The pool read failed; sample() records pool_error and carries on without the stratum."""
 
 
 def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
@@ -175,16 +193,20 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
     cur.execute("SELECT server_id FROM mcp_server_registry TABLESAMPLE SYSTEM (0.5) LIMIT %s", (n * 3,))
     rows = [r[0] for r in cur.fetchall()]
     random.shuffle(rows)
-    pool = [p for p in pool_ids(cur, pool_n) if p not in rows]
-    errors, live, pool_live = 0, {}, 0
+    pool_error = None
+    try:
+        pool = [p for p in pool_ids(cur, pool_n) if p not in rows]
+    except PoolReadFailed:
+        pool, pool_error = [], "pool read failed"
+    errors, live, pool_live, pool_errors = 0, {}, 0, 0
     for sid in pool:
         try:
             t, ok = live_tier_paced(origin, sid)
         except Exception:  # noqa: BLE001 -- counted, never silent
-            errors += 1
+            pool_errors += 1
             continue
         if not ok:
-            errors += 1
+            pool_errors += 1
             continue
         live[sid] = t
         pool_live += 1
@@ -222,7 +244,9 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
             registry[r[0]] = r[4]
             target, _ = B.plan_row(*r, withhold=r[0] in held)
             planned[r[0]] = target
-    out = {"checked": len(live), "errors": errors, "pool_checked": pool_live}
+    out = {"checked": len(live), "errors": errors, "pool_checked": pool_live, "pool_errors": pool_errors}
+    if pool_n > 0 and (pool_error or (pool and not pool_live)):
+        out["pool_error"] = pool_error or "every pool lookup failed"
     out.update(compare_live(live, cmap, registry, planned))
     return out
 

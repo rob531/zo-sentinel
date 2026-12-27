@@ -37,12 +37,14 @@ def confirmed_fault(db, server_id: str) -> bool:
     """An exact package or repository match to a CRITICAL advisory. Reads False on any error."""
     from sqlalchemy import select
 
+    from .identity import identity_ids
     from .models import VulnAdvisory, VulnLink
+    ids = identity_ids(db, server_id)   # links are per listing; the fault is the server's
     try:
         with db.begin_nested():
             return db.execute(select(VulnLink.id).join(
                 VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
-                VulnLink.server_id == server_id, VulnLink.match_confidence >= 1.0,
+                VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
                 VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)
@@ -112,6 +114,35 @@ def tier_hidden(db, server_id) -> bool:
     stale pre-recalibration tier."""
     held = _held_back_ids(db, [server_id])
     return bool(held) and not _released_ids(db, sorted(held))
+
+
+def pool_safe_canonical(db, server_id: str) -> str:
+    """The id a per-server route answers for: the listing's canonical (app.identity.canonical_of),
+    EXCEPT when the requested listing's tier is hidden by the held-back (agent-payments) pool
+    (tier_hidden: in the pool and not hybrid-released) while its canonical is not in the pool.
+    The pool is keyed by listing text (served_tier.held_back on name/description/url), so one
+    server's npm listing can be held back while its github canonical is not. Answering such an
+    alias with the canonical's assessment served a tier and axes for a listing the pool hides: on
+    prod 2026-12-26 (main 6f0b5498), 61 hidden pool alias listings with a non-pool canonical
+    (e.g. monospay-mcp) went from tier_withheld on /verdict_summary to the canonical's tier once the
+    alias redirect landed (#19491, #19493). Such a listing answers as itself again, so the pool
+    rule (tier_hidden / shown_scores) withholds it as before. A hybrid-released pool alias keeps the
+    canonical answer (#19491). If the pool read fails, the listing answers as itself (the
+    pre-#19491 behaviour), never with a tier the pool might hide."""
+    from .identity import canonical_of
+
+    canon = canonical_of(db, server_id)
+    if canon == server_id:
+        return canon
+    try:
+        with db.begin_nested():
+            held = _held_back_ids(db, [server_id, canon])
+            if server_id in held and canon not in held and not _released_ids(db, [server_id]):
+                return server_id
+    except Exception:  # noqa: BLE001
+        log.info("pool_safe_canonical held-back read failed; answering as the listing", exc_info=True)
+        return server_id
+    return canon
 
 
 def shown_scores(db, rows) -> list:

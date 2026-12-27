@@ -240,7 +240,7 @@ function renderTree(counts){
 
 function renderRows(servers){
   $('rows').innerHTML = servers.map(s=>{
-    const tier=String(s.risk_tier||'unassessed');
+    const tier=s.tier_withheld?'under recalibration':s.tier_unavailable?'unavailable':String(s.risk_tier||'unassessed');
     const vRaw=String(s.verdict||'');
     const vCell=(!vRaw||vRaw.toLowerCase()==='unknown')
       ? '<span style="color:var(--dim)" title="No qualitative verdict override">—</span>'

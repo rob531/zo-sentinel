@@ -101,8 +101,9 @@ def test_negctl_pre_fix_check_duplicates_every_cycle():
     start = src.index("def threat_already_recorded(")
     end = src.index("\ndef ", start + 1) + 1
     pre = src[:start] + PRE_FIX_CHECK + "\n" + src[end:]
-    pre = pre.replace("if threat_already_recorded(server_id, f'osv:{vuln_id}'):",
+    pre = pre.replace("if threat_already_recorded(server_id, f'osv:{vuln_id}', source='osv'):",
                       "if threat_already_recorded(server_id, f'osv:{vuln_id}', f'osv:{vuln_id}'):")
+    assert "f'osv:{vuln_id}', f'osv:{vuln_id}')" in pre, "call site moved: update this test"
     mod = _load(pre)
     table = _wire(mod)
     _cycles(mod, 3)

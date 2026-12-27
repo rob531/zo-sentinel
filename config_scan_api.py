@@ -23,13 +23,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+import served_tier
 from app.db import get_session
+from app.identity import canonical_of
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
-from facet_enum_service import latest_global_model_version
-from vuln_exposure_api import server_vulns
+from vuln_exposure_api import _SEV_ORDER, server_vulns
 from vuln_identity import repo_key, server_identities
-from verdict_breakdown_api import Principal, charge_lookup, get_principal
+from verdict_breakdown_api import Principal, _latest_model_version, charge_lookup, get_principal
 from server_registry_search_api import _like_literal
 
 router = APIRouter(prefix="/api", tags=["scan"])
@@ -169,7 +170,6 @@ def _resolve_registry_server(db: Session, name: str,
 
 def scan_config(db: Session, config_text: str) -> dict:
     entries = extract_servers(config_text)
-    mv = latest_global_model_version(db)
     results = []
     summary = {"scanned": len(entries), "identified": 0, "unknown": 0,
                "with_vulns": 0, "worst_tier": None}
@@ -183,6 +183,24 @@ def scan_config(db: Session, config_text: str) -> dict:
                             "note": "not found in the scored registry"})
             continue
         summary["identified"] += 1
+        # r11-226: one server, one assessment. The candidate match above takes the first
+        # listing whose identity keys match, with no order, so a repo listed by several
+        # directories resolved to an arbitrary listing -- often an alias row with its own
+        # never-scored or stale registry tier. Answer with the canonical's assessment, as
+        # /s/{alias} (301), the badge and the MCP get_assessment tool do (app/identity.py).
+        # Fails open to the matched row (identity off, table missing, canonical gone).
+        matched_id = srv.server_id
+        canon = canonical_of(db, matched_id)
+        if canon != matched_id:
+            canon_row = db.get(McpServerRegistry, canon)
+            if canon_row is not None:
+                srv = canon_row
+        # The axes come from the model version this server is SERVED under (the public
+        # page's rule, verdict_breakdown_api._latest_model_version), not the one newest
+        # model version across the whole table: on prod 2026-12-26 that global pick
+        # (v3.4) was the served model for only 34 of 200 scored servers, so the scan
+        # showed most servers with no axes or another model's stale ones.
+        mv = _latest_model_version(db, srv.server_id)
         axes = {}
         if mv:
             for a in db.execute(select(McpLlmAxisScore).where(
@@ -190,9 +208,26 @@ def scan_config(db: Session, config_text: str) -> dict:
                     McpLlmAxisScore.model_version == mv)).scalars():
                 axes[a.axis_name] = {"label": a.label, "p_top": a.p_top}
         vulns = server_vulns(db, srv.server_id)
+        if matched_id != srv.server_id:
+            # vuln_links are written per LISTING: keep an advisory linked to the matched
+            # listing, de-duplicated by advisory id (r11-222 class).
+            extra = server_vulns(db, matched_id)
+            seen = {v["id"] for v in vulns.get("vulns", [])}
+            add = [v for v in extra.get("vulns", []) if v["id"] not in seen]
+            if add:
+                merged = vulns.get("vulns", []) + add
+                merged.sort(key=lambda v: (_SEV_ORDER.get(v["severity"], 4), v["id"]))
+                vulns = dict(vulns, vulns=merged, count=len(merged))
         if vulns.get("count"):
             summary["with_vulns"] += 1
         tier = srv.risk_tier or (axes.get("overall_risk", {}) or {}).get("label")
+        # The public page hides the agent-payments (held-back) pool's labels until the hybrid
+        # release, and served_tier.registry_target leaves the pool's registry tier stale on
+        # purpose (app/rating_view.tier_hidden). Withhold tier, verdict and axes here too: with
+        # the served model version above, the scan would otherwise hand those labels back.
+        withheld = served_tier.is_hidden(srv.name, srv.description, srv.url, mv)
+        if withheld:
+            tier, axes = None, {}
         if str(tier).upper() == "UNRATED":     # withheld: do not hand the label back through the axes
             axes.pop("overall_risk", None)
         if tier and tier_rank.get(str(tier).upper(), 0) > \
@@ -200,8 +235,11 @@ def scan_config(db: Session, config_text: str) -> dict:
             summary["worst_tier"] = tier
         results.append({
             "name": e["name"], "hint": e["hint"], "status": "scored",
-            "server_id": srv.server_id, "registry_name": srv.name,
-            "url": srv.url, "risk_tier": tier, "verdict": srv.verdict,
+            "server_id": srv.server_id,
+            **({"matched_server_id": matched_id} if matched_id != srv.server_id else {}),
+            "registry_name": srv.name,
+            "url": srv.url, "risk_tier": tier, "verdict": None if withheld else srv.verdict,
+            **({"tier_withheld": True} if withheld else {}),
             "axes": axes,
             "vulns_status": vulns["status"],
             "vulns": vulns.get("vulns", []),

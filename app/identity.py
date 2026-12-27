@@ -131,6 +131,20 @@ def canonical_map(db, server_ids: Iterable[str]) -> dict:
     return m
 
 
+def identity_ids(db, server_id: str) -> list:
+    """Every listing id of the server `server_id` belongs to: its canonical first, then the
+    requested id, then the canonical's other aliases (sorted). For facts keyed by listing
+    (vuln_links is written per listing) so a server's page or scan sees all of them.
+    Fails open to [server_id]."""
+    canon = canonical_of(db, server_id)
+    ids = [canon] + ([server_id] if server_id != canon else [])
+    if not enabled():
+        return ids
+    rows = _q(db, "SELECT si.server_id FROM server_identity si "
+                  "WHERE si.canonical_server_id = :c ORDER BY si.server_id", {"c": canon})
+    return ids + [s for (s,) in rows if s not in ids]
+
+
 def not_alias_sql(col: str) -> str:
     """NOT_ALIAS_SQL for `col`, or a no-op predicate when resolution is switched off."""
     return NOT_ALIAS_SQL.format(col=col) if enabled() else "TRUE"

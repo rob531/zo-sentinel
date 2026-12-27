@@ -3,12 +3,13 @@ import math
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, List, Optional
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import case, func, literal, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from app.db import SessionLocal, get_session
 from app.models import McpLlmAxisScore
 from app.read_surface_guard import SNAPSHOT_TTL_SECONDS, SharedSnapshot, timeout_as_503
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter()
 
@@ -22,6 +23,9 @@ AXES = [
     "exploit_surface"
 ]
 DEFAULT_BAND_COUNT = 5
+# What a snapshot was computed over. A snapshot without it was banded over every history row
+# (before r11-205) and is never served: the route computes live until the refresher replaces it.
+BASIS = "newest_per_server_axis"
 
 class AxisDistributionResponse(BaseModel):
     axes: Dict[str, Dict[str, object]]
@@ -59,7 +63,9 @@ def get_axis_distribution(
 def _snapshot_axes(payload, wanted: List[str]) -> Optional[dict]:
     """The wanted axes from a snapshot payload, or None unless every one is there and
     well formed (None means: compute live)."""
-    axes = (payload or {}).get("axes") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("basis") != BASIS:
+        return None
+    axes = payload.get("axes")
     if not isinstance(axes, dict):
         return None
     out = {}
@@ -93,41 +99,69 @@ def _well_formed_axis(d) -> bool:
 
 
 def _compute_default(db: Session) -> dict:
-    return {"axes": _distribution(AXES, DEFAULT_BAND_COUNT, db)}
+    return {"basis": BASIS, "axes": _distribution(AXES, DEFAULT_BAND_COUNT, db)}
 
 
 _snapshot = SharedSnapshot(
     "axis_distribution", _compute_default, SessionLocal,
-    advisory_lock_key=667005, ttl_seconds=SNAPSHOT_TTL_SECONDS)
+    advisory_lock_key=667005, ttl_seconds=SNAPSHOT_TTL_SECONDS,
+    is_current=lambda payload: isinstance(payload, dict) and payload.get("basis") == BASIS)
+
+
+def _newest(axes: List[str]):
+    """(axis_name, p_top) of the score each server serves on each axis: the same pick as
+    /axis-scores/summary/{id}, /servers/{id}/risk_axes (#18693), /verdict_summary (#18688),
+    /export (#18687) and /scoring/axis-summary (#18763). Serving allowlist first, then the
+    newest scored_at (NULL oldest, id breaks ties). A server whose newest row has no p_top
+    shows none on that axis, so it is left out after the pick, never replaced by an older row.
+
+    r11-205: the route used to band EVERY history row. On prod 2026-12-26 that was 1,207,583
+    rows per axis for 465,118 scored servers (three model versions of history), so a server
+    counted once per rescore and the retired versions shaped the bands (overall_risk top band
+    13.4% of rows vs 15.5% of the scores servers actually serve)."""
+    s = McpLlmAxisScore
+    rn = func.row_number().over(
+        partition_by=(s.server_id, s.axis_name),
+        order_by=(s.scored_at.is_(None), s.scored_at.desc(), s.id.desc()))
+    q = select(s.axis_name.label("axis_name"), s.p_top.label("p_top"), rn.label("rn")) \
+        .where(s.axis_name.in_(axes))
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        q = q.where(s.model_version.in_(allowlist))
+    picked = q.subquery("picked")
+    return select(picked.c.axis_name, picked.c.p_top) \
+        .where(picked.c.rn == 1, picked.c.p_top.is_not(None)).cte("newest")
 
 
 def _distribution(axes: List[str], band_count: int, session: Session) -> dict:
-    """Band the scores inside the database. Fetching them meant over a million rows per
-    axis in the web worker's memory on every request."""
-    name, p = McpLlmAxisScore.axis_name, McpLlmAxisScore.p_top
-    in_scope = and_(name.in_(axes), p.is_not(None))
-    edges = {}
-    for a, lo, hi in session.execute(
-            select(name, func.min(p), func.max(p)).where(in_scope).group_by(name)):
-        lo, width = float(lo), (float(hi) - float(lo)) / band_count
-        edges[a] = [lo + i * width for i in range(band_count + 1)]
+    """Band each server's served score per axis inside the database, in one pass over the
+    newest rows (fetching them meant ~465k rows per axis in the web worker's memory).
+
+    total_rows is the number of newest rows banded = servers that show a p_top on the axis.
+    Band i is [edge_i, edge_i+1); the last band takes everything the others do not, so the
+    maximum is counted. The band index is the number of inner edges a score reaches, with
+    each edge computed as lo + i * ((hi - lo) / band_count), the same float expression the
+    returned band_edges use, so a score on an edge lands where the edges say."""
+    n = _newest(axes)
+    lims = select(n.c.axis_name, func.min(n.c.p_top).label("lo"), func.max(n.c.p_top).label("hi")) \
+        .group_by(n.c.axis_name).cte("lims")
+    width = (lims.c.hi - lims.c.lo) / float(band_count)
+    band = sum((case((n.c.p_top >= lims.c.lo + i * width, 1), else_=0)
+                for i in range(1, band_count)), literal(0))
 
     result = {a: {"total_rows": 0,
                   "band_edges": [0.0] * (band_count + 1),
                   "band_counts": [0] * band_count} for a in axes}
-    if not edges:
-        return result
-
-    def in_band(i):
-        return case(*[(name == a, and_(p >= e[i], p < e[i + 1])) for a, e in edges.items()])
-
-    # the last band takes everything the others do not, so the maximum is counted
-    bands = [func.sum(case((in_band(i), 1), else_=0)) for i in range(band_count - 1)]
-    for a, total, *counts in session.execute(
-            select(name, func.count(), *bands).where(in_scope).group_by(name)):
-        counts = [int(c) for c in counts]
-        result[a] = {"total_rows": int(total), "band_edges": edges[a],
-                     "band_counts": counts + [int(total) - sum(counts)]}
+    stmt = select(n.c.axis_name, lims.c.lo, lims.c.hi, band.label("band"), func.count()) \
+        .select_from(n.join(lims, n.c.axis_name == lims.c.axis_name)) \
+        .group_by(n.c.axis_name, lims.c.lo, lims.c.hi, band)
+    for a, lo, hi, b, c in session.execute(stmt):
+        d = result[a]
+        if d["total_rows"] == 0:
+            lo, w = float(lo), (float(hi) - float(lo)) / band_count
+            d["band_edges"] = [lo + i * w for i in range(band_count + 1)]
+        d["band_counts"][min(int(b), band_count - 1)] += int(c)
+        d["total_rows"] += int(c)
     return result
 
 if __name__ == "__main__":

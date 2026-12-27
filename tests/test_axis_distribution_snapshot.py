@@ -108,7 +108,7 @@ def test_cold_snapshot_runs_live(factory):
     scans = _axis_scans(factory)
     r = _client(factory).get("/servers/axis-distribution")
     assert r.status_code == 200 and r.json()["axes"] == expected
-    assert len(scans) == 2
+    assert len(scans) == 1  # r11-205: live is one pass over the newest rows (was two full scans)
 
 
 def test_other_band_count_runs_live_even_when_warm(factory):
@@ -118,7 +118,7 @@ def test_other_band_count_runs_live_even_when_warm(factory):
     r = _client(factory).get("/servers/axis-distribution?band_count=7")
     assert r.status_code == 200
     assert all(len(v["band_counts"]) == 7 for v in r.json()["axes"].values())
-    assert len(scans) == 2
+    assert len(scans) == 1  # r11-205: live is one pass over the newest rows (was two full scans)
 
 
 @pytest.mark.parametrize("age", [timedelta(seconds=dist.SNAPSHOT_TTL_SECONDS + 60),
@@ -149,6 +149,8 @@ def test_stale_or_future_snapshot_is_not_served(factory, age):
 def test_malformed_snapshot_runs_live(factory, payload):
     _seed(factory)
     _warm(factory)
+    if isinstance(payload, dict):  # r11-205: a current-basis payload, so only its shape is wrong
+        payload = {"basis": getattr(dist, "BASIS", None), **payload}
     with factory() as s:
         s.get(FreshnessStat, "axis_distribution").payload = payload
         s.commit()
@@ -164,7 +166,7 @@ def test_snapshot_with_wrong_totals_runs_live(factory):
         p = dict(row.payload)
         axes = {k: dict(v) for k, v in p["axes"].items()}
         axes["overall_risk"]["total_rows"] += 1  # counts no longer add up
-        row.payload = {"axes": axes}
+        row.payload = {**p, "axes": axes}
         s.commit()
     r = _client(factory).get("/servers/axis-distribution")
     assert r.json()["axes"] == _live(factory)

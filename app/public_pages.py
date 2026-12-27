@@ -291,6 +291,41 @@ def _net_limited(request: Request) -> Optional[Response]:
                              status_code=429, headers={"Retry-After": "60"})
 
 
+# Tighter per-address limit for server and evidence pages. OFF unless PUBLIC_PAGE_LIMIT_PER_MIN
+# is a positive number. The scrape of 2026-12-26 came from addresses spread over many networks,
+# so the per-network limit above saw nothing, while each address still got up to 60 pages a
+# minute from every worker. A reader does not open that many server pages. Like the network
+# limit it only counts what it would refuse (traffic "note") until PUBLIC_PAGE_LIMIT_ENFORCE is
+# set, it exempts search engines, and it holds addresses in memory only.
+PAGE_LIMITER = _RateLimiter()
+
+
+def _page_limited(request: Request) -> Optional[Response]:
+    import os
+    try:
+        limit = int(os.environ.get("PUBLIC_PAGE_LIMIT_PER_MIN", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        return None
+    try:
+        from .traffic import COUNTER, classify
+        if classify(request.headers.get("user-agent")) == "search":
+            return None
+        PAGE_LIMITER.limit = limit
+        if PAGE_LIMITER.allow(_client(request)):
+            return None
+        enforce = os.environ.get("PUBLIC_PAGE_LIMIT_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
+        COUNTER.record_note("pagelimit_refused" if enforce else "pagelimit_would")
+        if not enforce:
+            return None
+    except Exception:  # noqa: BLE001 -- a limiter fault must never refuse a reader
+        log.debug("page limit check failed", exc_info=True)
+        return None
+    return PlainTextResponse("Too many requests. Please slow down.", status_code=429,
+                             headers={"Retry-After": "60"})
+
+
 # --------------------------------------------------------------------------- data
 def _ownership_unconfirmed(meta: Optional[str]) -> bool:
     """True when the register marks this listing's owner as not confirmed. Bad or missing metadata means no mark."""
@@ -765,6 +800,8 @@ def server_page(server_id: str, request: Request):
         return r
     if (r := _net_limited(request)) is not None:
         return r
+    if (r := _page_limited(request)) is not None:
+        return r
     if not _SAFE_ID.match(server_id):
         return HTMLResponse(render_not_found(server_id), status_code=404)
     from fastapi.responses import RedirectResponse
@@ -810,6 +847,8 @@ def evidence_download(server_id: str, request: Request):
     fingerprint, the method version and each axis label. It shows no more than the server page."""
     from fastapi.responses import JSONResponse
     if (r := _limited(request)) is not None:
+        return r
+    if (r := _page_limited(request)) is not None:
         return r
     headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
     if not _SAFE_ID.match(server_id):

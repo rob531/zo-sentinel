@@ -33,7 +33,8 @@ try {
   Pop-Location
 }
 
-$verdict = if ($code -eq 0) { "OK" } elseif ($code -eq 1) { "ALARM" } else { "ERROR($code)" }
+# 3 = UNKNOWN: the open-PR page hit its cap, so depth is a floor (not OK, not ALARM).
+$verdict = if ($code -eq 0) { "OK" } elseif ($code -eq 1) { "ALARM" } elseif ($code -eq 3) { "UNKNOWN" } else { "ERROR($code)" }
 Add-Content -Path $log -Value "===== $stamp verdict=$verdict"
 Add-Content -Path $log -Value $text
 Set-Content -Path (Join-Path $out "last_run.txt") -Value "$stamp verdict=$verdict`n$text"

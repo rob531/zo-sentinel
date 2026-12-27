@@ -39,6 +39,10 @@ primary_region = "ewr" # Or your preferred region
   # if PUBLIC_NET_LIMIT_ENFORCE = "1" is added, which is Robin's call after reading the counts.
   # Off again: delete this line, or set it to "0".
   PUBLIC_NET_LIMIT_PER_MIN = "120"
+  # Per-address limit on server and evidence pages, COUNTING ONLY (traffic "note.pagelimit_would").
+  # It refuses only if PUBLIC_PAGE_LIMIT_ENFORCE = "1" is added, which is Robin's call.
+  # Off again: delete this line, or set it to "0".
+  PUBLIC_PAGE_LIMIT_PER_MIN = "20"
 
 [http_service]
   internal_port = 8080

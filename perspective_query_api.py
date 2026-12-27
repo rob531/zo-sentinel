@@ -27,6 +27,7 @@ IF NOT EXISTS no-op there -- see the migration docstring).
 from __future__ import annotations
 
 import json
+import logging
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,11 +40,13 @@ from app.db import SessionLocal, get_session
 from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
                                     RequestDeadline, SharedSnapshot,
                                      is_statement_timeout)
-from app.models import McpLlmAxisScore, McpServerRegistry, VulnLink
+from app.models import McpLlmAxisScore, McpServerRegistry, ServerIdentity, VulnLink
 from facet_enum_service import (AXES, REGISTRY_FACETS, TRUST_BANDS,
                                 cached_facets, latest_global_model_version)
 from perspective_model import get_perspective, validate_facet_filters
 from verdict_breakdown_api import Principal, get_principal
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["perspectives"])
 
@@ -89,6 +92,22 @@ def _band_expr(lo: float, hi: float):
                 else_=TRUST_BANDS[3])
 
 
+# r11-245: a perspective lists SERVERS, not directory listings (same rule as /servers,
+# r11-210 #19490). An alias listing's page shows its canonical's assessment, so keyed on
+# its own registry tier it sat in the wrong view (prod: 12,228 alias listings stored
+# HIGH/CRITICAL; 50/300 sampled show the page a lower tier) and every alias of a listed
+# server was counted twice. The canonical listing carries the server. Applied to every
+# predicate set (count, page, conditional facets, trust-diff membership) so they agree.
+# Kill switch: IDENTITY_RESOLVE=0 (app.identity.enabled) -> per-listing, as before.
+def _not_alias_pred():
+    from app.identity import enabled
+    if not enabled():
+        return None
+    return ~exists(select(ServerIdentity.server_id).where(and_(
+        ServerIdentity.server_id == McpServerRegistry.server_id,
+        ServerIdentity.canonical_server_id != ServerIdentity.server_id)))
+
+
 def compile_filters(filters: dict, model_version: Optional[str],
                     exclude: Optional[str] = None,
                     trust_bounds: Optional[Tuple[float, float]] = None):
@@ -130,6 +149,12 @@ def compile_filters(filters: dict, model_version: Optional[str],
                     McpLlmAxisScore.label.in_(vals),
                     McpLlmAxisScore.model_version == model_version,
                 ))))
+    if filters:
+        # Any filtered view, including its exclude-own-group facet counts. The empty
+        # selection is the global universe served from the shared facet cache, unchanged.
+        na = _not_alias_pred()
+        if na is not None:
+            preds.append(na)
     return preds
 
 
@@ -325,6 +350,8 @@ def query_perspective_servers(db: Session, filters: dict, page: int = 1,
 
         facet_counts = conditional_facet_counts(db, filters or {}, mv, bounds,
                                                 deadline=deadline)
+        deadline.arm(db)
+        servers = _serialize_rows(db, page_rows)
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -334,13 +361,87 @@ def query_perspective_servers(db: Session, filters: dict, page: int = 1,
             ) from e
         raise
 
-    servers = [{
-        "server_id": r.server_id, "name": r.name, "url": r.url,
-        "registry_source": r.registry_source, "risk_tier": r.risk_tier,
-        "verdict": r.verdict, "trust_score": r.trust_score,
-        "last_assessed": r.last_assessed.isoformat() if r.last_assessed else None,
-    } for r in page_rows]
     return servers, total, facet_counts
+
+
+# r11-240: a perspective page row is the server as its public page shows it. The row
+# set is registry LISTINGS, and the listing's own risk_tier/verdict is not what the
+# page shows: an alias listing's page shows its canonical's assessment (prod 8/60
+# alias members contradicted, 4 HIGH/CRITICAL shown lower), and a held-back
+# agent-payments listing's page withholds its tier while the registry column keeps the
+# over-rated label (10/60 hidden pool members were listed with a tier). Same rule as
+# /servers/search (server_registry_search_api._shown_tiers): tier from the canonical,
+# pool tiers from the served model only. Membership, total and facet counts are
+# unchanged (they still count listings).
+# app.identity.canonical_map fails open to the listing itself, the same posture as
+# /servers/search; any other identity/pool failure leaves every row without a tier.
+def _serialize_rows(db: Session, page_rows) -> List[dict]:
+    from served_tier import TIERS, held_back, is_hidden
+    from verdict_breakdown_api import _latest_model_version
+    try:
+        with db.begin_nested():
+            from app.identity import canonical_map
+            from server_registry_search_api import _payments_pool_tiers
+            cmap = canonical_map(db, [r.server_id for r in page_rows])
+            have = {r.server_id: r for r in page_rows}
+            missing = set(cmap.values()) - set(have)
+            if missing:
+                have.update((c.server_id, c) for c in db.execute(
+                    select(McpServerRegistry).where(
+                        McpServerRegistry.server_id.in_(missing))).scalars())
+            canon_row = {r.server_id: have.get(cmap.get(r.server_id, r.server_id), r)
+                         for r in page_rows}
+            # One canonical resolution for tier, verdict and pool (a second lookup could
+            # disagree with this one), then _shown_tiers' pool rule on those subjects.
+            subjects = {c.server_id: c for c in canon_row.values()}
+            pool = {sid for sid, c in subjects.items()
+                    if held_back(c.name, c.description, c.url)}
+            hidden = {sid for sid in pool
+                      if is_hidden(subjects[sid].name, subjects[sid].description,
+                                   subjects[sid].url, _latest_model_version(db, sid))}
+            released = _payments_pool_tiers(
+                db, [subjects[sid] for sid in sorted(pool - hidden)])
+            shown = {r.server_id: (None if canon_row[r.server_id].server_id in hidden else
+                                   released.get(canon_row[r.server_id].server_id,
+                                                canon_row[r.server_id].risk_tier))
+                     for r in page_rows}
+    except Exception as e:  # noqa: BLE001
+        if is_statement_timeout(e):
+            raise   # the caller answers the read-budget 503
+        # Identity/pool read failed: which server a listing belongs to is unknown, so no
+        # row claims a tier (Control a: unreachable -> unknown, never a guessed tier).
+        log.warning("perspective row tier read failed; tiers withheld", exc_info=True)
+        return [{
+            "server_id": r.server_id, "name": r.name, "url": r.url,
+            "registry_source": r.registry_source, "risk_tier": None, "verdict": None,
+            "trust_score": None, "tier_unavailable": True,
+            "last_assessed": r.last_assessed.isoformat() if r.last_assessed else None,
+        } for r in page_rows]
+    out = []
+    for r in page_rows:
+        c = canon_row[r.server_id]
+        tier = shown.get(r.server_id)
+        verdict, trust = c.verdict, c.trust_score
+        if c.server_id in hidden:
+            tier, verdict, trust = None, None, None
+        elif c.server_id in pool:
+            # released pool server: the registry cache can still hold the over-rated
+            # label, so a tier-valued verdict follows the published tier
+            trust = None
+            if isinstance(verdict, str) and verdict.strip().upper() in TIERS:
+                verdict = tier
+        row = {
+            "server_id": r.server_id, "name": r.name, "url": r.url,
+            "registry_source": r.registry_source, "risk_tier": tier,
+            "verdict": verdict, "trust_score": trust,
+            "last_assessed": r.last_assessed.isoformat() if r.last_assessed else None,
+        }
+        if c.server_id != r.server_id:
+            row["canonical_server_id"] = c.server_id
+        if c.server_id in hidden:
+            row["tier_withheld"] = True
+        out.append(row)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +522,8 @@ def _page_rows(db: Session, filters: dict, page: int, page_size: int) -> List[di
         q = (q.order_by(McpServerRegistry.server_id)
              .limit(page_size).offset(max(0, (page - 1) * page_size)))
         page_rows = list(db.execute(q).scalars())
+        deadline.arm(db)
+        servers = _serialize_rows(db, page_rows)
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -429,12 +532,7 @@ def _page_rows(db: Session, filters: dict, page: int, page_size: int) -> List[di
                         "exceeded the read budget; retry shortly or narrow the filters"),
             ) from e
         raise
-    return [{
-        "server_id": r.server_id, "name": r.name, "url": r.url,
-        "registry_source": r.registry_source, "risk_tier": r.risk_tier,
-        "verdict": r.verdict, "trust_score": r.trust_score,
-        "last_assessed": r.last_assessed.isoformat() if r.last_assessed else None,
-    } for r in page_rows]
+    return servers
 
 
 @router.get("/perspectives/adhoc/servers")
@@ -520,7 +618,7 @@ if __name__ == "__main__":
 
     # compile: both predicate classes present, values bound (no interpolation)
     preds = compile_filters({"risk_tier": ["HIGH"], "axis:auth_strength": ["WEAK"]}, "v3")
-    assert len(preds) == 2
+    assert len(preds) == 3   # 2 facets + the r11-245 not-alias predicate
     compiled = str(select(McpServerRegistry).where(and_(*preds)))
     assert "IN (" in compiled and "EXISTS" in compiled.upper()
     assert "WEAK" not in compiled and "HIGH" not in compiled, \
@@ -565,7 +663,7 @@ if __name__ == "__main__":
     # FU-005: has_known_cve compiles into the SQL path (vuln_link membership,
     # values bound) instead of being silently dropped.
     cve_preds = compile_filters({"has_known_cve": ["true"]}, "v3")
-    assert len(cve_preds) == 1
+    assert len(cve_preds) == 2   # cve + the r11-245 not-alias predicate
     cve_sql = str(select(McpServerRegistry).where(and_(*cve_preds)))
     assert "EXISTS" in cve_sql.upper() and "vuln_links" in cve_sql
     hit, cve_total, cve_fc = query_perspective_servers(s, {"has_known_cve": ["true"]})
@@ -586,7 +684,9 @@ if __name__ == "__main__":
     assert query_membership(s, {"has_known_cve": ["true"]}) == {"s1": "HIGH"}
     # kill-switch off => the key compiles to NOTHING and counts show no trace.
     os.environ["ZO_VULN_ENABLED"] = "0"
-    assert compile_filters({"has_known_cve": ["true"]}, "v3") == []
+    # (r11-245: a filtered view still lists servers, so only the not-alias predicate remains)
+    assert all("vuln_links" not in str(p)
+               for p in compile_filters({"has_known_cve": ["true"]}, "v3"))
     _, off_total, off_fc = query_perspective_servers(s, {"has_known_cve": ["true"]})
     assert off_total == 2 and "has_known_cve" not in off_fc, (off_total, sorted(off_fc))
     os.environ["ZO_VULN_ENABLED"] = "1"

@@ -414,3 +414,24 @@ def test_ownership_note_shows_only_when_marked_and_leaves_the_rest_alone():
     ("{}", False), (None, False), ("", False), ("not json", False), ("[1]", False)])
 def test_ownership_mark_is_read_from_metadata(meta, want):
     assert P._ownership_unconfirmed(meta) is want
+
+
+def test_page_limit_is_off_by_default_then_observes_then_enforces(monkeypatch):
+    from app import traffic as T
+    notes = []
+    monkeypatch.setattr(T.COUNTER, "record_note", lambda n: notes.append(n) or True)
+    monkeypatch.setattr(P, "PAGE_LIMITER", P._RateLimiter())
+    monkeypatch.delenv("PUBLIC_PAGE_LIMIT_PER_MIN", raising=False)
+    monkeypatch.delenv("PUBLIC_PAGE_LIMIT_ENFORCE", raising=False)
+    assert all(P._page_limited(_Req("203.0.113.7")) is None for _ in range(100))
+    assert not P.PAGE_LIMITER._hits and notes == []
+    monkeypatch.setenv("PUBLIC_PAGE_LIMIT_PER_MIN", "20")
+    assert all(P._page_limited(_Req("203.0.113.7")) is None for _ in range(30))
+    assert notes == ["pagelimit_would"] * 10
+    assert P._page_limited(_Req("203.0.113.8")) is None and len(notes) == 10   # a neighbour is its own count
+    monkeypatch.setenv("PUBLIC_PAGE_LIMIT_ENFORCE", "1")
+    r = P._page_limited(_Req("203.0.113.7"))
+    assert r is not None and r.status_code == 429 and notes[-1] == "pagelimit_refused"
+    google = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    assert P._page_limited(_Req("203.0.113.7", google)) is None
+    assert T.TrafficCounter(flush_every=1e9, sink=lambda s: None).record_note("pagelimit_would")

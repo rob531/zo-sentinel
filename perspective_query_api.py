@@ -36,6 +36,7 @@ from sqlalchemy import and_, case, exists, false, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.bg_value import BackgroundValue
 from app.db import SessionLocal, get_session
 from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
                                     RequestDeadline, SharedSnapshot,
@@ -108,18 +109,72 @@ def _not_alias_pred():
         ServerIdentity.canonical_server_id != ServerIdentity.server_id)))
 
 
+# r11-315: a held-back agent-payments listing (served_tier.is_hidden) has its tier, verdict,
+# trust score and axis labels withheld on every per-server surface (_serialize_rows marks the
+# row tier_withheld), but the registry still holds the stale pre-recalibration labels. A view
+# filtered on one of those LABEL groups, or a count grouped by one, published the withheld
+# label anyway: {risk_tier: [CRITICAL]} returned and counted hidden pool members, so the filter
+# was an oracle for the label the page withholds. Hidden pool members are now left out of
+# every label predicate and every label count (the r11-174 / r11-309 rule). A view on a
+# non-label group (registry_source) still lists them, their labels withheld.
+# The exact set (risk_tier_by_source_report_api.hidden_pool_rows_from) is read off the
+# request path. Unknown (cold or failed read) -> the _pool_sql text superset: that can leave a
+# few ordinary payment servers out of a label view for a moment, and never publishes a
+# withheld label (Control a: unknown is never treated as "nothing hidden").
+LABEL_GROUPS = ("risk_tier", "verdict", "trust_band")
+
+
+def is_label_group(key: str) -> bool:
+    return key in LABEL_GROUPS or key.startswith("axis:")
+
+
+def _compute_hidden_pool_ids() -> frozenset:
+    """The hidden pool server_ids in their own session. A failed read RAISES (the last good
+    set stays, BackgroundValue)."""
+    from sqlalchemy import text as _text
+    from risk_tier_by_source_report_api import hidden_pool_rows_from
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        return frozenset(r.server_id for r in hidden_pool_rows_from(db))
+
+
+_HIDDEN_POOL_IDS = BackgroundValue(_compute_hidden_pool_ids, ttl=600.0, err_ttl=300.0,
+                                   first_wait=1.5, name="perspective_hidden_pool_ids")
+
+
+def _hidden_pool_pred():
+    """Predicate leaving hidden pool listings out, or None when none are hidden."""
+    try:
+        ids = _HIDDEN_POOL_IDS.get()
+    except Exception:  # noqa: BLE001
+        ids = None
+    if ids is None:
+        from server_registry_search_api import _pool_sql
+        return ~_pool_sql()
+    if not ids:
+        return None
+    return McpServerRegistry.server_id.not_in(sorted(ids))
+
+
 def compile_filters(filters: dict, model_version: Optional[str],
                     exclude: Optional[str] = None,
-                    trust_bounds: Optional[Tuple[float, float]] = None):
+                    trust_bounds: Optional[Tuple[float, float]] = None,
+                    label_count: bool = False):
     """facet_filters -> list of SQLAlchemy predicates over McpServerRegistry.
     Values are ALWAYS bound parameters -- never interpolated. `exclude` drops
     one facet group (exclude-own-group conditional counting). trust_band is
     resolved in SQL when trust_bounds is supplied; with no live range it
-    compiles to FALSE (no row can be in any band)."""
+    compiles to FALSE (no row can be in any band). Hidden pool listings are left out
+    when a label group is filtered or `label_count` says the caller groups by one
+    (r11-315)."""
     preds = []
+    label_on = label_count
     for key, values in (filters or {}).items():
         if key == exclude:
             continue
+        if is_label_group(key):
+            label_on = True
         vals = [str(v) for v in values]
         if key in REGISTRY_FACETS:
             preds.append(getattr(McpServerRegistry, key).in_(vals))
@@ -155,6 +210,10 @@ def compile_filters(filters: dict, model_version: Optional[str],
         na = _not_alias_pred()
         if na is not None:
             preds.append(na)
+    if label_on:
+        hp = _hidden_pool_pred()
+        if hp is not None:
+            preds.append(hp)
     return preds
 
 
@@ -184,7 +243,8 @@ def conditional_facet_counts(db: Session, filters: dict,
     for group in REGISTRY_FACETS:
         _arm()
         preds = compile_filters(filters, model_version, exclude=group,
-                                trust_bounds=trust_bounds)
+                                trust_bounds=trust_bounds,
+                                label_count=is_label_group(group))
         col = getattr(McpServerRegistry, group)
         q = select(col, func.count()).where(col.is_not(None))
         if preds:
@@ -199,7 +259,7 @@ def conditional_facet_counts(db: Session, filters: dict,
     if hi > lo:
         _arm()
         preds = compile_filters(filters, model_version, exclude="trust_band",
-                                trust_bounds=trust_bounds)
+                                trust_bounds=trust_bounds, label_count=True)
         band = _band_expr(lo, hi)
         q = (select(band, func.count())
              .where(McpServerRegistry.trust_score.is_not(None)))
@@ -247,7 +307,7 @@ def conditional_facet_counts(db: Session, filters: dict,
             # registry/trust/cve predicate unchanged -- identical for all 7 axes.
             preds = compile_filters(filters, model_version,
                                     exclude="axis:" + AXES[0],
-                                    trust_bounds=trust_bounds)
+                                    trust_bounds=trust_bounds, label_count=True)
             member = select(McpServerRegistry.server_id).where(
                 McpServerRegistry.server_id == McpLlmAxisScore.server_id)
             if preds:
@@ -272,7 +332,7 @@ def conditional_facet_counts(db: Session, filters: dict,
                 _arm()
                 gkey = f"axis:{axis}"
                 preds = compile_filters(filters, model_version, exclude=gkey,
-                                        trust_bounds=trust_bounds)
+                                        trust_bounds=trust_bounds, label_count=True)
                 member = select(McpServerRegistry.server_id).where(
                     McpServerRegistry.server_id == McpLlmAxisScore.server_id)
                 if preds:
@@ -615,10 +675,17 @@ if __name__ == "__main__":
                  match_value="repo:github.com/o/r", match_confidence=1.0),
     ])
     s.commit()
+    # r11-315: no listing here is in the hidden payments pool (this self-test's DB is not
+    # app.db's), so the off-request read is pinned to the empty set, deterministically.
+    _HIDDEN_POOL_IDS.get = lambda: frozenset()
 
     # compile: both predicate classes present, values bound (no interpolation)
     preds = compile_filters({"risk_tier": ["HIGH"], "axis:auth_strength": ["WEAK"]}, "v3")
     assert len(preds) == 3   # 2 facets + the r11-245 not-alias predicate
+    _HIDDEN_POOL_IDS.get = lambda: frozenset({"s9"})
+    assert len(compile_filters({"risk_tier": ["HIGH"]}, "v3")) == 3        # + hidden pool
+    assert len(compile_filters({"registry_source": ["npm"]}, "v3")) == 2   # not a label view
+    _HIDDEN_POOL_IDS.get = lambda: frozenset()
     compiled = str(select(McpServerRegistry).where(and_(*preds)))
     assert "IN (" in compiled and "EXISTS" in compiled.upper()
     assert "WEAK" not in compiled and "HIGH" not in compiled, \
@@ -744,7 +811,8 @@ if __name__ == "__main__":
         out = {}
         for axis in AXES:
             gkey = f"axis:{axis}"
-            preds = compile_filters(filters, mv, exclude=gkey, trust_bounds=bounds)
+            preds = compile_filters(filters, mv, exclude=gkey, trust_bounds=bounds,
+                                    label_count=True)
             member = select(R.server_id).where(R.server_id == A.server_id)
             if preds:
                 member = member.where(and_(*preds))

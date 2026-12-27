@@ -168,9 +168,9 @@ def compute_facets(db: Session) -> Dict[str, List[dict]]:
                    McpLlmAxisScore.label.is_not(None), label)
             .group_by(McpLlmAxisScore.axis_name, McpLlmAxisScore.label)
         ).all()
-        for axis, label, count in rows:
+        for axis, value, count in rows:
             facets.setdefault(f"axis:{axis}", []).append(
-                {"value": str(label), "count": int(count)})
+                {"value": str(value), "count": int(count)})
         for k in list(facets):
             if k.startswith("axis:"):
                 facets[k].sort(key=lambda d: -d["count"])

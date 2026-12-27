@@ -148,6 +148,9 @@ _HIDDEN_POOL_IDS = BackgroundValue(_compute_hidden_pool_ids, ttl=600.0, err_ttl=
                                    first_wait=0.0, name="perspective_hidden_pool_ids")
 
 
+_HIDDEN_POOL_BIND_CAP = 20000
+
+
 def _hidden_pool_pred():
     """Predicate leaving hidden pool listings out; None when none are hidden or the set is
     not known yet (fail open, see above)."""
@@ -157,6 +160,12 @@ def _hidden_pool_pred():
         log.info("hidden pool ids unavailable; label views as stored", exc_info=True)
         ids = None
     if not ids:
+        return None
+    if len(ids) > _HIDDEN_POOL_BIND_CAP:
+        # one bind per id; Postgres refuses > 32,767 parameters in a statement, which would
+        # fail every label view (red-team r11-315 round 2). Fail open, loudly.
+        log.warning("hidden pool %d ids > cap %d; label views as stored", len(ids),
+                    _HIDDEN_POOL_BIND_CAP)
         return None
     return McpServerRegistry.server_id.not_in(sorted(ids))
 

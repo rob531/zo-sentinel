@@ -148,3 +148,15 @@ def test_page_rows_and_total_leave_hidden_out(db):
 def test_no_hidden_listings_no_predicate(db, monkeypatch):
     monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get", lambda: frozenset())
     assert PQ._hidden_pool_pred() is None
+
+
+def test_bind_cap_fails_open(db, monkeypatch):
+    monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get",
+                        lambda: frozenset("h%d" % i for i in range(PQ._HIDDEN_POOL_BIND_CAP + 1)))
+    assert PQ._hidden_pool_pred() is None
+
+
+def test_non_label_count_agrees_with_click_under_label_filter(db):
+    c = PQ.conditional_facet_counts(db, {"risk_tier": ["CRITICAL"]}, MV, PQ._trust_bounds(db))
+    for d in c["registry_source"]:
+        assert d["count"] == len(_view(db, {"risk_tier": ["CRITICAL"], "registry_source": [d["value"]]}))

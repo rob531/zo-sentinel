@@ -16,7 +16,7 @@ import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from typing import Dict, List
+from typing import Dict, List, Optional
 from app.bg_value import BackgroundValue
 from app.db import get_session
 from app.models import McpServerRegistry
@@ -55,6 +55,124 @@ def _alias_matrix() -> dict:
         log.info("alias matrix unavailable; counting per listing", exc_info=True)
         return {}
 
+
+# r11-309 (2026-12-27): the held-back agent-payments pool. served_tier.registry_target leaves
+# a hidden pool row's registry tier UNTOUCHED (stale, pre-recalibration), and every per-server
+# surface withholds it (rating_view.tier_hidden: /s/{id}, /verdict_summary, /api/verdict,
+# /servers/ranked-by-risk). These two public reports still counted those rows under the stale
+# tier, so a withheld label was published as a count. Hidden pool rows are now left out, the
+# ranked-by-risk rule (r11-174). The pool is the EXACT served_tier.is_hidden rule, never the
+# _pool_sql text superset alone: that superset ("payment", "commerce") would drop ordinary
+# servers from a count. Read off the request path, like the alias matrix.
+def served_versions(db, ids) -> Dict[str, Optional[str]]:
+    """{server_id: the model_version its page serves} for many ids in chunked reads.
+
+    The same pick as verdict_breakdown_api._latest_model_version (newest scored_at, NULLs last,
+    then model_version descending; restricted to the serving allowlist when it is armed), batched
+    so an off-request read over thousands of pool rows is a few queries, not one per row. An id
+    with no (allowed) row maps to None. tests/test_risk_tier_summary_hidden_pool_two_pole.py
+    pins it equal to _latest_model_version."""
+    from app.models import McpLlmAxisScore
+    from serving_model_allowlist import serving_model_allowlist
+
+    allowlist = serving_model_allowlist()
+    best: Dict[str, tuple] = {}
+    tied: set = set()
+    ids = list(ids)
+    for i in range(0, len(ids), 1000):
+        q = (db.query(McpLlmAxisScore.server_id, McpLlmAxisScore.model_version,
+                      func.max(McpLlmAxisScore.scored_at))
+             .filter(McpLlmAxisScore.server_id.in_(ids[i:i + 1000])))
+        if allowlist is not None:
+            q = q.filter(McpLlmAxisScore.model_version.in_(allowlist))
+        for sid, mv, at in q.group_by(McpLlmAxisScore.server_id, McpLlmAxisScore.model_version):
+            key = (at is not None, at, mv or "")
+            if sid not in best or key > best[sid][0]:
+                best[sid] = (key, mv)
+            if (at is not None, at) == tuple(best[sid][0][:2]) and mv != best[sid][1]:
+                tied.add(sid)
+    out = {sid: (best[sid][1] if sid in best else None) for sid in ids}
+    # Two versions at the same newest scored_at: the reference breaks the tie by model_version
+    # DESC under the DATABASE collation, which Python string order need not match (red-team
+    # r11-309). Ask the reference itself for those few ids.
+    if tied:
+        from verdict_breakdown_api import _latest_model_version
+        for sid in tied:
+            out[sid] = _latest_model_version(db, sid)
+    return out
+
+
+def hidden_pool_matrix_from(db) -> dict:
+    """{(raw tier, raw source, is_alias): hidden pool listings} on an open session.
+
+    _pool_sql narrows in SQL, served_tier.held_back confirms in Python, and a held-back row is
+    released (counted as usual) only when the version its page serves is hybrid
+    (served_versions, the batched _latest_model_version). Only rows holding a hybrid score at
+    all need that read."""
+    import served_tier as S
+    from sqlalchemy import case, text as _text
+    from app.identity import not_alias_sql
+    from app.models import McpLlmAxisScore
+    from server_registry_search_api import _pool_sql
+
+    canon = case((_text(not_alias_sql("mcp_server_registry.server_id")), 1), else_=0)
+    rows = (db.query(McpServerRegistry.server_id, McpServerRegistry.name,
+                     McpServerRegistry.description, McpServerRegistry.url,
+                     McpServerRegistry.risk_tier, McpServerRegistry.registry_source,
+                     canon.label("canon"))
+            .filter(_pool_sql()).all())
+    held = [r for r in rows if S.held_back(r.name, r.description, r.url)]
+    ids = [r.server_id for r in held]
+    hybrid = set()
+    for i in range(0, len(ids), 1000):
+        hybrid.update(sid for (sid,) in db.query(McpLlmAxisScore.server_id).filter(
+            McpLlmAxisScore.server_id.in_(ids[i:i + 1000]),
+            McpLlmAxisScore.model_version.in_(S.HYBRID_MODEL_VERSIONS)).distinct())
+    served = served_versions(db, sorted(hybrid))
+    out: Dict[tuple, int] = {}
+    for r in held:
+        if not S.is_hidden(r.name, r.description, r.url, served.get(r.server_id)):
+            continue
+        k = (r.risk_tier, r.registry_source, not int(r.canon))
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def _compute_hidden_pool_matrix():
+    """hidden_pool_matrix_from in its own session. A failed read RAISES, as the alias matrix."""
+    from sqlalchemy import text as _text
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        return hidden_pool_matrix_from(db)
+
+
+# err_ttl 300: a failed read is a full registry text scan; retrying it every minute would keep
+# one running almost continuously (red-team r11-309). The count fails open meanwhile.
+_HIDDEN_POOL = BackgroundValue(_compute_hidden_pool_matrix, ttl=600.0, err_ttl=300.0,
+                               first_wait=1.5, name="risk_tiers_hidden_pool_matrix")
+
+
+def _hidden_pool(aliases_known: bool) -> Dict[tuple, int]:
+    """{(raw tier, raw source): hidden pool listings to leave out}, {} when not known (fail open
+    to the stale count, the behaviour before r11-309; a count is display only).
+
+    When alias listings are already subtracted (aliases_known), only the pool's NON-alias rows
+    are left out here, so a pool alias is never subtracted twice (the r11-215 double count).
+    When they are not (identity off, cache cold), every hidden pool listing is left out."""
+    try:
+        m = _HIDDEN_POOL.get() or {}
+    except Exception:  # noqa: BLE001
+        log.info("hidden pool matrix unavailable; counting the pool as stored", exc_info=True)
+        return {}
+    out: Dict[tuple, int] = {}
+    for (tier, src, is_alias), n in m.items():
+        if is_alias and aliases_known:
+            continue
+        out[(tier, src)] = out.get((tier, src), 0) + int(n)
+    return out
+
 class RiskTierCounts(BaseModel):
     source: str
     tier_counts: Dict[str, int]
@@ -69,10 +187,12 @@ def get_risk_tiers_by_source(db: Session = Depends(get_session)):
     except Exception as exc:
         raise timeout_as_503(exc)
     aliases = _alias_matrix()
+    pool = _hidden_pool(bool(aliases))
     by_source: Dict[str, Dict[str, int]] = {}
     for source, tier, count in rows:
         # A cached alias count can trail the live count by up to the cache ttl: clamp.
-        n = max(0, int(count) - int(aliases.get((tier, source), 0)))
+        n = max(0, int(count) - int(aliases.get((tier, source), 0))
+                - int(pool.get((tier, source), 0)))
         if n == 0:
             continue
         tiers = by_source.setdefault(source or "unknown", {})

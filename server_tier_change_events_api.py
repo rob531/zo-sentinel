@@ -3,6 +3,8 @@
 Reads rows from the perspective_events table (change_type='tier_change') via
 the app SQLAlchemy session. Read-only; no DB writes.
 """
+# r11-319: NOT spine-mounted. PerspectiveEvent tiers of hidden pool listings are withheld
+# tiers; before mounting this, mask them with perspective_diff_service.mask_event_tiers.
 from __future__ import annotations
 
 from datetime import datetime

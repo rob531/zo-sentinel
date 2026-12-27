@@ -24,6 +24,14 @@ from perspective_model import create_perspective
 N = 137  # entered after the snapshot: more than the default sample (50)
 
 
+@pytest.fixture(autouse=True)
+def _hidden_pool_known(monkeypatch):
+    """r11-319: trust-diff needs the hidden pool set; known and empty here (no pool rows)."""
+    import perspective_query_api as PQ
+    if hasattr(PQ, "_HIDDEN_POOL_IDS"):
+        monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get", lambda: frozenset())
+
+
 @pytest.fixture()
 def env():
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

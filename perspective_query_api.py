@@ -366,19 +366,54 @@ def conditional_facet_counts(db: Session, filters: dict,
 _LATEST = object()
 
 
-def query_membership(db: Session, filters: dict, model_version=_LATEST) -> Dict[str, str]:
+def query_membership(db: Session, filters: dict, model_version=_LATEST,
+                     hidden: Optional[frozenset] = None) -> Dict[str, Optional[str]]:
     """Live {server_id: risk_tier} for a filter set -- tuple rows only, no ORM
     hydration, no facet counts. This is what trust-diff snapshots/diffs use
     (the v1.1 path materialized the full ORM result with page_size=1e9).
     `model_version` pins the axis predicates to one model (r11-166 like-with-like
-    trust-diff); omitted -> the current global latest, exactly as before."""
+    trust-diff); omitted -> the current global latest, exactly as before.
+
+    r11-319: `hidden` is the exact hidden pool id set (served_tier.is_hidden). Given it,
+    a label view leaves those listings out whatever the cached predicate knows, and any
+    other view keeps them with tier None (withheld): the registry tier of a hidden row is
+    the stale pre-recalibration label every per-server surface withholds, and a snapshot
+    or event that stores it serves it back (GET /perspectives/{id}/events)."""
     mv = latest_global_model_version(db) if model_version is _LATEST else model_version
     bounds = _trust_bounds(db)
     preds = compile_filters(filters, mv, trust_bounds=bounds)
     q = select(McpServerRegistry.server_id, McpServerRegistry.risk_tier)
     if preds:
         q = q.where(and_(*preds))
-    return {sid: (tier or "") for sid, tier in db.execute(q)}
+    out = {sid: (tier or "") for sid, tier in db.execute(q)}
+    if hidden:
+        if any(is_label_group(k) for k in (filters or {})):
+            return {sid: t for sid, t in out.items() if sid not in hidden}
+        return {sid: (None if sid in hidden else t) for sid, t in out.items()}
+    return out
+
+
+class HiddenPoolUnknown(RuntimeError):
+    """The exact hidden pool set is not known yet (cold process or failed read)."""
+
+
+def hidden_pool_ids(db: Optional[Session] = None) -> frozenset:
+    """The exact hidden pool id set for trust-diff. Cached (_HIDDEN_POOL_IDS); when it is
+    not known, an off-request caller that passes `db` (the cadence worker, an event-queueing
+    diff, a snapshot) reads it now on that session; without `db` it raises
+    HiddenPoolUnknown. Never an empty set standing in for 'unknown': trust-diff stores
+    tiers, so it fails closed where label views fail open (r11-315)."""
+    try:
+        ids = _HIDDEN_POOL_IDS.get()
+    except Exception:  # noqa: BLE001
+        log.info("hidden pool ids unavailable", exc_info=True)
+        ids = None
+    if ids is None:
+        if db is None:
+            raise HiddenPoolUnknown("hidden pool set not known yet")
+        from risk_tier_by_source_report_api import hidden_pool_rows_from
+        ids = [r.server_id for r in hidden_pool_rows_from(db)]
+    return frozenset(ids)
 
 
 def query_perspective_servers(db: Session, filters: dict, page: int = 1,

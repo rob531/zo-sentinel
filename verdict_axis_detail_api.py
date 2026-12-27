@@ -85,6 +85,9 @@ class VerdictAxisDetailResponse(BaseModel):
     derived: DerivedFields
     risk_tier: Optional[str] = None  # None = no tier shown (held-back pool)
     scored_at: Optional[datetime] = None
+    # Additive (r11-306), the GET /api/verdict/{id} rule (r11-259): an alias listing is answered
+    # by its canonical; requested_server_id is the id asked for when it differs.
+    requested_server_id: Optional[str] = None
 
 
 # ---- Risk-tier computation ---------------------------------------------------
@@ -138,7 +141,21 @@ def get_verdict_axis_detail(
     db: Session = Depends(get_session),
 ) -> VerdictAxisDetailResponse:
     """Return the full 7-axis breakdown for a server, with trust-gating applied
-    and a rule-override risk tier."""
+    and a rule-override risk tier.
+
+    An alias listing answers with its canonical's detail, as GET /api/verdict/{id} does
+    (r11-306: on prod 2026-12-27, 172 of 200 sampled alias listings got their own stale rows or
+    a 404 here while /api/verdict answered with the canonical). verdict_breakdown_api._answering_id
+    is pool-safe: a held-back pool alias with a non-pool canonical still answers as itself, and the
+    held-back check below runs on the listing that answers. If the canonical has no scores the
+    route 404s (its rule for a listed-but-unscored listing; /api/verdict calls it unassessed) and
+    never falls back to the alias's own stale rows (2 of 87,651 aliases on prod, 2026-12-27).
+    IDENTITY_RESOLVE=0 restores per-listing answers."""
+    from verdict_breakdown_api import _answering_id   # late, as server_compare_api's helpers are
+    requested = server_id
+    if db.get(McpServerRegistry, server_id) is not None:
+        server_id = _answering_id(db, server_id)
+    req_out = requested if requested != server_id else None
     reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
@@ -155,7 +172,8 @@ def get_verdict_axis_detail(
     if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
         # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
         return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=None, axes={},
-                                         derived=DerivedFields(), risk_tier=None, scored_at=None)
+                                         derived=DerivedFields(), risk_tier=None, scored_at=None,
+                                         requested_server_id=req_out)
 
     rows = (
         db.execute(
@@ -203,6 +221,7 @@ def get_verdict_axis_detail(
         ),
         risk_tier=tier,
         scored_at=scored_at,
+        requested_server_id=req_out,
     )
 
 

@@ -245,23 +245,34 @@ def _run_snapshots(run_id: int) -> None:
         events = 0
         snapped = 0
         boundaries = []   # r11-166: perspectives diffed like-with-like across a model flip
+        # r11-319: one exact hidden pool read per run, before any event is queued; a failed
+        # read fails the run (no events, no snapshot) rather than store withheld tiers.
+        from perspective_query_api import hidden_pool_ids
+        hidden = hidden_pool_ids(db)
         for pid in ids:
             # diff vs the previous baseline queues PerspectiveEvent rows
             # (the trust-diff product loop) ...
-            d = diff_perspective(db, pid, queue_events=True)
+            d = diff_perspective(db, pid, queue_events=True, hidden=hidden)
             if not d.get("baseline"):
                 events += (len(d.get("entered") or []) + len(d.get("left") or [])
                            + len(d.get("tier_changed") or []))
                 if d.get("model_boundary"):
                     boundaries.append(d["model_boundary"])
             # ... then re-baseline: exactly one snapshot per perspective/cycle.
-            snapshot_perspective(db, pid)
+            snapshot_perspective(db, pid, hidden=hidden)
             snapped += 1
         _finish(db, run, "ok", snapped,
                 {"perspectives": snapped, "events_queued": events,
                  "model_boundary": (boundaries[0] if boundaries else None),
                  "model_boundary_perspectives": len(boundaries)})
     except Exception as e:  # forced-fail gate G2: status=failed, lock released
+        # r11-319: a failed statement (the hidden pool read, a membership query) leaves a
+        # PG transaction aborted; without the rollback _finish's commit fails silently, the
+        # run stays 'running' and _release cannot run, so the session lock outlives the run.
+        try:
+            db.rollback()
+        except Exception:
+            pass
         try:
             run = db.get(CadenceJobRun, run_id)
             if run is not None:
@@ -270,6 +281,10 @@ def _run_snapshots(run_id: int) -> None:
             pass
     finally:
         if got_lock:
+            try:
+                db.rollback()
+            except Exception:
+                pass
             _release(db, JOB_SNAPSHOTS)
         db.close()
 

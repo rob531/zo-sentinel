@@ -22,6 +22,14 @@ import perspective_query_api as PQ
 import perspective_diff_service as PD
 
 
+@pytest.fixture(autouse=True)
+def _hidden_pool_known(monkeypatch):
+    """r11-319: trust-diff needs the hidden pool set; known and empty here (no pool rows)."""
+    import perspective_query_api as PQ
+    if hasattr(PQ, "_HIDDEN_POOL_IDS"):
+        monkeypatch.setattr(PQ._HIDDEN_POOL_IDS, "get", lambda: frozenset())
+
+
 @pytest.fixture
 def s(monkeypatch):
     monkeypatch.delenv("IDENTITY_RESOLVE", raising=False)

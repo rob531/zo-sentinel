@@ -115,26 +115,67 @@ def export_portfolio_csv(
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> Response:
-    """Authenticated CSV export of registry servers (filtered optionally by tier/source)."""
+    """Authenticated CSV export of registry servers (filtered optionally by tier/source).
+
+    One row per SERVER, as /servers (#19490) and the perspectives (#19578) list them: an alias
+    listing (server_identity canonical <> self) is left out, because its page shows its
+    canonical's assessment while this CSV wrote the alias row's own stored tier (prod RO
+    2026-12-27: 43/250 default rows were aliases; r11-294). A listing whose tier the public page
+    hides (held-back pool, server_verdict_router._hidden_ids) writes risk_tier "withheld" with no
+    verdict or trust_score, and never matches a risk filter (membership in a tier-filtered export
+    would disclose the tier). A failed pool read withholds every row it was asked about.
+    Rows come in server_id order, so the export is deterministic.
+    Kill switch: IDENTITY_RESOLVE=0 keeps alias listings (per-listing, as before)."""
+    from app.identity import enabled as identity_enabled
+    from app.models import ServerIdentity
+    from server_verdict_router import _hidden_ids
+    from sqlalchemy import and_, exists
+
     bounded = max(1, min(int(limit), 1000))
+    tier_filter = risk.strip().upper()
     stmt = select(McpServerRegistry)
-    if risk.strip():
-        stmt = stmt.where(func.upper(McpServerRegistry.risk_tier) == risk.strip().upper())
+    if tier_filter:
+        stmt = stmt.where(func.upper(McpServerRegistry.risk_tier) == tier_filter)
     if source.strip():
         stmt = stmt.where(McpServerRegistry.registry_source == source.strip())
-    rows = db.execute(stmt.limit(bounded)).scalars().all()
+    if identity_enabled():
+        stmt = stmt.where(~exists(select(ServerIdentity.server_id).where(and_(
+            ServerIdentity.server_id == McpServerRegistry.server_id,
+            ServerIdentity.canonical_server_id != ServerIdentity.server_id))))
+    stmt = stmt.order_by(McpServerRegistry.server_id)
+
+    rows, hidden, after = [], set(), None
+    # A tier-filtered export drops hidden listings, so read on by server_id keyset until the
+    # page is full or the filter is exhausted (hidden listings are ~0.3% of a tier, so this
+    # is normally one read). Unfiltered exports keep hidden rows, withheld, in one read.
+    for _ in range(5):
+        page = stmt if after is None else stmt.where(McpServerRegistry.server_id > after)
+        want = bounded - len(rows)
+        chunk = db.execute(page.limit(want)).scalars().all()
+        if not chunk:
+            break
+        h = _hidden_ids(db, [r.server_id for r in chunk])
+        if tier_filter:
+            rows.extend(r for r in chunk if r.server_id not in h)
+        else:
+            rows, hidden = chunk, h
+            break
+        after = chunk[-1].server_id
+        if len(rows) >= bounded or len(chunk) < want:
+            break
 
     output = StringIO()
     writer = csv.writer(output)
     writer.writerow(["server_id", "name", "registry_source", "risk_tier", "verdict", "trust_score", "url"])
     for r in rows:
+        withheld = r.server_id in hidden
         writer.writerow([
             r.server_id,
             r.name or "",
             r.registry_source or "",
-            r.risk_tier or "unassessed",
-            r.verdict or "",
-            r.trust_score if r.trust_score is not None else "",
+            "withheld" if withheld else (r.risk_tier or "unassessed"),
+            "" if withheld else (r.verdict or ""),
+            "" if withheld or r.trust_score is None else r.trust_score,
             r.url or "",
         ])
     return Response(

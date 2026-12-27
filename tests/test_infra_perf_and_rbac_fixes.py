@@ -200,8 +200,10 @@ def test_search_servers_uses_exists_pk_order_batched_hits_and_trust_gate():
         # Assert SQL shape & O(1) query count (no N+1, no lower(name) sort, no IN (SELECT))
         # r11-259: hits answer from the canonical and withhold the held-back pool, which adds
         # one batched identity lookup and one batched pool read (constant, not per row).
+        # r11-285/r11-289: a q + risk search adds ONE alias-listing statement per chunk (bounded
+        # by the canonical's registry tier), still constant, not per row.
         _sel = lambda log: [st for st in log if not st.upper().startswith(("SAVEPOINT", "RELEASE"))]
-        assert len(_sel(sql_log)) <= 4, f"Expected <=4 SQL statements, got {len(sql_log)}: {sql_log}"
+        assert len(_sel(sql_log)) <= 5, f"Expected <=5 SQL statements, got {len(sql_log)}: {sql_log}"
         search_sql = next(st for st in sql_log if "FROM mcp_server_registry" in st)
         upper_sql = search_sql.upper()
         assert "EXISTS" in upper_sql, f"Expected EXISTS predicate: {search_sql}"

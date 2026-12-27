@@ -195,7 +195,10 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
     random.shuffle(rows)
     pool_error = None
     try:
-        pool = [p for p in pool_ids(cur, pool_n) if p not in rows]
+        drawn = pool_ids(cur, pool_n)
+        pool = [p for p in drawn if p not in rows]
+        if pool_n > 0 and not drawn:   # the pool holds thousands: empty = the rule or SQL regressed
+            pool_error = "pool empty"
     except PoolReadFailed:
         pool, pool_error = [], "pool read failed"
     errors, live, pool_live, pool_errors = 0, {}, 0, 0
@@ -585,7 +588,8 @@ def main(argv=None) -> int:
             summary["verdict"] = "DRIFT"
             rc = 2
         elif rc == 0:
-            summary["verdict"] = "OK"
+            summary["verdict"] = ("OK (pool stratum unavailable: %s)" % ls["pool_error"]
+                                  if ls.get("pool_error") else "OK")
     else:
         summary["verdict"] = "UNKNOWN (measurement failed)"
     page = False

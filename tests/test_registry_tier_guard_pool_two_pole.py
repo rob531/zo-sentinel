@@ -137,3 +137,10 @@ def test_pool_lookup_errors_do_not_spend_the_uniform_budget(monkeypatch):
     out = G.sample(_Conn(_Cur(["u%d" % i for i in range(30)], registry)), 10, "https://x", pool_n=20)
     assert out["checked"] == 10 and out["errors"] == 0 and out["pool_errors"] == 20
     assert out["pool_error"] == "every pool lookup failed"
+
+
+def test_empty_pool_is_reported(monkeypatch):
+    monkeypatch.setattr(G, "live_tier_paced", lambda origin, sid: ("LOW", True))
+    monkeypatch.setattr(G, "canonical_map", lambda c, ids: {s: s for s in ids})
+    out = G.sample(_Conn(_Cur(["u%d" % i for i in range(30)], {})), 10, "https://x", pool_n=5)
+    assert out["pool_error"] == "pool empty" and out["checked"] == 10

@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 
@@ -104,21 +105,40 @@ IGNORED = ("treewalk-smoke",)
 
 GREEN, RED, UNKNOWN = 0, 1, 2
 
+# _judge reasons meaning "gh could not be asked" (TRANSIENT), as opposed to an answer.
+QUERY_FAILED_REASONS = ("query_failed", "redirect_query_failed")
+# A gh call the API REJECTED (bad sha/path/flag) is deterministic: re-asking returns the
+# same error, so it is a code defect, never "could not evaluate" (Argon review, FU-204).
+QUERY_REJECTED_REASONS = ("query_rejected", "redirect_query_rejected")
+_DETERMINISTIC_GH = re.compile(r"HTTP (400|404|405|410|422)\b|unknown (flag|command)|accepts \d+ arg")
+LAST_GH_ERROR = ""
+
+
+def _gh_rejected(err: str) -> bool:
+    return bool(_DETERMINISTIC_GH.search(err or ""))
+
 
 def _gh(path: str):
-    """One gh api call. Returns parsed JSON, or None if the call itself failed."""
+    """One gh api call. Returns parsed JSON, or None if the call itself failed.
+    The failing call's stderr is kept in LAST_GH_ERROR so callers can tell a transient
+    failure from a deterministic rejection (HTTP 404/422 ...)."""
+    global LAST_GH_ERROR
+    LAST_GH_ERROR = ""
     try:
         out = subprocess.run(
             ["gh", "api", path],
             capture_output=True, text=True, timeout=120,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as e:
+        LAST_GH_ERROR = f"{type(e).__name__}: {e}"
         return None
     if out.returncode != 0:
+        LAST_GH_ERROR = (out.stderr or "").strip()[:300] or f"gh rc={out.returncode}"
         return None
     try:
         return json.loads(out.stdout)
     except ValueError:
+        LAST_GH_ERROR = "gh returned non-JSON stdout"
         return None
 
 
@@ -208,10 +228,21 @@ def latest_per_name(runs):
     return out
 
 
+class _QueryFailed(Exception):
+    """A gh call failed -- distinct from a query that answered 'nothing'.
+    .rejected is True when the API deterministically refused it (HTTP 404/422 ...)."""
+    def __init__(self, msg, rejected=False):
+        super().__init__(msg)
+        self.rejected = rejected
+
+
 def associated_pr_head(repo: str, sha: str):
     """The PR this sha came from -- used only to redirect a tip sha to the head
     where the required contexts actually ran."""
     j = _gh(f"repos/{repo}/commits/{sha}/pulls?per_page=10")
+    if j is None:
+        raise _QueryFailed(f"gh api commits/{sha[:8]}/pulls failed: {LAST_GH_ERROR}",
+                           rejected=_gh_rejected(LAST_GH_ERROR))
     if not j:
         return None, None
     for pr in j:
@@ -224,9 +255,12 @@ def associated_pr_head(repo: str, sha: str):
 def _judge(repo: str, sha: str, allow_redirect: bool):
     runs = fetch_check_runs(repo, sha)
     if runs is None:
-        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha, reason="query_failed",
+        rejected = _gh_rejected(LAST_GH_ERROR)
+        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha,
+                    reason="query_rejected" if rejected else "query_failed",
                     detail="gh api check-runs did not return usable JSON -- "
-                           "no verdict is available, which is not the same as a red one.",
+                           "no verdict is available, which is not the same as a red one. "
+                           f"gh: {LAST_GH_ERROR}",
                     contexts={}, total_runs=0)
 
     latest = latest_per_name(runs)
@@ -245,10 +279,23 @@ def _judge(repo: str, sha: str, allow_redirect: bool):
     # this against the live tip after the self-test fixtures already passed --
     # pre-flight cases must mirror real runtime variance, not just the clean shapes.)
     missing_required = [n for n in REQUIRED if n not in present]
+    # FU-204 (2026-12-27): a redirect whose OWN gh query failed used to be swallowed,
+    # so the tip answered a plain 'absent contexts' UNKNOWN indistinguishable from a
+    # genuinely incomplete sha -- and --self-test read that transient gh failure as a
+    # classifier FAIL (rc=1), which fu_verify reads as RED and auto-reopened FU-204
+    # (12-26 sweep). The verdict is unchanged (still UNKNOWN); only its REASON now says
+    # the query failed, so callers can tell cannot-evaluate from incomplete.
+    redirect_failed, redirect_rejected = None, False
     if missing_required and allow_redirect:
-        num, head = associated_pr_head(repo, sha)
+        try:
+            num, head = associated_pr_head(repo, sha)
+        except _QueryFailed as e:
+            num, head, redirect_failed, redirect_rejected = None, None, str(e), e.rejected
         if head and head != sha:
             sub = _judge(repo, head, allow_redirect=False)
+            if sub.get("reason") in ("query_failed", "query_rejected"):
+                redirect_failed = f"check-runs for PR #{num} head {head[:8]} failed"
+                redirect_rejected = sub["reason"] == "query_rejected"
             # Only ADOPT the redirect when it is conclusive. If the PR head is
             # itself incomplete, redirecting has not bought an answer, and the
             # honest verdict is the one about the sha actually asked about.
@@ -291,7 +338,12 @@ def _judge(repo: str, sha: str, allow_redirect: bool):
         if unfinished:
             bits.append("not completed/success (in-flight, skipped or cancelled -- "
                         "a skip is not a pass): " + ", ".join(sorted(unfinished)))
-        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha, reason="incomplete",
+        if redirect_failed:
+            bits.append(f"PR-head redirect could not be evaluated ({redirect_failed})")
+        return dict(verdict="UNKNOWN", rc=UNKNOWN, sha=sha,
+                    reason=("incomplete" if not redirect_failed else
+                            "redirect_query_rejected" if redirect_rejected else
+                            "redirect_query_failed"),
                     detail="; ".join(bits) + ". In-flight is NOT red (FU-195) and absent "
                            "is NOT green -- this is cannot-evaluate.",
                     contexts=contexts, total_runs=len(runs))
@@ -413,16 +465,35 @@ def self_test(repo: str) -> int:
                       "origin/main tip -- must resolve via PR-head redirect, "
                       "NOT by reading 6 absent contexts as a verdict"))
 
-    bad = 0
+    bad = unevaluable = 0
     for expected, sha, why in cases:
         got = judge(repo, sha)
+        if got.get("reason") in QUERY_REJECTED_REASONS:
+            # The API refused the query itself (404/422 ...): deterministic, so it is a
+            # defect in this tool -- FAIL, even on an expected-UNKNOWN case.
+            bad += 1
+            print(f"[FAIL] expect {expected:<7} got {got['verdict']:<7} {sha[:8]}  ({why})")
+            print("        QUERY REJECTED (deterministic, not transient): " + got["detail"])
+            continue
+        if got.get("reason") in QUERY_FAILED_REASONS:
+            # gh itself failed: this case says nothing about the classifier in either
+            # direction -- not a FAIL (which fu_verify reads as RED and reopens on),
+            # and not an ok (an expected-UNKNOWN case must not pass on a dead query).
+            unevaluable += 1
+            print(f"[??  ] expect {expected:<7} got {got['verdict']:<7} {sha[:8]}  ({why})")
+            print("        CANNOT EVALUATE: " + got["detail"])
+            continue
         ok = got["verdict"] == expected
         bad += 0 if ok else 1
         print(f"[{'ok  ' if ok else 'FAIL'}] expect {expected:<7} got {got['verdict']:<7} "
               f"{sha[:8]}  ({why})")
         if not ok:
             print("        " + got["detail"])
-    print(f"\nself-test: {len(cases) - bad}/{len(cases)} verdicts as expected"
+    if unevaluable and bad == 0 and rc_controls == 0:
+        print(f"\nself-test: UNKNOWN -- {unevaluable}/{len(cases)} case(s) could not be "
+              f"evaluated (gh query failed); no verdict about the classifier either way.")
+        return 2
+    print(f"\nself-test: {len(cases) - bad - unevaluable}/{len(cases)} verdicts as expected"
           + ("" if bad else " -- GREEN, RED and UNKNOWN each demonstrated on real data"))
     return 0 if (bad == 0 and rc_controls == 0) else 1
 

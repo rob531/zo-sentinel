@@ -16,6 +16,23 @@ def _recency(r):
     return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
 
 
+def _served_confidence(reg):
+    """The registry confidence this route publishes as overall_risk, or None when there is none.
+
+    A registry row with no verdict of its own (verdict 'unknown' or empty) carries confidence 0.0
+    as a placeholder, not a measurement. On prod 2026-12-27 (r11-281), 66,524 of the 66,647 tiered
+    rows with a non-null confidence held exactly 0.0, all with verdict 'unknown'. That included
+    5,023 CRITICAL and 18,785 HIGH, so this route published "overall_risk": 0.0 next to
+    "risk_tier": "CRITICAL", and a client reading the scalar saw zero risk. A placeholder is
+    published as null (no assessment), the same value a row with no confidence at all already
+    serves. A real confidence, or a 0.0 with a verdict of its own, is served unchanged.
+    """
+    conf = reg.confidence
+    if conf is not None and conf == 0 and (reg.verdict or "").strip().lower() in ("", "unknown"):
+        return None
+    return conf
+
+
 def get_verdict_summary(server_id: str, session: Session = Depends(get_session)) -> Dict[str, Any]:
     # Fetch server registry data
     server_registry = session.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first()
@@ -88,7 +105,7 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     # Prepare response
     response = {
         "server_id": server_id,
-        "overall_risk": None if withheld else server_registry.confidence,
+        "overall_risk": None if withheld else _served_confidence(server_registry),
         "risk_tier": None if withheld else server_registry.risk_tier,
         "tier_withheld": withheld,
         "axes": axes,

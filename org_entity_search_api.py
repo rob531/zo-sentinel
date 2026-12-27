@@ -110,6 +110,10 @@ def search_servers(
     if not _valid_uuid(principal.org_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid org context")
 
+    from sqlalchemy import text as _sql
+    from app.identity import not_alias_sql
+    from server_registry_search_api import _pool_sql
+
     q_pattern = f"%{_like_literal(q)}%" if q else None
 
     base_q = db.query(McpServerRegistry)
@@ -120,7 +124,15 @@ def search_servers(
             | (McpServerRegistry.description.ilike(q_pattern, escape="\\"))
         )
     if risk_tier:
-        base_q = base_q.filter(McpServerRegistry.risk_tier == risk_tier)
+        # r11-298: a tier filter selects by the tier a server's page SHOWS, in SQL before
+        # count/LIMIT/OFFSET. An alias listing's own stored tier is not that tier (its page
+        # shows its canonical's), so aliases are left out and the canonical listing carries
+        # the server (/servers/verdicts, #19579). A held-back pool row's stored tier is stale
+        # and hidden, so it is never selected by it: dropped after the LIMIT, its hole would
+        # disclose the tier (ranked-by-risk r11-170; _pool_sql is a text superset).
+        base_q = base_q.filter(McpServerRegistry.risk_tier == risk_tier,
+                               _sql(not_alias_sql("mcp_server_registry.server_id")),
+                               ~_pool_sql())
     if source:
         base_q = base_q.filter(McpServerRegistry.registry_source == source)
 
@@ -155,9 +167,43 @@ def search_servers(
         raise
 
     return SearchResponse(
-        servers=[ServerSearchResult.model_validate(r) for r in rows],
+        servers=_shown_results(db, rows),
         total_servers=total,
     )
+
+
+def _shown_results(db: Session, rows) -> list:
+    """Each matched listing with the labels its public page shows (r11-298).
+
+    An unfiltered search keeps every listing (a q can match an alias's text and not its
+    canonical's), but an alias listing's page shows its canonical's assessment, so its
+    risk_tier and verdict are read from the canonical row. A listing is withheld (risk_tier and
+    verdict None) when its own tier or the canonical's is hidden by the held-back pool
+    (server_verdict_router._hidden_ids, which withholds everything it was asked about if the
+    pool read fails); a hidden pool alias with a non-pool canonical is withheld too, the rule
+    app.rating_view.pool_safe_canonical applies."""
+    from app.identity import canonical_map
+    from server_verdict_router import _hidden_ids
+
+    if not rows:
+        return []
+    canon = canonical_map(db, [r.server_id for r in rows])
+    by_id = {r.server_id: r for r in rows}
+    missing = sorted(set(canon.values()) - set(by_id))
+    if missing:
+        by_id.update((r.server_id, r) for r in db.query(McpServerRegistry)
+                     .filter(McpServerRegistry.server_id.in_(missing)).all())
+    hidden = _hidden_ids(db, set(by_id))
+    out = []
+    for r in rows:
+        res = ServerSearchResult.model_validate(r)
+        subject = by_id.get(canon.get(r.server_id, r.server_id), r)
+        if r.server_id in hidden or subject.server_id in hidden:
+            res.risk_tier, res.verdict = None, None
+        else:
+            res.risk_tier, res.verdict = subject.risk_tier, subject.verdict
+        out.append(res)
+    return out
 
 
 @router.get("/servers/{server_id}/axes", response_model=list[AxisScoresResponse])

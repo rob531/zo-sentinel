@@ -36,6 +36,7 @@ from sqlalchemy import and_, case, exists, false, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.bg_value import BackgroundValue
 from app.db import SessionLocal, get_session
 from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
                                     RequestDeadline, SharedSnapshot,
@@ -108,18 +109,85 @@ def _not_alias_pred():
         ServerIdentity.canonical_server_id != ServerIdentity.server_id)))
 
 
+# r11-315: a held-back agent-payments listing (served_tier.is_hidden) has its tier, verdict,
+# trust score and axis labels withheld on every per-server surface (_serialize_rows marks the
+# row tier_withheld), but the registry still holds the stale pre-recalibration labels. A view
+# filtered on one of those LABEL groups, or a count grouped by one, published the withheld
+# label anyway: {risk_tier: [CRITICAL]} returned and counted hidden pool members, so the filter
+# was an oracle for the label the page withholds. Hidden pool members are now left out of
+# every label predicate and every label count (the r11-174 / r11-309 rule). A view on a
+# non-label group (registry_source) still lists them, their labels withheld.
+# The exact set (risk_tier_by_source_report_api.hidden_pool_rows_from) is read off the
+# request path; on prod NOT IN over its ~1.5k ids costs 0.45->0.49s / 1.0->1.3s per count.
+# Unknown (cold process, failed read) -> no predicate, the behaviour before r11-315, until the
+# read lands (~30s): the _pool_sql text superset instead measured 2.2-2.7s per statement
+# (~15 per conditional fan-out, a 503) and withheld ~2.1k ordinary servers (glide tie-break B,
+# reversible; the r11-309 count posture).
+LABEL_GROUPS = ("risk_tier", "verdict", "trust_band")
+
+
+def is_label_group(key: str) -> bool:
+    return key in LABEL_GROUPS or key.startswith("axis:")
+
+
+def _compute_hidden_pool_ids() -> frozenset:
+    """The hidden pool server_ids in their own session. A failed read RAISES (the last good
+    set stays, BackgroundValue)."""
+    from sqlalchemy import text as _text
+    from risk_tier_by_source_report_api import hidden_pool_rows_from
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(_text("SELECT set_config('statement_timeout', '60000', true)"))
+        return frozenset(r.server_id for r in hidden_pool_rows_from(db))
+
+
+# first_wait=0: compile_filters runs once per statement (a request issues ~15), so a cold
+# process must never block on this read (red-team r11-315: a 1.5s join per statement stacked
+# past the client abort).
+_HIDDEN_POOL_IDS = BackgroundValue(_compute_hidden_pool_ids, ttl=600.0, err_ttl=300.0,
+                                   first_wait=0.0, name="perspective_hidden_pool_ids")
+
+
+_HIDDEN_POOL_BIND_CAP = 20000
+
+
+def _hidden_pool_pred():
+    """Predicate leaving hidden pool listings out; None when none are hidden or the set is
+    not known yet (fail open, see above)."""
+    try:
+        ids = _HIDDEN_POOL_IDS.get()
+    except Exception:  # noqa: BLE001
+        log.info("hidden pool ids unavailable; label views as stored", exc_info=True)
+        ids = None
+    if not ids:
+        return None
+    if len(ids) > _HIDDEN_POOL_BIND_CAP:
+        # one bind per id; Postgres refuses > 32,767 parameters in a statement, which would
+        # fail every label view (red-team r11-315 round 2). Fail open, loudly.
+        log.warning("hidden pool %d ids > cap %d; label views as stored", len(ids),
+                    _HIDDEN_POOL_BIND_CAP)
+        return None
+    return McpServerRegistry.server_id.not_in(sorted(ids))
+
+
 def compile_filters(filters: dict, model_version: Optional[str],
                     exclude: Optional[str] = None,
-                    trust_bounds: Optional[Tuple[float, float]] = None):
+                    trust_bounds: Optional[Tuple[float, float]] = None,
+                    label_count: bool = False):
     """facet_filters -> list of SQLAlchemy predicates over McpServerRegistry.
     Values are ALWAYS bound parameters -- never interpolated. `exclude` drops
     one facet group (exclude-own-group conditional counting). trust_band is
     resolved in SQL when trust_bounds is supplied; with no live range it
-    compiles to FALSE (no row can be in any band)."""
+    compiles to FALSE (no row can be in any band). Hidden pool listings are left out
+    when a label group is filtered or `label_count` says the caller groups by one
+    (r11-315)."""
     preds = []
+    label_on = label_count
     for key, values in (filters or {}).items():
         if key == exclude:
             continue
+        if is_label_group(key):
+            label_on = True
         vals = [str(v) for v in values]
         if key in REGISTRY_FACETS:
             preds.append(getattr(McpServerRegistry, key).in_(vals))
@@ -155,6 +223,10 @@ def compile_filters(filters: dict, model_version: Optional[str],
         na = _not_alias_pred()
         if na is not None:
             preds.append(na)
+    if label_on:
+        hp = _hidden_pool_pred()
+        if hp is not None:
+            preds.append(hp)
     return preds
 
 
@@ -184,7 +256,8 @@ def conditional_facet_counts(db: Session, filters: dict,
     for group in REGISTRY_FACETS:
         _arm()
         preds = compile_filters(filters, model_version, exclude=group,
-                                trust_bounds=trust_bounds)
+                                trust_bounds=trust_bounds,
+                                label_count=is_label_group(group))
         col = getattr(McpServerRegistry, group)
         q = select(col, func.count()).where(col.is_not(None))
         if preds:
@@ -199,7 +272,7 @@ def conditional_facet_counts(db: Session, filters: dict,
     if hi > lo:
         _arm()
         preds = compile_filters(filters, model_version, exclude="trust_band",
-                                trust_bounds=trust_bounds)
+                                trust_bounds=trust_bounds, label_count=True)
         band = _band_expr(lo, hi)
         q = (select(band, func.count())
              .where(McpServerRegistry.trust_score.is_not(None)))
@@ -247,7 +320,7 @@ def conditional_facet_counts(db: Session, filters: dict,
             # registry/trust/cve predicate unchanged -- identical for all 7 axes.
             preds = compile_filters(filters, model_version,
                                     exclude="axis:" + AXES[0],
-                                    trust_bounds=trust_bounds)
+                                    trust_bounds=trust_bounds, label_count=True)
             member = select(McpServerRegistry.server_id).where(
                 McpServerRegistry.server_id == McpLlmAxisScore.server_id)
             if preds:
@@ -272,7 +345,7 @@ def conditional_facet_counts(db: Session, filters: dict,
                 _arm()
                 gkey = f"axis:{axis}"
                 preds = compile_filters(filters, model_version, exclude=gkey,
-                                        trust_bounds=trust_bounds)
+                                        trust_bounds=trust_bounds, label_count=True)
                 member = select(McpServerRegistry.server_id).where(
                     McpServerRegistry.server_id == McpLlmAxisScore.server_id)
                 if preds:
@@ -293,19 +366,54 @@ def conditional_facet_counts(db: Session, filters: dict,
 _LATEST = object()
 
 
-def query_membership(db: Session, filters: dict, model_version=_LATEST) -> Dict[str, str]:
+def query_membership(db: Session, filters: dict, model_version=_LATEST,
+                     hidden: Optional[frozenset] = None) -> Dict[str, Optional[str]]:
     """Live {server_id: risk_tier} for a filter set -- tuple rows only, no ORM
     hydration, no facet counts. This is what trust-diff snapshots/diffs use
     (the v1.1 path materialized the full ORM result with page_size=1e9).
     `model_version` pins the axis predicates to one model (r11-166 like-with-like
-    trust-diff); omitted -> the current global latest, exactly as before."""
+    trust-diff); omitted -> the current global latest, exactly as before.
+
+    r11-319: `hidden` is the exact hidden pool id set (served_tier.is_hidden). Given it,
+    a label view leaves those listings out whatever the cached predicate knows, and any
+    other view keeps them with tier None (withheld): the registry tier of a hidden row is
+    the stale pre-recalibration label every per-server surface withholds, and a snapshot
+    or event that stores it serves it back (GET /perspectives/{id}/events)."""
     mv = latest_global_model_version(db) if model_version is _LATEST else model_version
     bounds = _trust_bounds(db)
     preds = compile_filters(filters, mv, trust_bounds=bounds)
     q = select(McpServerRegistry.server_id, McpServerRegistry.risk_tier)
     if preds:
         q = q.where(and_(*preds))
-    return {sid: (tier or "") for sid, tier in db.execute(q)}
+    out = {sid: (tier or "") for sid, tier in db.execute(q)}
+    if hidden:
+        if any(is_label_group(k) for k in (filters or {})):
+            return {sid: t for sid, t in out.items() if sid not in hidden}
+        return {sid: (None if sid in hidden else t) for sid, t in out.items()}
+    return out
+
+
+class HiddenPoolUnknown(RuntimeError):
+    """The exact hidden pool set is not known yet (cold process or failed read)."""
+
+
+def hidden_pool_ids(db: Optional[Session] = None) -> frozenset:
+    """The exact hidden pool id set for trust-diff. Cached (_HIDDEN_POOL_IDS); when it is
+    not known, an off-request caller that passes `db` (the cadence worker, an event-queueing
+    diff, a snapshot) reads it now on that session; without `db` it raises
+    HiddenPoolUnknown. Never an empty set standing in for 'unknown': trust-diff stores
+    tiers, so it fails closed where label views fail open (r11-315)."""
+    try:
+        ids = _HIDDEN_POOL_IDS.get()
+    except Exception:  # noqa: BLE001
+        log.info("hidden pool ids unavailable", exc_info=True)
+        ids = None
+    if ids is None:
+        if db is None:
+            raise HiddenPoolUnknown("hidden pool set not known yet")
+        from risk_tier_by_source_report_api import hidden_pool_rows_from
+        ids = [r.server_id for r in hidden_pool_rows_from(db)]
+    return frozenset(ids)
 
 
 def query_perspective_servers(db: Session, filters: dict, page: int = 1,
@@ -615,10 +723,17 @@ if __name__ == "__main__":
                  match_value="repo:github.com/o/r", match_confidence=1.0),
     ])
     s.commit()
+    # r11-315: no listing here is in the hidden payments pool (this self-test's DB is not
+    # app.db's), so the off-request read is pinned to the empty set, deterministically.
+    _HIDDEN_POOL_IDS.get = lambda: frozenset()
 
     # compile: both predicate classes present, values bound (no interpolation)
     preds = compile_filters({"risk_tier": ["HIGH"], "axis:auth_strength": ["WEAK"]}, "v3")
     assert len(preds) == 3   # 2 facets + the r11-245 not-alias predicate
+    _HIDDEN_POOL_IDS.get = lambda: frozenset({"s9"})
+    assert len(compile_filters({"risk_tier": ["HIGH"]}, "v3")) == 3        # + hidden pool
+    assert len(compile_filters({"registry_source": ["npm"]}, "v3")) == 2   # not a label view
+    _HIDDEN_POOL_IDS.get = lambda: frozenset()
     compiled = str(select(McpServerRegistry).where(and_(*preds)))
     assert "IN (" in compiled and "EXISTS" in compiled.upper()
     assert "WEAK" not in compiled and "HIGH" not in compiled, \
@@ -744,7 +859,8 @@ if __name__ == "__main__":
         out = {}
         for axis in AXES:
             gkey = f"axis:{axis}"
-            preds = compile_filters(filters, mv, exclude=gkey, trust_bounds=bounds)
+            preds = compile_filters(filters, mv, exclude=gkey, trust_bounds=bounds,
+                                    label_count=True)
             member = select(R.server_id).where(R.server_id == A.server_id)
             if preds:
                 member = member.where(and_(*preds))

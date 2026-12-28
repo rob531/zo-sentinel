@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 
 import rating_evidence as R
-from trust_gating_override import is_masquerade, reported, trust_gate
+from trust_gating_override import is_masquerade, judge_decision, reported, trust_gate
 
 from . import axis_evidence as AE
 
@@ -88,7 +88,7 @@ def known_record(db, server_id: str, url=None, name=None) -> bool:
 def never_withheld(url, name) -> bool:
     """Decided without the database: a report, version floor or judge decision sets this listing's
     tier, or its address imitates a known brand. Its rating is never withheld (switch rule S1)."""
-    return reported(url) is not None or is_masquerade(url, name)
+    return reported(url) is not None or judge_decision(url) is not None or is_masquerade(url, name)
 
 
 def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
@@ -225,7 +225,7 @@ def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None
     ev = evidence_for(db, reg, labels)
-    ev["unrated"] = (ev["too_thin"] and not never_withheld(reg.url, reg.name)
+    ev["unrated"] = (ev["too_thin"] and str(tier).upper() in R.WITHHOLDABLE and not never_withheld(reg.url, reg.name)
                      and not confirmed_fault(db, reg.server_id)
                      and not known_record(db, reg.server_id, reg.url, reg.name))
     return (R.UNRATED if ev["unrated"] else tier), ev

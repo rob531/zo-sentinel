@@ -39,6 +39,9 @@ from typing import Any, Iterable, Mapping, Optional
 ENV_SWITCH = "UNRATED_DISPLAY"
 UNRATED = "UNRATED"
 MIN_CONFIDENCE = 0.60
+# Only a Low or Medium rating can be shown as Unrated. A High or Critical rating is the one warning
+# a visitor sees; "we could not check enough" is not a reason to take a warning away.
+WITHHOLDABLE = ("LOW", "MEDIUM")
 
 # Labels that mean "cannot tell", per axis. Same markers as score_validity.OFF_LADDER_INDEX.
 NO_ANSWER = {

@@ -15,7 +15,7 @@ from app import public_pages as P
 from app import rating_view as RV
 from app.models import Base, McpLlmAxisScore, McpServerRegistry, VulnAdvisory, VulnLink
 
-THIN = dict(overall_risk="HIGH", auth_strength="UNKNOWN", capability_breadth="NARROW", data_sensitivity="UNKNOWN",
+THIN = dict(overall_risk="MEDIUM", auth_strength="UNKNOWN", capability_breadth="NARROW", data_sensitivity="UNKNOWN",
             network_egress="UNKNOWN", maintainer_trust="UNKNOWN_AUTHOR", exploit_surface="LIMITED")
 FULL = {**THIN, "data_sensitivity": "INTERNAL", "network_egress": "EXTERNAL"}
 
@@ -46,7 +46,7 @@ def on(monkeypatch):
 def test_off_changes_nothing(db, monkeypatch):
     monkeypatch.delenv(R.ENV_SWITCH, raising=False)
     v = P.load_public_view(db, "thin")
-    assert v["status"] == "scored" and v["tier"] == "HIGH" and v["rating_evidence"] is None
+    assert v["status"] == "scored" and v["tier"] == "MEDIUM" and v["rating_evidence"] is None
     assert "Unrated" not in P.render_page(v)
 
 
@@ -82,7 +82,7 @@ def test_unrated_page_badge_and_mcp_never_show_the_tier(db, on):
     v = P.load_public_view(db, "thin")
     page, badge, payload = P.render_page(v), P.render_badge(v), M.assessment_payload(v)
     for out in (page, badge, str(payload), M._assessment_text(payload)):
-        assert "Unrated" in out and "HIGH" not in out and "High" not in out
+        assert "Unrated" in out and "MEDIUM" not in out and "Medium" not in out
         assert P.DISCLAIMER in out
     assert "2 of 5 axes could be checked" in page and P._esc(RV.KEY) in page
     assert R.REASONS[R.NOT_STATED].replace("'", "&#x27;") in page
@@ -92,7 +92,7 @@ def test_unrated_page_badge_and_mcp_never_show_the_tier(db, on):
 
 def test_rated_server_keeps_its_tier_and_says_what_was_checked(db, on):
     v = P.load_public_view(db, "full")
-    assert v["tier"] == "HIGH" and v["status"] == "scored"
+    assert v["tier"] == "MEDIUM" and v["status"] == "scored"
     assert "Rated from its public listing: 4 of 5 axes could be checked" in P.render_page(v)
 
 
@@ -101,7 +101,7 @@ def test_confirmed_fault_still_shows(db, on):
     db.add(VulnLink(advisory_id="CVE-1", server_id="thin", match_basis="repo_exact", match_value="a/thin",
                     match_confidence=1.0))
     db.commit()
-    assert P.load_public_view(db, "thin")["tier"] == "HIGH"
+    assert P.load_public_view(db, "thin")["tier"] == "MEDIUM"
 
 
 def test_unassayed_and_unrated_mean_different_things(on):
@@ -110,9 +110,35 @@ def test_unassayed_and_unrated_mean_different_things(on):
 
 def test_search_status_of_the_page_does_not_move(db, on):
     v = P.load_public_view(db, "thin")
+    assert v["status"] == "unrated" and P.indexable(v) is True      # as it was while it showed Medium
+    v["index_tier"] = "HIGH"
     assert P.indexable(v) is False
-    v["index_tier"] = "MEDIUM"
-    assert P.indexable(v) is True
+
+
+def _relabel(db, sid, tier):
+    row = db.query(McpLlmAxisScore).filter_by(server_id=sid, axis_name="overall_risk").one()
+    row.label = tier
+    db.commit()
+
+
+@pytest.mark.parametrize("tier", ["HIGH", "CRITICAL"])
+def test_a_warning_is_never_withheld_however_thin(db, on, tier):
+    _relabel(db, "thin", tier)
+    v = P.load_public_view(db, "thin")
+    assert v["status"] == "scored" and v["tier"] == tier
+    assert v["rating_evidence"]["too_thin"] is True and v["rating_evidence"]["unrated"] is False
+
+
+def test_a_listing_the_judge_ruled_on_keeps_its_rating_whatever_the_judges_switches_say(db, on, monkeypatch):
+    import decided_rating_changes as DRC
+    monkeypatch.setenv(DRC.ENV_SWITCH, "0")
+    monkeypatch.setenv(DRC.ENV_TIERS, "0")
+    assert P.load_public_view(db, "thin")["status"] == "unrated"
+    monkeypatch.setitem(DRC.DECIDED_TIERS, "a/thin", {"decision_id": "RC-TEST", "server_id": "other",
+                                                      "tier": "HIGH", "old_tier": "MEDIUM"})
+    assert RV.never_withheld("https://github.com/A/Thin", "thin") is True
+    v = P.load_public_view(db, "thin")
+    assert v["status"] == "scored" and v["tier"] == "MEDIUM"       # not moved by the bulk rule
 
 
 def test_signed_in_and_public_apis_agree(db, on):
@@ -138,8 +164,8 @@ def test_signed_in_and_public_apis_agree(db, on):
         db.get(McpServerRegistry, sid).risk_tier = "UNRATED"
     db.commit()
     lst = {s["server_id"]: s["published_overall_risk"] for s in c.get("/api/servers").json()["servers"]}
-    assert lst == {"thin": "UNRATED", "live": "UNRATED", "full": "HIGH"}
+    assert lst == {"thin": "UNRATED", "live": "UNRATED", "full": "MEDIUM"}
     cmp_ = c.get(compare, params={"ids": "thin,full"}).json()["servers"]
-    assert [s["published_overall_risk"] for s in cmp_] == ["UNRATED", "HIGH"]
+    assert [s["published_overall_risk"] for s in cmp_] == ["UNRATED", "MEDIUM"]
     for body in (one, c.get(detail).json(), cmp_[0]):
-        assert "HIGH" not in str(body)
+        assert "MEDIUM" not in str(body)

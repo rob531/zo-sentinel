@@ -150,11 +150,28 @@ def free_port(after, host="127.0.0.1", tries=20):
 _RECHECK_TIMEOUT_S = 10
 
 
-def live_follow_port(after, host="127.0.0.1", tries=20):
-    """The first port above `after` where PostgreSQL already answers (a proxy an earlier half-dead
-    run started), else None. Never raises."""
+def _app_tag_path(port):
+    return Path(os.environ.get("TEMP", "/tmp")) / f"_flyctl_proxy_{port}.app"
+
+
+def _tag_follow_port(port, app):
+    """Record which Fly app a follow proxy we spawned points at. Never raises."""
+    try:
+        _app_tag_path(port).write_text(app, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def live_follow_port(after, app, host="127.0.0.1", tries=20):
+    """The first port above `after` where a follow proxy WE started for `app` (its tag says so) and
+    PostgreSQL answers through it, else None. An untagged or other-app listener is never reused, so
+    a proxy to another database on a nearby port cannot be picked up. Never raises."""
     for p in range(after + 1, after + 1 + tries):
-        if port_open(p, host=host, timeout=0.5) and pg_alive(p, host=host):
+        try:
+            tagged = _app_tag_path(p).read_text(encoding="utf-8").strip() == app
+        except OSError:
+            tagged = False
+        if tagged and port_open(p, host=host, timeout=0.2) and pg_alive(p, host=host):
             return p
     return None
 
@@ -245,11 +262,13 @@ def ensure_live_proxy(port, app, err_path, timeout_s=60, log=None, host="127.0.0
     (a 3s miss right after a statement-timeout hour is usually a slow answer, not a dead tunnel), and
     before spawning, REUSE a proxy that already answers on a follow port. Without both, every hourly
     caller that saw one slow probe left one more `flyctl proxy` behind: ZoIdentitySync stacked 8 live
-    orphans on 15433..15440 between 12-25 and 12-28, none ever reused or closed."""
+    orphans on 15433..15440 between 12-25 and 12-28, none ever reused or closed. Only a follow proxy
+    this function started for the same `app` (tagged in TEMP) is reused."""
+    requested = port
     if port_open(port, host=host):
         if pg_alive(port, host=host) or pg_alive(port, host=host, timeout=_RECHECK_TIMEOUT_S):
             return port, None
-        follow = live_follow_port(port, host=host)
+        follow = live_follow_port(port, app, host=host)
         if follow is not None:
             if log:
                 log(f"proxy on {port} listens but PostgreSQL does not answer through it (half-dead "
@@ -264,6 +283,8 @@ def ensure_live_proxy(port, app, err_path, timeout_s=60, log=None, host="127.0.0
         log(f"starting fly proxy {port}:5432 -a {app}")
     proc = start_proxy(port, app, err_path, log=log)
     wait_for_proxy(proc, port, err_path, timeout_s=timeout_s, host=host)
+    if port != requested:
+        _tag_follow_port(port, app)
     return port, proc
 
 

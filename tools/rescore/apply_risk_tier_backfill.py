@@ -276,16 +276,17 @@ def on_file(cur, ids) -> dict:
     return {s: sorted(w) for s, w in why.items()}
 
 
-def withheld(cur, rows: Iterable[tuple], detail: Optional[dict] = None) -> frozenset:
+def withheld(cur, rows: Iterable[tuple], detail: Optional[dict] = None, kept: Optional[dict] = None) -> frozenset:
     """The servers in `rows` whose rating the public page withholds. No query unless unrated_on().
-    detail, when given, receives {server_id: evidence} for each of them.
+    detail, when given, receives {server_id: evidence} for each of them; kept receives
+    {server_id: reasons} for each thin Low or Medium one that keeps its rating for what is on file.
 
     Same answer as app/rating_view.published. A cheap first pass keeps only servers that could be too
     thin (our own checks can only add to the count), so the details are read for a few percent of rows."""
     if not unrated_on():
         return frozenset()
     from app import axis_evidence as AE, rating_view as RV
-    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS and not RV.never_withheld(r[3], r[1])}
+    rated = {r[0]: r for r in rows if plan_row(*r)[0] in R.WITHHOLDABLE and not RV.never_withheld(r[3], r[1])}
     ids, out, found = sorted(rated), set(), {}
     axes, blanks = list(R.RATED_AXES), ["", *sorted(set(R.NO_ANSWER.values()))]
     for i in range(0, len(ids), _BATCH):
@@ -321,7 +322,10 @@ def withheld(cur, rows: Iterable[tuple], detail: Optional[dict] = None) -> froze
             if ev["too_thin"]:
                 out.add(s)
                 found[s] = ev
-    out -= set(on_file(cur, out))
+    known = on_file(cur, out)
+    out -= set(known)
+    if kept is not None:
+        kept.update(known)
     if detail is not None:
         detail.update((s, found[s]) for s in out)
     return frozenset(out)

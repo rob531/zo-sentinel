@@ -83,7 +83,7 @@ def test_parity_of_axis_count_with_rating_evidence():
         for maint, kind, readable, own, silent in itertools.product(
                 ("UNKNOWN_AUTHOR", "INDIVIDUAL"), T.KINDS, (True, False),
                 ([], ["auth_strength"], ["auth_strength", "maintainer_trust"]), ([], ["auth_strength"])):
-            labels = _labels("HIGH", maint, **dict(zip(names, combo)))
+            labels = _labels("MEDIUM", maint, **dict(zip(names, combo)))
             ev = R.assess(labels, "Reads notes." if readable else "", "x", kind, own, silent)
             facts = dict(kind=kind, has_description=readable, own_checks=own, no_reply=silent)
             assert T.axes_checked(labels, facts) == (ev["count"], ev["of"])
@@ -143,14 +143,21 @@ def test_control_report_does_not_give_a_tier_to_an_unrated_label():
 
 
 def test_control_unrated_bar_off_by_default_and_not_applied_at_sixty_percent():
-    thin = {"labels": {"overall_risk": "HIGH"}, "facts": {"axes_checked": 1, "axes_that_apply": 6}}
-    assert T.recompute(thin)["tier"] == "HIGH"
+    thin = {"labels": {"overall_risk": "MEDIUM"}, "facts": {"axes_checked": 1, "axes_that_apply": 6}}
+    assert T.recompute(thin)["tier"] == "MEDIUM"
     assert T.recompute(thin, unrated_display=True)["tier"] == T.UNRATED
-    at_bar = {"labels": {"overall_risk": "HIGH"}, "facts": {"axes_checked": 3, "axes_that_apply": 5}}
-    assert T.recompute(at_bar, unrated_display=True)["tier"] == "HIGH"
-    kept = {"labels": {"overall_risk": "HIGH"},
+    at_bar = {"labels": {"overall_risk": "MEDIUM"}, "facts": {"axes_checked": 3, "axes_that_apply": 5}}
+    assert T.recompute(at_bar, unrated_display=True)["tier"] == "MEDIUM"
+    kept = {"labels": {"overall_risk": "MEDIUM"},
             "facts": {"axes_checked": 1, "axes_that_apply": 6, "confirmed_critical_advisory": True}}
-    assert T.recompute(kept, unrated_display=True)["tier"] == "HIGH"
+    assert T.recompute(kept, unrated_display=True)["tier"] == "MEDIUM"
+
+
+@pytest.mark.parametrize("tier", ["HIGH", "CRITICAL"])
+def test_a_warning_is_never_withheld(tier):
+    thin = {"labels": {"overall_risk": tier}, "facts": {"axes_checked": 0, "axes_that_apply": 6}}
+    assert T.recompute(thin, unrated_display=True)["tier"] == tier
+    assert T.recompute({**thin, "labels": {"overall_risk": "LOW"}}, unrated_display=True)["tier"] == T.UNRATED
 
 
 # ---- broken input lands on incomplete, never on a tier

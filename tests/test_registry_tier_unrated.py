@@ -158,6 +158,26 @@ def test_registry_and_page_agree_for_every_kind_of_server(db, monkeypatch):
         assert target == want, (r, v["rating_evidence"])
         shown[target == R.UNRATED] += 1
     assert min(shown.values()) > 50                    # the sample really holds both
+    was = {r[0]: B.plan_row(*r)[0] for r in rows}
+    assert {was[s] for s in held} <= set(R.WITHHOLDABLE) and len({was[s] for s in held}) == 2
+    assert sum(1 for s, t in was.items() if t in ("HIGH", "CRITICAL")) > 50      # and none of these moved
+
+
+def test_the_sync_keeps_a_listing_the_judge_ruled_on(db, monkeypatch):
+    import decided_rating_changes as DRC
+    monkeypatch.setenv(R.ENV_SWITCH, "1")
+    monkeypatch.setenv(DRC.ENV_SWITCH, "0")
+    rows = planner_rows(db)
+    held = B.withheld(Cur(db), rows)
+    pick = next(r for r in rows if r[0] in held
+                and "github.com/" in (r[3] or ""))
+    from trust_gating_override import _repo_key
+    monkeypatch.setitem(DRC.DECIDED_TIERS, _repo_key(pick[3]), {"decision_id": "RC-TEST", "server_id": pick[0],
+                                                               "tier": "HIGH", "old_tier": "MEDIUM"})
+    kept = {}
+    again = B.withheld(Cur(db), rows, None, kept)
+    assert pick[0] not in again and len(again) < len(held)
+    assert all(set(why) <= {"advisory", "listing", "threat"} for why in kept.values())
 
 
 def test_off_reads_nothing_and_plans_as_before(db, monkeypatch):

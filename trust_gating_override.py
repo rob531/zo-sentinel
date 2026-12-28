@@ -832,15 +832,19 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         report = None
 
     # A tier the rating-change gate decided (decided_rating_changes.DECIDED_TIERS; None while its
-    # switch is off). It never touches a listing a report names, an impersonation flag, or a tier a
-    # trust cap already changed, and it applies only while the model's tier is the one it was
-    # decided against.
-    if report is None and not masquerade and not changed and not unrecognized_label and original in RISK_ORDER:
+    # switch is off). It never touches a listing a report names or an impersonation flag, and it
+    # applies only while the tier shown before it, after any cap, is the one it was decided against.
+    # Rule agreed 2026-12-28 (CAP-VS-CODE-20261228): two readings of the code outrank a cap whose only
+    # basis is the scoring model's maintainer label, which is a guess from the listing text. A cap
+    # resting on a verified organisation or host still holds: there a decided tier never goes above
+    # the cap and never replaces a tier the cap changed.
+    if report is None and not masquerade and not unrecognized_label and original in RISK_ORDER:
         import decided_rating_changes
-        decided = decided_rating_changes.tier_for(_repo_key(safe_url), original)
+        verified = bool(trust_basis) and trust_basis.startswith("verified_publisher:")
+        decided = None if (verified and changed) else decided_rating_changes.tier_for(_repo_key(safe_url), capped)
         if decided and decided["tier"] in RISK_ORDER and decided["tier"] != REPORTED_TIER \
-                and not (trust_basis and RISK_ORDER[decided["tier"]] > RISK_ORDER[CAP_TIER]):
-            capped, report = decided["tier"], decided
+                and not (verified and RISK_ORDER[decided["tier"]] > RISK_ORDER[CAP_TIER]):
+            capped, changed, report = decided["tier"], False, decided
 
     if report and report.get("kind") == "decided_tier":
         display = f"Rated from an AI check of its public code, {report['date']}"

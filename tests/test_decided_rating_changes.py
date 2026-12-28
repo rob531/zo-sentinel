@@ -238,9 +238,35 @@ def test_a_decided_raise_below_critical_shows_and_has_no_safety_sentence(tiers, 
     g = T.trust_gate(LURL, "catalogue", {"overall_risk": "MEDIUM"})
     assert g["published_overall_risk"] == "HIGH" and g["report"]["direction"] == "raise"
     assert "not a finding that it is safe" not in P.report_note({"report": g["report"], "model_tier": "MEDIUM", "tier": "HIGH"})
-    # a trusted publisher's cap is not lifted by a decided raise
-    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "MEDIUM", "maintainer_trust": "ESTABLISHED"})
-    assert g["published_overall_risk"] == "MEDIUM"
+
+
+@pytest.mark.parametrize("label", ["ESTABLISHED", "VERIFIED"])
+@pytest.mark.parametrize("model", ["MEDIUM", "HIGH"])
+def test_a_code_reading_outranks_a_cap_that_rests_only_on_the_models_maintainer_label(tiers, monkeypatch, label, model):
+    """Agreed 2026-12-28 (CAP-VS-CODE-20261228). The decision is matched against the tier shown
+    before it, after any cap, so a listing the model calls High and the cap holds at Medium is
+    raised by a Medium-to-High decision too."""
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    _, t, _, _ = I.build(table([lowered(old_tier="MEDIUM", tier="HIGH", direction="raise")]))
+    monkeypatch.setattr(D, "DECIDED_TIERS", t)
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": model, "maintainer_trust": label})
+    assert g["published_overall_risk"] == "HIGH" and g["report"]["kind"] == "decided_tier" and not g["capped"]
+    assert g["trust_basis"] == "model_maintainer_" + label.lower()      # still reported, no longer applied
+    # without a decision the cap holds as before
+    monkeypatch.setattr(D, "DECIDED_TIERS", {})
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "HIGH", "maintainer_trust": label})
+    assert g["published_overall_risk"] == "MEDIUM" and g["capped"] and g["report"] is None
+
+
+@pytest.mark.parametrize("model", ["MEDIUM", "HIGH"])
+def test_a_verified_publishers_cap_is_not_lifted_by_a_decided_raise(tiers, monkeypatch, model):
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    url = "https://github.com/microsoft/catalogue-reader"
+    row = dict(tiers["someone/catalogue-reader"], old_tier="MEDIUM", tier="HIGH", direction="raise")
+    monkeypatch.setattr(D, "DECIDED_TIERS", {"microsoft/catalogue-reader": row})
+    g = T.trust_gate(url, "catalogue", {"overall_risk": model})
+    assert g["trust_basis"] == "verified_publisher:github_org"
+    assert g["published_overall_risk"] == "MEDIUM" and g["report"] is None
 
 
 def test_two_listings_of_one_repository_share_one_row_unless_they_disagree():

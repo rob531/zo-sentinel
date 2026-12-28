@@ -37,6 +37,21 @@ def score_provenance_lineage(
     server = db.get(McpServerRegistry, server_id)
     if server is None:
         return None
+    # An alias listing answers with its canonical, as GET /api/verdict/{id} does (r11-327: on
+    # prod 2026-12-28 this route served alias listings their own rows while /api/verdict answered
+    # with the canonical). _answering_id is pool-safe (a held-back pool alias of a plain canonical
+    # answers as itself) and the held-back check below runs on the listing that answers. An alias
+    # of an unscored canonical gets the canonical's empty answer, never its own stale rows.
+    # IDENTITY_RESOLVE=0 restores per-listing answers.
+    from verdict_breakdown_api import _answering_id   # late: that module is heavy
+    requested = server_id
+    server_id = _answering_id(db, server_id)
+    if server_id != requested:
+        canon = db.get(McpServerRegistry, server_id)
+        if canon is None:          # canonical row vanished between reads: answer as the listing
+            server_id = requested
+        else:
+            server = canon
 
     query = select(McpLlmAxisScore).where(McpLlmAxisScore.server_id == server_id)
     allowlist = serving_model_allowlist()
@@ -65,6 +80,7 @@ def score_provenance_lineage(
         "stale": False,
         "stale_days": stale_days,
         "models": [],
+        "requested_server_id": requested if requested != server_id else None,
     }
     served_version = ordered[0][0] if ordered else None
     if is_hidden(server.name, server.description, server.url, served_version):

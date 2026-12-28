@@ -23,6 +23,9 @@ primary_region = "ewr" # Or your preferred region
   # Scan page combination warning (browser-only; speaks only when it finds a chain).
   # Owner said yes 2026-12-23. Off again: delete this line and deploy.
   COMBINATION_WARNING = "1"
+  # Label basis lines on listing pages ("Rests on ..."). Robin 2026-12-23: switch on for the 28th.
+  # Off again: delete this line, or set it to "0", and deploy.
+  LABEL_BASIS = "1"
   # Compromised-versions line on listing pages (app/compromised_versions.py). Robin said yes
   # to the preview on 2026-12-23. Off again: delete this line, or set it to "0".
   COMPROMISED_VERSIONS_NOTE = "1"

@@ -56,6 +56,7 @@ LIST_ENDPOINTS = 12          # a repository naming more endpoint hosts than this
 FILES = {"readme": "README.md", "readme2": "readme.md", "server": "server.json", "package": "package.json",
          "pyproject": "pyproject.toml", "mcp": ".mcp.json", "gemini": "gemini-extension.json",
          "plugin": ".claude-plugin/plugin.json"}
+MANIFESTS = {"gomod": "go.mod", "cargo": "Cargo.toml", "reqs": "requirements.txt"}      # read, but not searched for names
 _SAFE = re.compile(r"[A-Za-z0-9_.-]+\Z")
 
 
@@ -177,7 +178,7 @@ def read_repos(keys, ask=_gh, sleep=time.sleep, tries=4):
     """({key: repo dict, or {} when GitHub has no such repository}, quota left). A key that could
     not be read is missing from the result."""
     keys = [k for k in keys if all(_SAFE.match(p) for p in k.split("/")[1:3])]
-    blob = " ".join(f'{a}: object(expression: "HEAD:{f}") {{ ... on Blob {{ text }} }}' for a, f in FILES.items())
+    blob = " ".join(f'{a}: object(expression: "HEAD:{f}") {{ ... on Blob {{ text }} }}' for a, f in {**FILES, **MANIFESTS}.items())
     who = " ".join(f"... on {t} {{ databaseId }}" for t in ("User", "Organization"))      # ids survive a rename
     parts = [f'x{i}: repository(owner: "{k.split("/")[1]}", name: "{k.split("/")[2]}") {{ databaseId owner {{ {who} }} homepageUrl {blob} }}'
              for i, k in enumerate(keys)]
@@ -195,7 +196,7 @@ def read_repos(keys, ask=_gh, sleep=time.sleep, tries=4):
                 r = d.get(f"x{i}")
                 if r:
                     out[k] = {"homepage": r.get("homepageUrl") or "", "id": r.get("databaseId"),
-                              "owner_id": (r.get("owner") or {}).get("databaseId"), **{f: (r.get(f) or {}).get("text") or "" for f in FILES}}
+                              "owner_id": (r.get("owner") or {}).get("databaseId"), **{f: (r.get(f) or {}).get("text") or "" for f in (*FILES, *MANIFESTS)}}
                 elif f"x{i}" in gone:
                     out[k] = {}
             return out, (d.get("rateLimit") or {}).get("remaining")
@@ -208,8 +209,9 @@ def read_repos(keys, ask=_gh, sleep=time.sleep, tries=4):
     return {}, None
 
 
-def declared_repo(package):
-    """Repository npm / PyPI names for a package; '' when it names none; None when unreadable."""
+def declared_repo(package, homepage=True):
+    """Repository npm / PyPI names for a package; '' when it names none; None when unreadable.
+    homepage=False: an npm homepage alone does not count as naming a repository."""
     eco, name = package.split("/", 1)
     u = f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}/latest" if eco == "npm" \
         else f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json"
@@ -222,7 +224,7 @@ def declared_repo(package):
         return None
     if eco == "npm":
         repo = j.get("repository")
-        urls = [repo.get("url") if isinstance(repo, dict) else repo, j.get("homepage")]
+        urls = [repo.get("url") if isinstance(repo, dict) else repo, j.get("homepage") if homepage else None]
     else:
         info = j.get("info") or {}
         urls = [*(info.get("project_urls") or {}).values(), info.get("home_page")]

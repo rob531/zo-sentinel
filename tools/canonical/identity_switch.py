@@ -83,9 +83,10 @@ def simulate(rows, links, live=None) -> list:
     return [(r, r["main"], after[i]) for i, r in rows.items() if after[i] != r["main"]]
 
 
-def vet(rows, links, by, live=None, same_rating=False):
+def vet(rows, links, by, live=None, only=None):
     """(links to keep, {server_id: why a link was dropped}, the listings that would move).
-    same_rating: also drop every link that would change a shown rating."""
+    only "same": also drop every link that would change what a listing shows. "from_unrated": drop those that
+    change a rating already shown."""
     keep, dropped = dict(links), {}
     while True:
         moved, bad = simulate(rows, keep, live), {}
@@ -103,7 +104,7 @@ def vet(rows, links, by, live=None, same_rating=False):
                 why = "would split a group"
             elif by.get(i) == "model" and _rank(rows[new]) < _rank(rows[old]):
                 why = "would lower a rating without fixed proof"
-            elif same_rating and shown(rows[old]) != shown(rows[new]):
+            elif only and shown(rows[old]) != shown(rows[new]) and (only == "same" or shown(rows[old]) != "UNRATED"):
                 why = ASK_JUDGE
             if why:
                 own = {i} if i in keep else {j for j, k in keep.items()
@@ -150,7 +151,7 @@ def official(r) -> bool:
 def _side(r) -> dict:
     m, item = _meta(r), parse_listing(*(r[c] for c in COLS[:6]))
     author = m.get("author") or m.get("publisher") or m.get("maintainers")
-    return {"server_id": r["server_id"], "source": r["source"], "name": r["name"], "url": r["url"], "shown": shown(r),
+    return {"server_id": r["server_id"], "source": r["source"], "name": r["name"], "url": r["url"], "own_rating": shown(r),
             "repository": item.repo or item.claimed_repo, "package": item.package,
             "publisher": re.sub(r"\s+", " ", json.dumps(author))[:200] if author else None,
             "description": (r["description"] or "")[:300]}
@@ -170,7 +171,9 @@ def dry_rows(rows, moved, links, why, viewed=frozenset()) -> list:
                     "downloads": max(_count(x, "downloads", "package_download_count", "weekly_downloads") for x in (r, main)),
                     "name": r["name"], "url": r["url"],
                     "evidence": {"proof": why.get(i, "another link gives this listing a rated main listing"),
-                                 "linked_repository": links.get(i), "listing": _side(r), "main_listing": _side(main)}})
+                                 "linked_repository": links.get(i), "listing": _side(r),
+                                 # what "old" comes from: the listing itself, or the main listing it already redirects to
+                                 "shows_now": None if old == i else _side(rows[old]), "main_listing": _side(main)}})
     return out
 
 

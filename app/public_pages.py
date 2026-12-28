@@ -64,6 +64,7 @@ from . import rating_view as _rating  # noqa: E402
 from . import rating_explain as _explain  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
 from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
+from . import publisher_links as _publisher_links  # noqa: E402
 from . import compromised_versions as _compromised  # noqa: E402
 from . import version_lookup as _version_lookup  # noqa: E402
 from . import version_ratings_page as _versions  # noqa: E402
@@ -377,6 +378,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
+    # The publisher's own trust and security pages (app/publisher_links.py). Display only.
+    view["publisher_links"] = _publisher_links.for_listing(reg.url, gate)
     # A later harvest saw a different listing (mcp_listing_history). Display only.
     view["listing_changed"] = _explain.listing_change(db, server_id, view["listing_sha256"], ts)
     if gate.get("report"):
@@ -731,6 +734,7 @@ def render_page(view: dict) -> str:
 {_versions.section_html(view)}
 {rows_html}
 {desc}
+{_publisher_links_html(view)}
 {_also_listed_html(view)}
 <p class="note">Last assessed: {_esc(when)}{f" · model {_esc(view['model_version'])}" if view['model_version'] else ""}.{stale}</p>
 <p class="note">Maintain this server, or think this is wrong? <a href="/dispute#server_id={_esc(sid)}" rel="nofollow">Dispute this assessment</a>. Every dispute is reviewed and logged.</p>
@@ -753,6 +757,16 @@ c.addEventListener('change',function(){{b.disabled=!c.checked;}});
 b.addEventListener('click',function(){{document.cookie='consent_ack=1;path=/;max-age=2592000;samesite=lax';fb('notice_ack');a.style.display='none';}});
 }})();
 </script></body></html>"""
+
+
+def _publisher_links_html(view: dict) -> str:
+    """'From the publisher' line: the recognised publisher's own trust and security pages."""
+    pl = view.get("publisher_links")
+    if not pl:
+        return ""
+    parts = [f'<a href="{_esc(l["url"])}" rel="nofollow noopener">{_esc(l["label"])}</a>' for l in pl["links"]]
+    return (f'<p class="note">From the publisher ({_esc(pl["publisher"])}): ' + " · ".join(parts)
+            + f'. {_esc(pl["note"])}</p>')
 
 
 def _also_listed_html(view: dict) -> str:

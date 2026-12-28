@@ -80,10 +80,8 @@ def test_middleware_is_load_bearing():
     def _x():
         return {"ok": True}
 
-    # Pole B. Up to FastAPI 0.168 a GET route answers HEAD with 405, so the middleware is what
-    # makes it 200. From FastAPI 0.170 / Starlette 1.11 the framework answers HEAD itself (200);
-    # there the middleware is no longer the only thing between a HEAD and a 405, and what this
-    # test still holds it to is Pole A below: 200 with an empty body.
+    # Pole B: without the middleware an older FastAPI answers 405 (the bug). FastAPI 0.170 answers
+    # HEAD itself (200), so there the pole has nothing left to show. Any other status is a fault.
     assert TestClient(bare).head("/x").status_code in (405, 200)
 
     fixed = FastAPI()

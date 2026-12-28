@@ -17,10 +17,16 @@ tool finds the repository of a listing that names none, and decides alone, in th
      owner (an owner may have several servers, so that evidence alone is not fixed proof).
 
 Anything else stays as it is and is looked at again after RECHECK_DAYS. Nobody is asked.
+identity_switch.vet then drops links that touch a protected listing or split a group. When links would change
+the rating two or more listings show, the rating judge decides (rule S1): make its file with --dry-run --packet,
+then apply exactly that run with --from-dry. Listings it holds out go in HOME/held_out.txt, one id a line.
 
 It never writes to the database. It appends to LINKS_FILE, which the hourly identity_sync.py applies,
 and to decisions.jsonl (every decision, with its reason).
   --dry-run        decide and report; write no links
+  --packet DIR     also write the rating judge's dry_run.jsonl to DIR
+  --same-rating    make only links that change no shown rating (the unattended daily run); the rest wait for the judge
+  --from-dry RUN   take the links of that dry run instead of looking for new ones; every limit is checked again
   --undo RUN       withdraw the links of one run (the next hourly pass restores the old grouping)
   --exam           ask the model only the known questions
 The model is named in IDENTITY_JUDGE_HOME/config.json. Stop it: create OFF there. Exit 0 = ok or off. Exit 1 = could not run, or the model
@@ -42,8 +48,10 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(os.path.dirname(HERE)), "harvest")]
 import identity_links  # noqa: E402
+import identity_switch  # noqa: E402
 from identity_rules import (PACKAGE_SOURCES, SCORED_TIERS, _scope_matches_owner, assign,  # noqa: E402
                             norm_repo, parse_listing)
+from identity_sync import pg_conn  # noqa: E402
 from official_registry_import import norm_remote  # noqa: E402
 from registry_repo_links import FILES, _NAMESPACE, Register, declared_repo, evidence, host, label, read_repos, squash  # noqa: E402
 
@@ -339,12 +347,13 @@ def load_exam(read=read_repos, path=EXAM):
         for q in qs if repos.get(q["repo"])]
 
 
-def load_register(con, skip):
+def load_register(con, skip, only=None):
     cur = con.cursor()
     cur.execute("SET statement_timeout = '600s'")
     cur.execute("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier, left(r.description, 300) "
                 "FROM server_identity si JOIN mcp_server_registry r USING (server_id) "
-                "WHERE si.base_key LIKE 'pkg:%' OR si.base_key LIKE 'url:%' OR si.base_key LIKE 'self:%'")
+                "WHERE (si.base_key LIKE 'pkg:%%' OR si.base_key LIKE 'url:%%' OR si.base_key LIKE 'self:%%')"
+                + (" AND si.server_id = ANY(%s)" if only else ""), (only,) if only else ())
     rows = {}
     for x in cur.fetchall():
         r = as_row(*x)
@@ -376,15 +385,16 @@ def ids(repo):
 
 
 def run(a):
-    from identity_sync import pg_conn
     os.makedirs(HOME, exist_ok=True)
     if os.path.exists(os.path.join(HOME, "OFF")):
         print(json.dumps({"skipped": "OFF"}))
         return 0
     decisions, rid = os.path.join(HOME, "decisions.jsonl"), now().strftime("%Y%m%dT%H%M%SZ")
     old = (now() - timedelta(days=RECHECK_DAYS)).isoformat()
-    skip = {d["server_id"] for d in read_jsonl(decisions) if d.get("at", "") > old and d["outcome"] != "later"}
+    skip = {d["server_id"] for d in read_jsonl(decisions) if d.get("at", "") > old and d["outcome"] not in ("later", identity_switch.ASK_JUDGE)}
     skip |= {i for i, k in identity_links.load().items() if k}
+    if a.from_dry:
+        return from_dry(a, rid, decisions)
     con = pg_conn(a.dsn_file)
     try:
         con.set_session(readonly=True)
@@ -427,18 +437,71 @@ def run(a):
             why[i] += "; model: " + reason
         else:
             log.append((i, k, "later" if v == "NONE" else "model: " + v.lower(), reason, ""))
+    return finish(a, rid, decisions, rows, picks, why, log, n, {i: ids(repos.get(k)) for i, k, _ in picks},
+                  len(rows) - len(found), batches, failed)
+
+
+def from_dry(a, rid, decisions):
+    """The links of an earlier dry run, against the register as it is now. No model and no GitHub."""
+    past = [d for d in read_jsonl(os.path.join(HOME, f"dry_{a.from_dry}.jsonl")) if d["outcome"] == "linked"]
+    if not past:
+        print(json.dumps({"ok": False, "error": "no links in dry run " + a.from_dry}))
+        return 1
+    con = pg_conn(a.dsn_file)
+    try:
+        con.set_session(readonly=True)
+        rows, _ = load_register(con, {i for i, k in identity_links.load().items() if k}, only=[d["server_id"] for d in past])
+    finally:
+        con.close()
+    past = [d for d in past if d["server_id"] in rows]
+    return finish(a, rid, decisions, rows, [(d["server_id"], d["repo"], d["by"]) for d in past],
+                  {d["server_id"]: d["why"] for d in past}, [], Counter(),
+                  {d["server_id"]: {k: d[k] for k in ("repo_id", "owner_id") if k in d} for d in past}, 0, 0, 0)
+
+
+def held_out():
+    try:
+        with open(os.path.join(HOME, "held_out.txt"), encoding="utf-8") as f:
+            return {ln.split("#")[0].strip() for ln in f} - {""}
+    except FileNotFoundError:
+        return set()
+
+
+def viewed(con):
+    """Listings whose badge an outside site showed in the last 30 days: the only per-listing use on record."""
+    cur = con.cursor()
+    cur.execute("SELECT value FROM app_stats WHERE key LIKE 'traffic:%%' AND substr(key, 9, 10) >= %s",
+                ((now() - timedelta(days=30)).date().isoformat(),))
+    out = set()
+    for (v,) in cur.fetchall():
+        v = json.loads(v) if isinstance(v, str) else v
+        out |= set((v or {}).get("badge_ids") or [])
+    return out
+
+
+def finish(a, rid, decisions, rows, picks, why, log, n, github, unread, batches, failed):
+    held, by, live = held_out(), {i: b for i, _, b in picks}, identity_links.load()
+    log += [(i, k, "held out by the rating judge", why[i], "") for i, k, _ in picks if i in held]
+    picks = [p for p in picks if p[0] not in held]
     con = pg_conn(a.dsn_file)
     try:
         con.set_session(readonly=True)
         groups, current = load_groups(con, {k for _, k, _ in picks})
+        got = admit(picks, rows, groups, current)
+        want = {i: k for i, k, res, _, _ in [x for x in got if x[2] == "linked"][:MAX_LINKS]}
+        reg = identity_switch.load(con, want)
+        links, dropped, moved = identity_switch.vet(reg, want, by, live, a.same_rating)
+        if a.packet:
+            n.update({"packet " + k: v for k, v in identity_switch.packet(
+                a.packet, reg, moved, links, why, viewed(con)).items() if isinstance(v, int)})
     finally:
         con.close()
-    by, links = {i: b for i, _, b in picks}, []
-    for i, k, res, before, after in admit(picks, rows, groups, current):
-        if res == "linked" and len(links) >= MAX_LINKS:
-            res = "later"
+    main = {r["server_id"]: (identity_switch.shown(reg[o]), identity_switch.shown(reg[m])) for r, o, m in moved}
+    for i, k, res, before, after in got:
         if res == "linked":
-            links.append((i, k))
+            res = dropped.get(i) or ("linked" if i in links else "later")
+        if res == "linked":
+            before, after = main.get(i, (before, after))
             n["linked by " + {"both": "model and owner"}.get(by[i], by[i])] += 1
             if before in RANK and after in RANK and before != after:
                 n["rating rises" if RANK[after] > RANK[before] else "rating falls"] += 1
@@ -448,14 +511,13 @@ def run(a):
     at = now().isoformat(timespec="seconds")
     append(os.path.join(HOME, f"dry_{rid}.jsonl") if a.dry_run else decisions,
            [{"server_id": i, "repo": k, "outcome": o, "why": w, "shown": s, "by": by.get(i), "at": at, "run": rid,
-             **ids(repos.get(k))}
-            for i, k, o, w, s in log])
+             **github.get(i, {})} for i, k, o, w, s in log])
     if not a.dry_run and links:
-        append(identity_links.LINKS_FILE, [{"server_id": i, "repo": k, "why": why[i], "at": at, "run": rid, **ids(repos.get(k))}
-                                             for i, k in links])
+        append(identity_links.LINKS_FILE, [{"server_id": i, "repo": k, "why": why[i], "at": at, "run": rid, **github.get(i, {})}
+                                             for i, k in links.items()])
     bad = batches > 0 and failed * 2 > batches
     print(json.dumps({"run": rid, "at": at, "ok": not bad, "dry_run": a.dry_run, "looked_at": len(rows),
-                      "not_readable": len(rows) - len(found), "model_batches": batches, "model_batches_failed": failed,
+                      "not_readable": unread, "model_batches": batches, "model_batches_failed": failed,
                       **dict(sorted(n.items()))}))
     return 1 if bad else 0
 
@@ -474,6 +536,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dsn-file")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--packet", metavar="DIR")
+    ap.add_argument("--same-rating", action="store_true")
+    ap.add_argument("--from-dry", metavar="RUN")
     ap.add_argument("--no-model", action="store_true")
     ap.add_argument("--max", type=int, default=0)
     ap.add_argument("--undo", metavar="RUN")

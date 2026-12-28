@@ -108,7 +108,6 @@ add a row, but `endpoint` evidence alone is not reason enough to merge rows that
 python harvest/official_registry_import.py --dsn-file <dsn>            # report
 python harvest/official_registry_import.py --dsn-file <dsn> --apply    # last 7 days, at most 5,000
 ```
-<<<<<<< HEAD
 
 ## Listings that name no repository
 
@@ -132,5 +131,3 @@ module docstring has the exact rules and limits.
 `harvest/registry_sightings.py` runs before each daily load and appends to `sightings.jsonl`: when a name first
 appeared, changed, disappeared or came back, with its owner, repository id, packages and endpoints that day.
 If today's list can't be recorded, nothing is loaded.
-=======
->>>>>>> origin/main

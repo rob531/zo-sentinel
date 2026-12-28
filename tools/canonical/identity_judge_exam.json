@@ -27,39 +27,78 @@
   "answer": "DIFFERENT"
  },
  {
-  "name": "VoxOdds",
+  "name": "io.github.omniologynow-rgb/profitspot-mcp",
   "remotes": [
-   "https://voxodds.com/mcp"
+   "https://profitspotmcp.mcpize.run"
   ],
-  "website": "https://voxodds.com",
-  "repo": "github.com/softdevfz/voxodds-mcp",
+  "website": "",
+  "repo": "github.com/omniologynow-rgb/profitspot-mcp",
   "answer": "SAME"
  },
  {
-  "name": "PingZen",
+  "name": "hithereiamaliff/mcp-malaysiatransit",
   "remotes": [
-   "https://pingzen.dev/mcp"
+   "https://smithery.ai/server/hithereiamaliff/mcp-malaysiatransit"
   ],
-  "website": "https://pingzen.dev",
-  "repo": "github.com/midi-chlorians8/pingzen-mcp",
+  "website": "",
+  "repo": "github.com/hithereiamaliff/mcp-malaysiatransit",
   "answer": "SAME"
  },
  {
-  "name": "CurrencyGuard",
+  "name": "pinkpixel-dev/web-scout-mcp",
   "remotes": [
-   "https://api.currencyguard.com/mcp"
+   "https://smithery.ai/server/pinkpixel-dev/web-scout-mcp"
   ],
-  "website": "https://www.currencyguard.com",
-  "repo": "github.com/rudialexis/currencyguard-mcp",
+  "website": "",
+  "repo": "github.com/pinkpixel-dev/web-scout-mcp",
   "answer": "SAME"
  },
  {
-  "name": "ThousandEyes",
-  "remotes": [
-   "https://api.thousandeyes.com/mcp"
-  ],
-  "website": "https://docs.thousandeyes.com/product-documentation/integration-guides/thousandeyes-mcp-server",
-  "repo": "github.com/ciscodevnet/thousandeyes-mcp-server-official",
+  "name": "io.github.khaoss85/orchestro",
+  "remotes": [],
+  "website": "",
+  "repo": "github.com/khaoss85/mcp-orchestro",
   "answer": "SAME"
+ },
+ {
+  "name": "io.corpusiq/multi-source-mcp",
+  "remotes": [
+   "https://mcp2.corpusiq.io/mcp"
+  ],
+  "website": "",
+  "repo": "github.com/corpusiq/mcp-manifest",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "com.jepto/mcp",
+  "remotes": [
+   "https://mcp.jepto.com"
+  ],
+  "website": "",
+  "repo": "github.com/jepto/mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "io.github.Toloka/tendem-mcp",
+  "remotes": [],
+  "website": "",
+  "repo": "github.com/toloka/tendem-mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "Agentra",
+  "remotes": [],
+  "website": "https://agentrapay.ai",
+  "repo": "github.com/agentrapay/agentra-mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "Future AGI",
+  "remotes": [
+   "https://api.futureagi.com/mcp"
+  ],
+  "website": "https://futureagi.com",
+  "repo": "github.com/future-agi/futureagi-mcp-vscode",
+  "answer": "DIFFERENT"
  }
 ]

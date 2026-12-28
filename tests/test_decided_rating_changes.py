@@ -82,9 +82,15 @@ def test_on_the_listing_is_critical_and_says_it_is_our_review(loaded, monkeypatc
     assert g["published_overall_risk"] == "CRITICAL" and g["report"]["kind"] == "own_review"
     assert g["report"]["decision_id"] == "RC-20261224-5219ba3c0b" and COMMIT in g["report"]["url"]
     view = {"report": g["report"], "model_tier": "HIGH", "tier": "CRITICAL"}
-    assert P.tier_phrase(view) == "Rated from our review of its code"
+    assert P.tier_phrase(view) == "Rated from an AI check of its public files"
     note = P.report_note(view)
-    assert note.startswith("Our review of this repository's public code on 24 December 2026 found that its install step")
+    assert note.startswith("Two different AI models, the second without seeing the first's verdict, read the "
+                           "linked public file on 24 December 2026 and agreed that its install step")
+    assert "Critical means the file as written hides what it does or points to, or fetches, runs or " \
+           "collects something the listing leaves out." in note
+    assert note.endswith("until re-checked after a file or model change. Our model estimated High from the listing alone.")
+    assert g["display_label"] == "Rated from an AI check of its public files, 2026-12-24"
+    assert "our review" not in note.lower() and "found that" not in note
     assert not any(w in note.lower() for w in I.BANNED) and "security report" not in g["display_label"]
     assert SID in T.reported_server_ids()
     assert B.plan_row(*row(url=URL, name="qlik", overall="HIGH", current="HIGH"))[1] == ("s1", "HIGH", "CRITICAL")

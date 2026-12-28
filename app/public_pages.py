@@ -407,7 +407,9 @@ def tier_phrase(view: dict) -> str:
         if view["report"].get("kind") == "decided_tier":
             return "Rated from an AI check of its code"
         if view["report"].get("kind") == "own_review":
-            return "Rated from our review of its code"
+            # A row the rating judge decided carries its decision id; the two older hand-kept entries do not.
+            return ("Rated from an AI check of its public files" if view["report"].get("decision_id")
+                    else "Rated from our review of its code")
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
 
@@ -434,6 +436,15 @@ def report_note(view: dict) -> str:
         return (f"Two different AI models, the second without seeing the first's verdict, {when} "
                 f"{str(r.get('tier') or view['tier']).capitalize()} means the code can do consequential "
                 f"things as written, not that anyone did something wrong. {lasts} {model}")
+    if r.get("kind") == "own_review" and r.get("decision_id"):
+        # Wording agreed with Argon on 2026-12-28 (RATING-WORDING-CRITICAL-20261228), for rows the rating
+        # judge decided: two models read one pinned public file. "Public files", not "code", because the
+        # file can be a README. It says what the file does as written, never why.
+        return (f"Two different AI models, the second without seeing the first's verdict, read the linked "
+                f"public file on {day.day} {day:%B %Y} and agreed that {r['finding']}. Critical means the "
+                f"file as written hides what it does or points to, or fetches, runs or collects something "
+                f"the listing leaves out. This rating applies to that version until re-checked after a file "
+                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone.")
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "
@@ -601,7 +612,8 @@ def render_page(view: dict) -> str:
                           + '</a>.'
                           + (f' <a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">'
                              'Contest this or report a change</a>.'
-                             if view["report"].get("kind") == "decided_tier" and view.get("server_id") else '')
+                             if (view["report"].get("kind") == "decided_tier" or view["report"].get("decision_id"))
+                             and view.get("server_id") else '')
                           + '</p>')
         if view["status"] == "unrated":
             tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '

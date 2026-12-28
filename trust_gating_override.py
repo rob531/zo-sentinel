@@ -715,6 +715,12 @@ def reported(url: str | None) -> dict | None:
             or decided_rating_changes.review_for(_repo_key(url)))
 
 
+def judge_decision(url: str | None) -> str | None:
+    """The rating-change gate's decision id for this listing's repository, published or not."""
+    import decided_rating_changes
+    return decided_rating_changes.decision_for(_repo_key(url))
+
+
 def reported_server_ids() -> frozenset:
     """Listings whose tier can change without a new score."""
     import decided_rating_changes

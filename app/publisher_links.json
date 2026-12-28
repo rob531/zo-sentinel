@@ -186,10 +186,6 @@
       ],
       "links": [
         {
-          "kind": "security",
-          "url": "https://www.anthropic.com/transparency/platform-security"
-        },
-        {
           "kind": "report",
           "url": "https://www.anthropic.com/responsible-disclosure-policy"
         }
@@ -525,10 +521,6 @@
       ],
       "host_suffixes": [],
       "links": [
-        {
-          "kind": "trust_center",
-          "url": "https://trust.heroku.com"
-        },
         {
           "kind": "security",
           "url": "https://www.heroku.com/policy/security"

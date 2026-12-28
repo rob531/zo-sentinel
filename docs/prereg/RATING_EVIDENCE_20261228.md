@@ -29,3 +29,13 @@ second time on its own; a correct run finds none.
 
 ## Limit
 A new threat reference reaches the stored tier at the next full pass, not the hourly one.
+
+## Added the same day, after the rating judge read the first dry run
+- **Only a Low or Medium rating can be shown as Unrated.** A High or Critical rating is the one
+  warning a visitor sees. "We could not check enough" is a reason to say less, not a reason to take
+  a warning away. Such a listing keeps its rating and its "Rated from its public listing" label.
+- **A listing the rating judge has ruled on keeps its rating**, whether or not that ruling is
+  published yet (`decided_rating_changes.decision_for`, which does not read the switches). The first
+  version looked only at published rulings and missed the judge's unpublished raises.
+- The dry run now also states how many thin listings kept their rating for a record on file, by
+  reason, so a reader can see those checks ran on real rows.

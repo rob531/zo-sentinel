@@ -16,8 +16,10 @@ the one "unrated" line in app/rating_view.py; nothing here changes them):
   3. Named report: when a published report names the listing, a rated listing is shown as CRITICAL.
      This outranks step 2. A listing with no tier stays with no tier.
   4. Unrated bar (only when that display is switched on): when fewer than 60% of the axes that
-     apply could be checked, the tier is replaced by UNRATED, unless step 3 applied, the listing
-     is flagged as a possible impersonation, or an advisory or threat record is on file for it.
+     apply could be checked, a LOW or MEDIUM tier is replaced by UNRATED, unless the listing is
+     flagged as a possible impersonation, or an advisory or threat record is on file for it. A HIGH
+     or CRITICAL tier is a warning and is never replaced. (The site also keeps the tier of a listing
+     its rating judge has ruled on; state that here as an on-file record.)
 
 What it does not do: it does not re-read a listing or re-run any model. The axis labels are
 taken as given. Whether a publisher is on the verified list, whether a report names the listing
@@ -64,6 +66,7 @@ CAP_TIER = "MEDIUM"
 REPORTED_TIER = "CRITICAL"
 UNRATED = "UNRATED"
 MIN_SHARE_CHECKED = 0.60
+WITHHOLDABLE = ("LOW", "MEDIUM")
 CAPPING_MAINTAINER_LABELS = ("ESTABLISHED", "VERIFIED")
 
 # The label that means "cannot tell", per rated axis.
@@ -203,6 +206,8 @@ def recompute(record, unrated_display: bool = False) -> dict:
                 n, of = axes_checked(labels, facts)
                 if n / of >= MIN_SHARE_CHECKED:
                     steps.append(f"{n} of {of} axes that apply could be checked: tier kept")
+                elif tier not in WITHHOLDABLE:
+                    steps.append(f"{n} of {of} axes could be checked, but a {tier} rating is a warning and is never withheld: tier kept")
                 elif report:
                     steps.append(f"{n} of {of} axes could be checked, but a report names the listing: tier kept")
                 elif squat:

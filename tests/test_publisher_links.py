@@ -84,7 +84,7 @@ def _cap_view(gate, **kw):
 def test_cap_wording_says_what_the_evidence_is():
     """Only an exact organisation or own-host match is called a recognised publisher (CAP-VS-CODE-20261228)."""
     exact = G.trust_gate("https://github.com/stripe/agent-toolkit", "x", LABELS)
-    model = G.trust_gate("https://github.com/pnp/cli-microsoft365-mcp-server", "x",
+    model = G.trust_gate("https://github.com/someone/unlisted-server", "x",
                          {"overall_risk": "CRITICAL", "maintainer_trust": "ESTABLISHED"})
     assert exact["capped"] and model["capped"]
     assert P.cap_basis(exact) == "publisher" and P.cap_basis(model) == "model_estimate"

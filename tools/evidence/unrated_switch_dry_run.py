@@ -36,13 +36,14 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools" / "rescore")]
 import apply_risk_tier_backfill as B  # noqa: E402
 import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
-from trust_gating_override import is_masquerade, reported, trust_gate  # noqa: E402
+import decided_rating_changes as DRC  # noqa: E402
+from trust_gating_override import _repo_key, is_masquerade, reported, trust_gate  # noqa: E402
 
-RULE_ID = "unrated-0.60"
-RULE = ("A rated listing shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
+RULE_ID = "unrated-0.60-low-medium"
+RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
         "(open, refuses strangers, code or package only, not reached) could be checked. A listing named in a "
         "report, version floor or judge decision, flagged as a possible impersonation, or with an advisory or "
-        "threat record on file keeps its rating.")
+        "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}
@@ -80,7 +81,13 @@ def listing_flags(url, name) -> set:
         out.add(_REPORT_KINDS.get(rep.get("kind"), "public_report"))
     if is_masquerade(url, name):
         out.add("impersonation")
+    if _repo_key(url) in DRC.DECIDED or _repo_key(url) in DRC.DECIDED_TIERS:
+        out.add("judge_decision")                    # read from the tables, whatever their switches say
     return out
+
+
+def _decided_ids() -> frozenset:
+    return frozenset(e["server_id"] for t in (DRC.DECIDED, DRC.DECIDED_TIERS) for e in t.values())
 
 
 def family_flags(cur, ids) -> dict:
@@ -107,19 +114,19 @@ def family_flags(cur, ids) -> dict:
 
 def collect(cur) -> tuple:
     """(old targets, new targets, evidence by id, planner rows that change) over the whole register."""
-    old, new, detail, moved = {}, {}, {}, {}
+    old, new, detail, moved, kept = {}, {}, {}, {}, {}
     for batch in B.iter_rows(cur, None):
         _switch(False)
         for r in batch:
             old[r[0]] = B.plan_row(*r)[0]
         _switch(True)
-        held = B.withheld(cur, batch, detail)
+        held = B.withheld(cur, batch, detail, kept)
         for r in batch:
             new[r[0]] = B.plan_row(*r, withhold=r[0] in held)[0]
             if new[r[0]] != old[r[0]]:
                 moved[r[0]] = r
     _switch(False)
-    return old, new, detail, moved
+    return old, new, detail, moved, kept
 
 
 def undo_gives_back(old: dict, new: dict, moved: dict) -> bool:
@@ -155,7 +162,7 @@ def main(argv=None) -> int:
     B.take_tier_lock(conn, 900.0)
     cur = conn.cursor()
     made_at = _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-    old, new, detail, moved = collect(cur)
+    old, new, detail, moved, kept = collect(cur)
     B.release_tier_lock(conn)
 
     cur.execute("SELECT si.server_id, si.canonical_server_id FROM server_identity si "
@@ -185,14 +192,19 @@ def main(argv=None) -> int:
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    buckets, kinds, flagged = collections.Counter(), collections.Counter(), 0
+    buckets, kinds, flagged, warnings = collections.Counter(), collections.Counter(), 0, 0
+    decided = _decided_ids()
     lines = []
     for sid in changed:
         main_id = based[sid]
         name, url, description, source, meta = reg.get(sid) or (None, None, None, None, None)
         m_name, m_url, m_desc, m_source, m_meta = reg.get(main_id) or (name, url, description, source, meta)
         was, now = shown(old, canon, sid), shown(new, canon, sid)
-        prot = sorted(listing_flags(url, name) | flags.get(main_id, set()))
+        prot = listing_flags(url, name) | flags.get(main_id, set())
+        if {sid, main_id} & decided:
+            prot.add("judge_decision")
+        prot = sorted(prot)
+        warnings += was not in R.WITHHOLDABLE
         flagged += bool(prot)
         ev = detail.get(main_id) or {}
         own_meta, main_meta = AE._meta(meta), AE._meta(m_meta)
@@ -233,15 +245,19 @@ def main(argv=None) -> int:
         "author_models": [m for m in a.authors.split(",") if m],
         "equal_passes": False,
         "changed_total": len(changed), "changed_main_listings": len(mains),
-        "rows_with_a_protected_flag": flagged, "buckets": dict(sorted(buckets.items())),
+        "rows_with_a_protected_flag": flagged, "rows_that_were_high_or_critical": warnings,
+        "thin_but_kept_for_a_record_on_file": dict(sorted(collections.Counter(
+            w for why in kept.values() for w in why).items())),
+        "buckets": dict(sorted(buckets.items())),
         "kinds": {str(k): v for k, v in sorted(kinds.items(), key=lambda kv: str(kv[0]))},
         "dry_run_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
     }
     (out / "packet.json").write_text(json.dumps(packet, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({k: packet[k] for k in ("rated_total", "changed_total", "changed_main_listings",
-                                             "rows_with_a_protected_flag", "buckets", "kinds", "undo_dry_run",
+                                             "rows_with_a_protected_flag", "rows_that_were_high_or_critical",
+                                             "thin_but_kept_for_a_record_on_file", "buckets", "kinds", "undo_dry_run",
                                              "dry_run_sha256")}, indent=1))
-    return 0 if not flagged else 2
+    return 0 if not (flagged or warnings) else 2
 
 
 if __name__ == "__main__":

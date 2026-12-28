@@ -520,8 +520,29 @@ def _published_tier_prefilter(want: str):
     if want == REPORTED_TIER:
         ids = sorted(reported_server_ids())
         if ids:
-            cond = or_(cond, McpServerRegistry.server_id.in_(ids))
+            # r11-340: under this OR the planner turns the EXISTS into a HASHED subplan that reads
+            # every overall_risk=CRITICAL row (prod 2026-12-28: 57,349 rows, 52,583 pages) before
+            # the PK-ordered LIMIT can stop; on a cold cache the q-less risk=CRITICAL browse ran
+            # 7.5-8.3s and 503'd against the 8s read budget. OFFSET 0 fences the sub-select
+            # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
+            # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
+            # The single-label path above keeps its unfenced EXISTS (a semi-join, already cheap).
+            cond = or_(_per_row_exists(want, labels), McpServerRegistry.server_id.in_(ids))
     return cond
+
+
+def _per_row_exists(want: str, labels):
+    """The prefilter's EXISTS, fenced by OFFSET 0 so Postgres probes it per row (r11-340)."""
+    return exists(
+        select(McpLlmAxisScore.id).where(
+            and_(
+                McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+                McpLlmAxisScore.axis_name == "overall_risk",
+                McpLlmAxisScore.label == want if len(labels) == 1 else
+                McpLlmAxisScore.label.in_(labels),
+            )
+        ).offset(0)
+    )
 
 
 def _alias_listing_stmt(q_conds: list, want: str):

@@ -507,20 +507,26 @@ def _published_tier_prefilter(want: str):
     REPORTED_TIER with no row of that label) never by risk=CRITICAL."""
     from trust_gating_override import REPORTED_TIER, reported_server_ids
     labels = _published_tier_labels(want)
-    cond = exists(
-        select(McpLlmAxisScore.id).where(
-            and_(
-                McpLlmAxisScore.server_id == McpServerRegistry.server_id,
-                McpLlmAxisScore.axis_name == "overall_risk",
-                McpLlmAxisScore.label == want if len(labels) == 1 else
-                McpLlmAxisScore.label.in_(labels),
-            )
+    sub = select(McpLlmAxisScore.id).where(
+        and_(
+            McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+            McpLlmAxisScore.axis_name == "overall_risk",
+            McpLlmAxisScore.label == want if len(labels) == 1 else
+            McpLlmAxisScore.label.in_(labels),
         )
     )
+    cond = exists(sub)
     if want == REPORTED_TIER:
         ids = sorted(reported_server_ids())
         if ids:
-            cond = or_(cond, McpServerRegistry.server_id.in_(ids))
+            # r11-340: under this OR the planner turns the EXISTS into a HASHED subplan that reads
+            # every overall_risk=CRITICAL row (prod 2026-12-28: 57,349 rows, 52,583 pages) before
+            # the PK-ordered LIMIT can stop; on a cold cache the q-less risk=CRITICAL browse ran
+            # 7.5-8.3s and 503'd against the 8s read budget. OFFSET 0 fences the sub-select
+            # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
+            # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
+            # The single-label path keeps its unfenced EXISTS (a semi-join, already cheap).
+            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids))
     return cond
 
 

@@ -169,9 +169,8 @@ def test_the_sync_keeps_a_listing_the_judge_ruled_on(db, monkeypatch):
     monkeypatch.setenv(DRC.ENV_SWITCH, "0")
     rows = planner_rows(db)
     held = B.withheld(Cur(db), rows)
-    pick = next(r for r in rows if r[0] in held
-                and "github.com/" in (r[3] or ""))
     from trust_gating_override import _repo_key
+    pick = next(r for r in rows if r[0] in held and _repo_key(r[3]))
     monkeypatch.setitem(DRC.DECIDED_TIERS, _repo_key(pick[3]), {"decision_id": "RC-TEST", "server_id": pick[0],
                                                                "tier": "HIGH", "old_tier": "MEDIUM"})
     kept = {}

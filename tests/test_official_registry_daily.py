@@ -33,9 +33,10 @@ def day(tmp_path, monkeypatch):
 
         monkeypatch.setattr(d, "tool", tool)
         monkeypatch.setattr(d, "link", lambda: None)
+        monkeypatch.setattr(d, "sightings", lambda: run.recorded)
         monkeypatch.setattr(d, "clear", lambda: clear)
         return d.main(), len(writes)
-    run.mod = d
+    run.mod, run.recorded = d, True
     return run
 
 
@@ -55,6 +56,11 @@ def test_second_pause_in_a_row_fails_and_a_quiet_day_resets_the_count(day):
     assert day([(10, 0)], clear=False) == (1, 0)
     assert day([(0, 0)], clear=False) == (0, 0)
     assert day([(10, 0)], clear=False) == (0, 0)
+
+
+def test_nothing_is_added_when_todays_list_could_not_be_recorded(day):
+    day.recorded = False
+    assert day([(10, 0)]) == (1, 0)
 
 
 def test_real_errors_exit_1(day):

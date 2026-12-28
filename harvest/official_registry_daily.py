@@ -40,6 +40,12 @@ def link():
         log("links: " + ((p.stdout.strip().splitlines() or [""])[-1] if p.returncode == 0 else "FAILED " + p.stderr[-300:]))
     except Exception as e: log("links: FAILED %r" % e)
 
+def sightings():
+    """Record who is listed today before anything is added. The list file is replaced tomorrow."""
+    p = subprocess.run([sys.executable, os.path.join(APP, "harvest", "registry_sightings.py"), "--from", LIST,
+                        "--log", os.path.join(H, "sightings.jsonl")], capture_output=True, text=True, timeout=1800)
+    log("sightings: " + (p.stdout.strip() or p.stderr[-300:])); return p.returncode == 0
+
 def waiting():
     sys.path[:0] = [os.path.join(APP, "harvest"), os.path.join(APP, "tools", "canonical")]
     from identity_sync import pg_conn; from official_registry_import import pending_identities
@@ -87,6 +93,7 @@ def main():
     if not DRY and datetime.now(timezone.utc) < START: log("before %s; nothing done" % START.isoformat()); return 0
     if not tool("--fetch", LIST + ".new")["ok"]: return 1
     os.replace(LIST + ".new", LIST)
+    if not DRY and not sightings(): return 1
     link()                                                       # a failure only means those entries stay held back
     load = ("--from", LIST, "--links", LINKS, "--backlog", "--max-new", str(BATCH))
     for _ in range(1 if DRY else PER_DAY):

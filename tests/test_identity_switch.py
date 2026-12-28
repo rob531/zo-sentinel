@@ -56,8 +56,10 @@ def test_withheld_and_model_lowering_and_same_rating():
     rows = world(p_tier="CRITICAL")
     assert W.vet(rows, {"p": K}, {"p": "model"})[1] == {"p": "would lower a rating without fixed proof"}
     assert W.vet(rows, {"p": K}, {"p": "both"})[0] == {"p": K}
-    assert W.vet(rows, {"p": K}, {"p": "proof"}, same_rating=True)[1] == {"p": W.ASK_JUDGE}
-    assert W.vet(world(g_tier="LOW"), {"p": K}, {"p": "proof"}, same_rating=True)[0] == {"p": K}
+    assert W.vet(rows, {"p": K}, {"p": "proof"}, only="same")[1] == {"p": W.ASK_JUDGE}
+    assert W.vet(world(g_tier="LOW"), {"p": K}, {"p": "proof"}, only="same")[0] == {"p": K}
+    assert W.vet(rows, {"p": K}, {"p": "proof"}, only="from_unrated")[1] == {"p": W.ASK_JUDGE}
+    assert W.vet(world(p_tier=None), {"p": K}, {"p": "proof"}, only="from_unrated")[0] == {"p": K}
 
 
 def test_a_link_may_not_split_the_group_it_leaves():

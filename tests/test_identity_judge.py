@@ -24,13 +24,29 @@ def site(i="d", name="Acme", url="https://mcp.acme.com/mcp", tier="LOW"):
 def test_package_needs_both_sides():
     k = "github.com/acme/acme-mcp"
     assert J.weigh(pkg(), k, {"package": '{"name": "acme-mcp"}'}, True) == ("SAME", "package")
-    assert J.weigh(pkg(), k, {"readme": "Run `npx -y acme-mcp` to start"}, True)[0] == "SAME"
-    # A package may point at any repository. Alone, that proves nothing.
-    assert J.weigh(pkg(), k, {"package": '{"name": "other"}', "readme": "npx acme-mcp-pro"}, True)[0] == "ASK"
+    # A package may point at any repository, and a monorepo's rating is not about one of its packages.
+    for repo in ({}, {"readme": "Run `npx -y acme-mcp`"}, {"package": '{"name": "acme-monorepo", "workspaces": ["packages/*"]}'}):
+        assert J.weigh(pkg(), k, repo, True) == (None, None)
+    assert J.is_root_package({"pyproject": '[build-system]\nrequires = ["x"]\n[project]\nversion = "1"\nname = "Acme_MCP"\n'}, "pypi/acme-mcp")
+    assert not J.is_root_package({"pyproject": '[tool.x]\nname = "acme-mcp"\n'}, "pypi/acme-mcp")
+
+
+def test_a_repository_must_hold_a_server():
+    yes = [{"package": '{"dependencies": {"@modelcontextprotocol/sdk": "1"}}'}, {"reqs": "requests\nmcp>=1.2\n"},
+           {"pyproject": '[project]\nname = "x"\ndependencies = ["fastmcp>=2"]\n'}, {"gomod": "require github.com/mark3labs/mcp-go v0.1"},
+           {"cargo": '[dependencies]\nrmcp = "0.1"\n'}]
+    no = [{}, {"readme": "our hosted mcp server"}, {"package": "[]"}, {"pyproject": '[project]\nname = "mcp"\nkeywords = ["mcp"]\n'},
+          {"package": '{"engines": {"vscode": "1"}, "dependencies": {"@modelcontextprotocol/sdk": "1"}}'}]
+    assert all(map(J.holds_server, yes)) and not any(map(J.holds_server, no))
+
+
+SDK = {"package": '{"dependencies": {"@modelcontextprotocol/sdk": "1"}}'}
 
 
 def test_endpoint_needs_the_owner():
-    repo = {"readme": "Connect to https://mcp.acme.com/mcp today"}
+    repo = {"readme": "Connect to https://mcp.acme.com/mcp today", **SDK}
+    docs = {"readme": repo["readme"]}
+    assert J.weigh(site(), "github.com/acme/mcp", docs, False) == (None, None)      # it only documents the endpoint
     assert J.weigh(site(), "github.com/acme/mcp", repo, False) == ("ASK", J.OWNER_ENDPOINT)
     assert J.weigh(site(), "github.com/stranger/acme-tools", repo, False) == ("ASK", "endpoint, one side")
     assert J.weigh(site(), "github.com/stranger/x", {"readme": "nothing"}, False) == (None, None)
@@ -38,8 +54,12 @@ def test_endpoint_needs_the_owner():
 
 def test_registry_name_needs_the_owner():
     row = J.as_row("r", "mcp_registry", "https://x.dev/mcp", "io.github.acme/thing", {"remotes": ["https://x.dev/mcp"]})
-    repo = {"server": '{"name": "io.github.acme/thing"}'}
-    assert J.weigh(row, "github.com/acme/thing", repo, False) == ("SAME", "registry")
+    server = {"name": "io.github.acme/thing", "packages": [{"registryType": "npm", "identifier": "thing"}]}
+    built = {"server": json.dumps(server), "package": '{"name": "thing"}'}
+    assert J.weigh(row, "github.com/acme/thing", built, False) == ("SAME", "registry")
+    assert J.weigh(row, "github.com/acme/thing", {**built, "package": '{"name": "other"}'}, False) == (None, None)
+    repo = {"server": '{"name": "io.github.acme/thing"}', **SDK}
+    assert J.weigh(row, "github.com/acme/thing", repo, False) == ("ASK", J.OWNER_REGISTRY)
     assert J.weigh(row, "github.com/stranger/thing", repo, False)[0] == "ASK"
 
 

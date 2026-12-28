@@ -44,10 +44,25 @@ FINDINGS = {
 # (ecosystem, package) -> entry. server_ids are the register's listings for that exact package link.
 # BEGIN GENERATED (tools/evidence/version_floor_refresh.py)
 FLOORS = {
+    ("npm", "@bestcoolman/dev-mcp"): {
+        "advisory": "MAL-2026-19052", "date": "2026-11-09", "state": "WITHDRAWN",
+        "since": "2026-12-28", "checked": "2026-12-28",
+        "server_ids": ("e4f6dbaaf71d84f3a562af39217204ff",),
+    },
+    ("npm", "mem0-mcp-server"): {
+        "advisory": "MAL-2026-20011", "date": "2026-11-16", "state": "WITHDRAWN",
+        "since": "2026-12-28", "checked": "2026-12-28",
+        "server_ids": ("4768dfa2ebcbb02a1e6e2d013df8cb05",),
+    },
     ("npm", "postmark-mcp"): {
         "advisory": "MAL-2025-47604", "date": "2025-09-26", "state": "WITHDRAWN",
-        "since": "2026-12-23", "checked": "2026-12-23",
+        "since": "2026-12-23", "checked": "2026-12-28",
         "server_ids": ("2148b9452821f5c784989b8f9b38dcbe",),
+    },
+    ("npm", "proxy-seller-mcp"): {
+        "advisory": "MAL-2026-10541", "date": "2026-07-14", "state": "WITHDRAWN",
+        "since": "2026-12-28", "checked": "2026-12-28",
+        "server_ids": ("5036790f81783c05db89d1a682d30979",),
     },
 }
 # Listings whose floor ended at the last refresh: the registry sync revisits them once more.

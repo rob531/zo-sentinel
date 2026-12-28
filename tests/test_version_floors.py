@@ -41,10 +41,15 @@ def off(monkeypatch):
     monkeypatch.setenv(VS.ENV_SWITCH, "0")
 
 
-def test_checked_in_switch_is_off_and_the_table_is_what_was_verified(monkeypatch):
+def test_checked_in_switch_is_on_and_the_table_is_what_was_verified(monkeypatch):
+    # ON since 2026-12-28 (the owner's "Automatic from now on", 2026-12-23): with no env var set,
+    # the checked-in switch file decides, as it does for the registry sync and the backfill.
     monkeypatch.delenv(VS.ENV_SWITCH, raising=False)
-    assert VF.enabled() is False and VF.floor_for(URL) is None and VF.server_ids() == frozenset()
-    assert set(VF.FLOORS) == {("npm", "postmark-mcp")}
+    assert VF.enabled() is True and VF.floor_for(URL) is not None
+    assert set(VF.FLOORS) == {("npm", "postmark-mcp"), ("npm", "proxy-seller-mcp"),
+                              ("npm", "@bestcoolman/dev-mcp"), ("npm", "mem0-mcp-server")}
+    assert VF.server_ids() == frozenset(i for e in VF.FLOORS.values() for i in e["server_ids"])
+    assert len(VF.server_ids()) == 4
     assert all(e["state"] in VF.FINDINGS and e["advisory"].startswith("MAL-") for e in VF.FLOORS.values())
 
 

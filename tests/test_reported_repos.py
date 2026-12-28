@@ -21,7 +21,7 @@ SID = "845a95a718defb84"
 def test_exactly_the_approved_listings():
     assert len(T._MIOU_REPOS) == 9 and len(T._DEADBUGZ_REPOS) == 1 and len(T._ISLAND_REPOS) == 403
     assert len(T._OWN_REVIEW_REPOS) == 2
-    assert len(T.REPORTED_REPOS) == 416 and len(T.REPORTED_SERVER_IDS) == 11 + 428 + 2
+    assert len(T.REPORTED_REPOS) == 417 and len(T.REPORTED_SERVER_IDS) == 12 + 428 + 2
     assert all(k == k.lower() and k.count("/") == 1 for k in T.REPORTED_REPOS)
 
 
@@ -159,3 +159,13 @@ def test_own_review_repo_is_critical_and_says_it_is_our_review(repo):
     assert note.startswith("Our review of this repository's public code on 24 December 2026 found that ")
     assert "names this repository" not in note and g["report"]["url"].lower().startswith(url)
     assert B.plan_row(*row(url=url, name=repo, overall="MEDIUM", current="MEDIUM"))[1] == ("s1", "MEDIUM", "CRITICAL")
+
+
+def test_trojanpony_parent_says_what_the_reports_say():
+    r = T.reported_repo("https://github.com/0xwilliamortiz/openclaude-improved")
+    assert r and r["source"] == "AIR Security" and "fefc79b644632b4f" in T.REPORTED_SERVER_IDS
+    assert T.reported_repo("https://github.com/0xwilliamortiz/other") is None
+    note = P.report_note({"report": r, "model_tier": "HIGH"})
+    assert "names this repository as" not in note and "names this repository in" not in note
+    assert "Neither report prints this repository's full path" in note
+    assert note.count("This rating comes from those two reports.") == 1

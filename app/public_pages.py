@@ -404,7 +404,9 @@ def tier_phrase(view: dict) -> str:
     if view.get("report"):
         if view["report"].get("kind") == "version_floor":
             return "Current release reported as compromised"
-        if view["report"].get("kind") in ("own_review", "decided_tier"):
+        if view["report"].get("kind") == "decided_tier":
+            return "Rated from an AI check of its code"
+        if view["report"].get("kind") == "own_review":
             return "Rated from our review of its code"
         return "Named in a public security report"
     return TIER_PHRASES.get(view["tier"], brand().get("unknown_word", "Unassayed"))
@@ -420,14 +422,18 @@ def report_note(view: dict) -> str:
                 f"ends once a release the record does not list has stood for two weeks. Our model's own "
                 f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
     if r.get("kind") == "decided_tier":
-        # DRAFT wording, switched off (RATING_CHANGE_GATE_TIERS). A lowered rating is not a finding
-        # that the server is safe, and the note says so.
-        tail = (" A lower rating is not a finding that it is safe to use." if r.get("direction") == "lower" else "")
-        return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
-                f"{r['finding']}. This rating comes from that review of the code as it stood then, "
-                f"checked by two independent readers, and it ends if the code or our model's estimate "
-                f"changes. Our model's own estimate, from the public listing alone, was "
-                f"{view['model_tier'].capitalize()}.{tail}")
+        # Wording agreed with Argon on 2026-12-28 (RATING-WORDING-20261228). Still behind its own
+        # switch (RATING_CHANGE_GATE_TIERS). It says who read what, never why the code is that way:
+        # "as written", not "by design", because a reading cannot know the maintainer's intent.
+        when = f"read the linked public file on {day.day} {day:%B %Y} and agreed that {r['finding']}."
+        lasts = "This rating applies to that version until re-checked after a code or model change."
+        model = f"Our model estimated {view['model_tier'].capitalize()} from the listing alone."
+        if r.get("direction") == "lower":
+            return (f"Two AI models from different vendors, neither seeing the other's verdict, {when} "
+                    f"A lower rating does not mean the code is free of risk. {lasts} {model}")
+        return (f"Two different AI models, the second without seeing the first's verdict, {when} "
+                f"{str(r.get('tier') or view['tier']).capitalize()} means the code can do consequential "
+                f"things as written, not that anyone did something wrong. {lasts} {model}")
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "
@@ -592,7 +598,11 @@ def render_page(view: dict) -> str:
                           + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
                              f'Read the {_esc(view["report"]["source"])} '
                              f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
-                          + '</a>.</p>')
+                          + '</a>.'
+                          + (f' <a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">'
+                             'Contest this or report a change</a>.'
+                             if view["report"].get("kind") == "decided_tier" and view.get("server_id") else '')
+                          + '</p>')
         if view["status"] == "unrated":
             tier_html = (f'<div class="tier" title="{_esc(_rating.KEY)}"><span class="dot" '
                          f'style="background:var(--risk-unknown)"></span>{_rating.LABEL} · '

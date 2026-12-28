@@ -843,7 +843,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
             capped, report = decided["tier"], decided
 
     if report and report.get("kind") == "decided_tier":
-        display = f"Rated from our own review of its public code dated {report['date']}"
+        display = f"Rated from an AI check of its public code, {report['date']}"
     elif report and report.get("kind") == "version_floor":
         display = f"Current release listed in {report['source']} record {report['advisory']}"
     elif report and report.get("kind") == "own_review":

@@ -73,7 +73,10 @@ def test_hourly_sync_revisits_them_without_a_new_score(monkeypatch):
             return []
     list(B._iter_rows(Cur(), 3))
     import decided_rating_changes as DRC
-    assert set(seen[-1][0]) == T.REPORTED_SERVER_IDS | DRC.server_ids()
+    import version_floors as VF
+    # The version floor is on since 2026-12-28, so its listings are revisited too.
+    assert set(seen[-1][0]) == T.REPORTED_SERVER_IDS | DRC.server_ids() | VF.server_ids()
+    assert VF.server_ids() and VF.server_ids() <= set(seen[-1][0])
 
 
 @pytest.fixture()

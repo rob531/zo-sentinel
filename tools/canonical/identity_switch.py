@@ -25,7 +25,7 @@ import identity_links  # noqa: E402
 import served_tier  # noqa: E402
 import trust_gating_override as T  # noqa: E402
 import version_floors as V  # noqa: E402
-from identity_rules import SCORED_TIERS, assign, base_key, parse_listing  # noqa: E402
+from identity_rules import SCORED_TIERS, assign, parse_listing  # noqa: E402
 
 ASK_JUDGE = "changes a shown rating: for the rating judge"
 COLS = ("server_id", "source", "url", "name", "metadata", "tier", "description", "base_key", "identity_key", "main")

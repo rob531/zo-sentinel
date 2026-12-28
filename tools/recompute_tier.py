@@ -16,8 +16,8 @@ the one "unrated" line in app/rating_view.py; nothing here changes them):
   3. Named report: when a published report names the listing, a rated listing is shown as CRITICAL.
      This outranks step 2. A listing with no tier stays with no tier.
   4. Unrated bar (only when that display is switched on): when fewer than 60% of the axes that
-     apply could be checked, the tier is replaced by UNRATED, unless step 3 applied or an exact
-     match to a critical advisory is on record.
+     apply could be checked, the tier is replaced by UNRATED, unless step 3 applied, the listing
+     is flagged as a possible impersonation, or an advisory or threat record is on file for it.
 
 What it does not do: it does not re-read a listing or re-run any model. The axis labels are
 taken as given. Whether a publisher is on the verified list, whether a report names the listing
@@ -80,7 +80,8 @@ NOT_APPLICABLE = {"package": ("auth_strength",)}
 
 RECOMPUTED, INCOMPLETE = "recomputed", "incomplete"
 SAME, DIFFERENT, NOT_COMPARED = "same", "different", "not_compared"
-_BOOL_FACTS = ("verified_publisher", "impersonation_flag", "named_report", "confirmed_critical_advisory")
+_BOOL_FACTS = ("verified_publisher", "impersonation_flag", "named_report", "confirmed_critical_advisory",
+               "advisory_or_threat_record")
 _RECORD_KEYS = ("id", "labels", "facts", "unrated_display", "served_tier")
 _FACT_KEYS = _BOOL_FACTS + ("axes_checked", "axes_that_apply", "kind", "has_description", "own_checks", "no_reply")
 _REPEATED_KEY = "a JSON object in this record repeats a key"
@@ -169,7 +170,7 @@ def recompute(record, unrated_display: bool = False) -> dict:
             unrated_display = record["unrated_display"]
             if not isinstance(unrated_display, bool):
                 raise _Bad("unrated_display must be true or false")
-        verified, squat, report, fault = (_flag(facts, k) for k in _BOOL_FACTS)
+        verified, squat, report, fault, on_file = (_flag(facts, k) for k in _BOOL_FACTS)
         steps = out["steps"]
 
         # 1. the overall label
@@ -204,8 +205,10 @@ def recompute(record, unrated_display: bool = False) -> dict:
                     steps.append(f"{n} of {of} axes that apply could be checked: tier kept")
                 elif report:
                     steps.append(f"{n} of {of} axes could be checked, but a report names the listing: tier kept")
-                elif fault:
-                    steps.append(f"{n} of {of} axes could be checked, but a critical advisory matches exactly: tier kept")
+                elif squat:
+                    steps.append(f"{n} of {of} axes could be checked, but the possible-impersonation flag is set: tier kept")
+                elif fault or on_file:
+                    steps.append(f"{n} of {of} axes could be checked, but an advisory or threat record is on file: tier kept")
                 else:
                     steps.append(f"{n} of {of} axes that apply could be checked (under 60%): shown as {UNRATED}")
                     tier = UNRATED

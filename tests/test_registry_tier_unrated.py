@@ -19,8 +19,8 @@ import apply_risk_tier_backfill as B  # noqa: E402
 import rating_evidence as R  # noqa: E402
 import registry_tier_drift_guard as G  # noqa: E402
 from app import public_pages as P  # noqa: E402
-from app.models import (Base, McpLlmAxisScore, McpServerRegistry, McpUnauthAccess, VulnAdvisory,  # noqa: E402
-                        VulnLink)
+from app.models import (Base, McpLlmAxisScore, McpServerRegistry, McpUnauthAccess, ServerIdentity,  # noqa: E402
+                        ThreatIntelRef, VulnAdvisory, VulnLink)
 
 ANSWERS = {"auth_strength": "WEAK", "capability_breadth": "NARROW", "data_sensitivity": "PUBLIC",
            "network_egress": "NONE", "maintainer_trust": "ESTABLISHED", "exploit_surface": "LIMITED"}
@@ -32,11 +32,15 @@ def seed(s, n=400, seed_=7):
     """Servers of every kind, with every mix of answers, checks of our own, and advisories."""
     rnd, now, k = random.Random(seed_), datetime.now(timezone.utc), 0
     s.add(VulnAdvisory(id="CRIT", feed="osv", severity="CRITICAL", source_url="https://osv.dev/CRIT"))
+    s.add(ThreatIntelRef(indicator_type="domain", indicator_value="bad.example.net", pulse_id="p1", source="otx",
+                         source_url="https://otx.example/p1"))
     s.add(VulnAdvisory(id="LOWV", feed="osv", severity="LOW", source_url="https://osv.dev/LOWV"))
     for i in range(n):
         sid = f"s{i:04d}"
         remote = f"https://h{i}.example.com/mcp"
-        url = rnd.choice([f"https://github.com/o{i}/r", remote, None, "https://github.com/azure/azure-mcp"])
+        url = rnd.choice([f"https://github.com/o{i}/r", remote, None, "https://github.com/azure/azure-mcp",
+                          f"https://github.com/g00gle/r{i}", "https://bad.example.net/mcp",
+                          "https://github.com/zellkernel/productivity-suite-mcp"])
         meta = json.dumps({"remotes": [{"url": remote}]}) if rnd.random() < .3 else rnd.choice([None, "", "{bad"])
         name = rnd.choice([f"tool-{i}", f"com.acme{i}/tool", "x402-pay"]) if i % 9 == 0 else f"tool-{i}"
         s.add(McpServerRegistry(server_id=sid, name=name, url=url, meta=meta,
@@ -60,6 +64,9 @@ def seed(s, n=400, seed_=7):
             s.execute(text("INSERT INTO mcp_auth_observations VALUES (:e,:s,:o,:p,:t,'x')"),
                       {"e": remote, "s": rnd.choice([sid, None]), "o": rnd.choice(["open", "oauth", "static", "unclear"]),
                        "p": False, "t": (now - timedelta(days=rnd.choice([1, 90]))).isoformat()})
+        if i % 7 == 3:                                                     # a second listing of server i-1
+            s.add(ServerIdentity(server_id=sid, base_key=f"b{i}", identity_key=f"k{i}", identity_class="repo", rule="t",
+                                 canonical_server_id=f"s{i - 1:04d}"))
         if rnd.random() < .2:
             s.add(VulnLink(advisory_id=rnd.choice(["CRIT", "LOWV"]), server_id=sid, match_basis="repo_exact",
                            match_value="x", match_confidence=rnd.choice([1.0, .5])))
@@ -78,7 +85,20 @@ class Cur:
     def execute(self, sql, params=()):
         self.n += 1
         q = lambda t: [tuple(r) for r in self.s.execute(text(t)).all()]  # noqa: E731
-        if "unnest" in sql:
+        if "r.url, r.name" in sql:
+            canon = dict(q("SELECT server_id, canonical_server_id FROM server_identity"))
+            regs = {r[0]: r[1:] for r in q("SELECT server_id, url, name FROM mcp_server_registry")}
+            family = lambda i: {i, canon.get(i, i)} | {a for a, c in canon.items() if c == canon.get(i, i)}  # noqa: E731
+            self.rows = [(i, m, *regs[m]) for i in params[0] for m in sorted(family(i)) if m in regs]
+        elif "threat_intel_refs" in sql:
+            self.rows = [r for r in q("SELECT indicator_value FROM threat_intel_refs WHERE indicator_type='domain'")
+                         if r[0] in params[0]]
+        elif "vuln_links" in sql:
+            linked = {r[0] for r in q("SELECT server_id FROM vuln_links")}
+            canon = dict(q("SELECT server_id, canonical_server_id FROM server_identity"))
+            family = lambda i: {i, canon.get(i, i)} | {a for a, c in canon.items() if c == canon.get(i, i)}  # noqa: E731
+            self.rows = [(i,) for i in params[0] if family(i) & linked]
+        elif "unnest" in sql:
             want = dict(zip(params[0], params[1]))
             hit = [(a, b, c) for a, m, b, c in q("SELECT server_id, model_version, axis_name, label "
                                                  "FROM mcp_llm_axis_scores") if want.get(a) == m and b in params[2]]
@@ -89,9 +109,6 @@ class Cur:
                 self.rows = [(i,) for i, c in count.items() if c <= params[4]]
             else:
                 self.rows = [r for r in hit if r[2] is not None]
-        elif "vuln_links" in sql:
-            self.rows = [r for r in q("SELECT l.server_id FROM vuln_links l JOIN vuln_advisories a ON a.id=l.advisory_id "
-                                      "WHERE l.match_confidence >= 1 AND a.severity='CRITICAL'") if r[0] in params[0]]
         elif "mcp_auth_observations" in sql:
             rows = q("SELECT server_id, endpoint, outcome, pkce_s256, observed_at FROM mcp_auth_observations "
                      "ORDER BY observed_at DESC")

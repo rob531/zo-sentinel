@@ -50,7 +50,7 @@ if str(_ROOT) not in sys.path:
 
 import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
-from trust_gating_override import reported, reported_server_ids  # noqa: E402
+from trust_gating_override import reported_server_ids  # noqa: E402
 
 CHUNKS = 48
 # Same bound as the drift guard. 120s was too tight when the live app's own count(*) scans hold the DB
@@ -228,16 +228,65 @@ JOIN mcp_llm_axis_scores s ON s.server_id = w.server_id AND s.model_version = w.
 WHERE s.axis_name = ANY(%s) AND s.label IS NOT NULL"""
 
 
-def withheld(cur, rows: Iterable[tuple]) -> frozenset:
+# Every listing of a server shows one rating, so what is on file for any of them counts for all.
+# Each statement is one literal, so the referent check reads its WITH names as names, not tables.
+_RECORD_SQL = """
+WITH want AS (SELECT unnest(%s::text[]) AS server_id),
+fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS canon FROM want w
+        LEFT JOIN server_identity si ON si.server_id = w.server_id AND EXISTS (
+          SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
+mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
+        UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
+SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member
+"""
+_LISTINGS_SQL = """
+WITH want AS (SELECT unnest(%s::text[]) AS server_id),
+fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS canon FROM want w
+        LEFT JOIN server_identity si ON si.server_id = w.server_id AND EXISTS (
+          SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
+mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
+        UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
+SELECT mem.server_id, mem.member, r.url, r.name FROM mem
+JOIN mcp_server_registry r ON r.server_id = mem.member
+"""
+
+
+def on_file(cur, ids) -> dict:
+    """{server_id: sorted reasons} for the ids whose rating is never withheld because of something on
+    file for any listing of that server: advisory, threat, or a listing never_withheld() names."""
+    from app import rating_view as RV
+    ids, why = sorted(ids), {}
+    if not ids:
+        return why
+    cur.execute(_RECORD_SQL, (ids,))
+    for (sid,) in cur.fetchall():
+        why.setdefault(sid, set()).add("advisory")
+    cur.execute(_LISTINGS_SQL, (ids,))
+    hosts = {}
+    for sid, _member, url, name in cur.fetchall():
+        if RV.never_withheld(url, name):
+            why.setdefault(sid, set()).add("listing")
+        if RV.threat_host(url):
+            hosts.setdefault(RV.threat_host(url), set()).add(sid)
+    cur.execute("SELECT DISTINCT indicator_value FROM threat_intel_refs WHERE indicator_type = 'domain' "
+                "AND indicator_value = ANY(%s)", (sorted(hosts),))
+    for (host,) in cur.fetchall():
+        for sid in hosts[host]:
+            why.setdefault(sid, set()).add("threat")
+    return {s: sorted(w) for s, w in why.items()}
+
+
+def withheld(cur, rows: Iterable[tuple], detail: Optional[dict] = None) -> frozenset:
     """The servers in `rows` whose rating the public page withholds. No query unless unrated_on().
+    detail, when given, receives {server_id: evidence} for each of them.
 
     Same answer as app/rating_view.published. A cheap first pass keeps only servers that could be too
     thin (our own checks can only add to the count), so the details are read for a few percent of rows."""
     if not unrated_on():
         return frozenset()
     from app import axis_evidence as AE, rating_view as RV
-    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS and reported(r[3]) is None}
-    ids, out = sorted(rated), set()
+    rated = {r[0]: r for r in rows if plan_row(*r)[0] in ST.TIERS and not RV.never_withheld(r[3], r[1])}
+    ids, out, found = sorted(rated), set(), {}
     axes, blanks = list(R.RATED_AXES), ["", *sorted(set(R.NO_ANSWER.values()))]
     for i in range(0, len(ids), _BATCH):
         part = ids[i:i + _BATCH]
@@ -268,14 +317,13 @@ def withheld(cur, rows: Iterable[tuple]) -> frozenset:
             obs = by_id.get(s) or max((by_endpoint[e] for e in eps if e in by_endpoint),
                                       key=lambda o: o[2], default=None)
             _, name, description, url = rated[s][:4]
-            if RV.evidence_from(reg[s][0], name, url, description, reg[s][1], labels[s], obs,
-                                exposure.get(s))["too_thin"]:
+            ev = RV.evidence_from(reg[s][0], name, url, description, reg[s][1], labels[s], obs, exposure.get(s))
+            if ev["too_thin"]:
                 out.add(s)
-    if out:                                              # a confirmed serious fault keeps its tier
-        cur.execute("SELECT DISTINCT l.server_id FROM vuln_links l JOIN vuln_advisories a ON a.id = l.advisory_id "
-                    "WHERE l.server_id = ANY(%s) AND l.match_confidence >= 1.0 AND a.severity = 'CRITICAL'",
-                    (sorted(out),))
-        out -= {r[0] for r in cur.fetchall()}
+                found[s] = ev
+    out -= set(on_file(cur, out))
+    if detail is not None:
+        detail.update((s, found[s]) for s in out)
     return frozenset(out)
 
 
@@ -288,8 +336,10 @@ def _new_evidence_ids(cur, since: _dt.datetime) -> set:
     cur.execute("SELECT server_id FROM mcp_auth_observations WHERE server_id IS NOT NULL "
                 "AND (observed_at > %s OR observed_at BETWEEN %s AND %s) "
                 "UNION SELECT server_id FROM mcp_unauth_access WHERE updated_at > %s "
-                "UNION SELECT server_id FROM vuln_links WHERE linked_at > %s",
-                (since, since - old, now - old, since, since))
+                "UNION SELECT server_id FROM vuln_links WHERE linked_at > %s "
+                "UNION SELECT si.canonical_server_id FROM vuln_links l JOIN server_identity si "
+                "ON si.server_id = l.server_id WHERE l.linked_at > %s",
+                (since, since - old, now - old, since, since, since))
     return {r[0] for r in cur.fetchall()}
 
 

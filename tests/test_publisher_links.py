@@ -71,3 +71,61 @@ def test_page_line_and_tool_field():
             "trusted_cap": True, "held_back": False, "publisher_links": pl}
     assert M.assessment_payload(view)["publisher_links"]["publisher"] == "Stripe"
     assert "publisher_links" not in M.assessment_payload(dict(view, publisher_links=None))
+
+
+def _cap_view(gate, **kw):
+    v = {"cap_basis": P.cap_basis(gate), "cap_lowered": bool(gate["capped"]),
+         "cap_raw_tier": gate["original_overall_risk"], "cap_maintainer": P.cap_maintainer(gate),
+         "tier": gate["published_overall_risk"], "report": gate.get("report")}
+    v.update(kw)
+    return v
+
+
+def test_cap_wording_says_what_the_evidence_is():
+    """Only an exact organisation or own-host match is called a recognised publisher (CAP-VS-CODE-20261228)."""
+    exact = G.trust_gate("https://github.com/stripe/agent-toolkit", "x", LABELS)
+    model = G.trust_gate("https://github.com/pnp/cli-microsoft365-mcp-server", "x",
+                         {"overall_risk": "CRITICAL", "maintainer_trust": "ESTABLISHED"})
+    assert exact["capped"] and model["capped"]
+    assert P.cap_basis(exact) == "publisher" and P.cap_basis(model) == "model_estimate"
+    assert P.cap_basis(G.trust_gate("https://github.com/someone/x", "x", LABELS)) is None
+    assert P.cap_note(_cap_view(exact)) == ("Published by a recognised official publisher, so the label is "
+                                            "shown no higher than Medium instead of High.")
+    assert P.cap_note(_cap_view(model)) == (
+        "From the listing text, our model read this maintainer as established, so the label is shown no higher "
+        "than Medium instead of Critical. We have not confirmed who publishes it.")
+    verified = G.trust_gate("https://github.com/someone/y", "y", {"overall_risk": "HIGH", "maintainer_trust": "VERIFIED"})
+    assert "read this maintainer as verified" in P.cap_note(_cap_view(verified))
+
+
+def test_no_cap_sentence_when_nothing_was_lowered():
+    for url, labels in (("https://github.com/stripe/agent-toolkit", {"overall_risk": "MEDIUM"}),
+                        ("https://github.com/someone/x", {"overall_risk": "LOW", "maintainer_trust": "ESTABLISHED"}),
+                        ("https://github.com/someone/x", {"overall_risk": "HIGH"})):
+        gate = G.trust_gate(url, "x", labels)
+        assert not gate["capped"] and P.cap_note(_cap_view(gate)) == ""
+
+
+def test_judge_decision_above_a_model_estimate_says_so():
+    view = {"cap_basis": "model_estimate", "cap_lowered": False, "cap_raw_tier": "HIGH",
+            "cap_maintainer": "established", "tier": "HIGH", "report": {"kind": "decided_tier"}}
+    assert P.cap_note(view) == ("From the listing text, our model read this maintainer as established; that "
+                                "unconfirmed estimate does not lower a rating from an AI check of the code.")
+    assert P.cap_note(dict(view, tier="MEDIUM")) == ""
+    assert P.cap_note(dict(view, cap_basis="publisher")) == ""
+    assert P.cap_note(dict(view, report={"kind": "own_review"})) == ""
+
+
+def test_tool_answer_carries_the_basis():
+    from datetime import datetime, timezone
+    view = {"server_id": "abc", "name": "demo", "url": None, "source": "github", "description": "",
+            "status": "scored", "tier": "MEDIUM", "evidence": 0.6, "axes": {"overall_risk": "HIGH"},
+            "scored_at": datetime.now(timezone.utc), "model_version": "v5", "trusted_cap": True,
+            "held_back": False, "cap_lowered": True, "cap_raw_tier": "HIGH", "cap_maintainer": "established"}
+    p = M.assessment_payload(dict(view, cap_basis="model_estimate"))
+    assert p["official_publisher_cap"] is False and p["label_capped"] and p["cap_basis"] == "model_estimate"
+    assert "not confirmed who publishes it" in p["cap_note"]
+    p = M.assessment_payload(dict(view, cap_basis="publisher", cap_maintainer=None))
+    assert p["official_publisher_cap"] is True and p["cap_basis"] == "publisher"
+    p = M.assessment_payload(dict(view, cap_basis="publisher", cap_lowered=False))
+    assert p["official_publisher_cap"] is True and not p["label_capped"] and p["cap_note"] is None

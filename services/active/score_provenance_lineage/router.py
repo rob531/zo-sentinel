@@ -33,6 +33,9 @@ class ProvenanceResponse(BaseModel):
     stale: bool
     stale_days: int
     models: list[ModelGroupResponse]
+    # Additive (r11-327): an alias listing is answered by its canonical, as GET /api/verdict/{id}
+    # is; requested_server_id is the id asked for when it differs.
+    requested_server_id: str | None = None
 
 
 @router.get("/scores/provenance", response_model=ProvenanceResponse)

@@ -228,18 +228,27 @@ JOIN mcp_llm_axis_scores s ON s.server_id = w.server_id AND s.model_version = w.
 WHERE s.axis_name = ANY(%s) AND s.label IS NOT NULL"""
 
 
-_FAMILY = """
+# Every listing of a server shows one rating, so what is on file for any of them counts for all.
+# Each statement is one literal, so the referent check reads its WITH names as names, not tables.
+_RECORD_SQL = """
 WITH want AS (SELECT unnest(%s::text[]) AS server_id),
 fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS canon FROM want w
         LEFT JOIN server_identity si ON si.server_id = w.server_id AND EXISTS (
           SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
 mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
+SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member
 """
-# Every listing of a server shows one rating, so what is on file for any of them counts for all.
-_RECORD_SQL = _FAMILY + "SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member"
-_LISTINGS_SQL = (_FAMILY + "SELECT mem.server_id, mem.member, r.url, r.name FROM mem "
-                 "JOIN mcp_server_registry r ON r.server_id = mem.member")
+_LISTINGS_SQL = """
+WITH want AS (SELECT unnest(%s::text[]) AS server_id),
+fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS canon FROM want w
+        LEFT JOIN server_identity si ON si.server_id = w.server_id AND EXISTS (
+          SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
+mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
+        UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
+SELECT mem.server_id, mem.member, r.url, r.name FROM mem
+JOIN mcp_server_registry r ON r.server_id = mem.member
+"""
 
 
 def on_file(cur, ids) -> dict:

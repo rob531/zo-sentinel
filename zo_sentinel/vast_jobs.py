@@ -44,6 +44,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -202,6 +203,20 @@ def api_error(text: str) -> str:
     return ""
 
 
+def _destroy_log(msg: str) -> None:
+    """Destroy outcomes go to stderr AND the state dir: a destroy that did
+    not happen must be findable after the terminal is gone. Never raises."""
+    line = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {msg}"
+    print(f"[vast_jobs] {line}", file=sys.stderr)
+    try:
+        d = state_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "destroy.log", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception:
+        pass
+
+
 class RealVastClient:
     """Thin wrapper over the vastai CLI (subprocess) -- present on the tower.
     Only constructed for live runs; never imported paths in tests."""
@@ -264,15 +279,53 @@ class RealVastClient:
                  "status_msg": i.get("status_msg")}
                 for i in insts]
 
-    def destroy(self, instance_id: str) -> bool:
-        # Previously `return True` unconditionally, so a destroy that 401'd
-        # was ledgered as destroyed=True while the instance kept BILLING.
-        # _cli now raises on the error envelope; an explicit success=False
-        # in the payload is honoured too.
-        res = self._cli("destroy", "instance", str(instance_id))
-        if isinstance(res, dict) and res.get("success") is False:
-            return False
-        return True
+    def destroy(self, instance_id: str, *, attempts: int = 3,
+                settle_s: float = 10.0,
+                sleep: Callable[[float], None] = time.sleep) -> bool:
+        """Destroy and PROVE it: True only once the instance is absent from
+        a fresh `show instances`.
+
+        History of this method lying:
+          * it used to `return True` unconditionally, so a destroy that 401'd
+            was ledgered destroyed=True while the instance kept BILLING;
+          * vastai CLI >= 1.x asks "Are you sure ... [y/N]" and, with no
+            stdin, prints "Aborted." and exits 0 -- nothing was destroyed.
+            `-y` skips the prompt; "Aborted" in the output is a failure.
+        The CLI's own answer is never trusted: the listing decides. An API
+        error (401, rate limit) still raises VastApiError -- unknown is not
+        "destroyed".
+        """
+        iid = str(instance_id)
+        last = ""
+        for n in range(1, max(1, attempts) + 1):
+            last = self._destroy_once(iid)
+            sleep(settle_s)
+            if not any(i["id"] == iid for i in self.list_instances()):
+                _destroy_log(f"instance {iid} destroyed (attempt {n}, verified absent)")
+                return True
+            _destroy_log(f"instance {iid} STILL LISTED after destroy attempt "
+                         f"{n}/{attempts}: {last[:200]!r}")
+        _destroy_log(f"ALERT instance {iid} NOT destroyed after {attempts} "
+                     f"attempts -- still billing")
+        return False
+
+    def _destroy_once(self, iid: str) -> str:
+        """One `destroy instance -y` call. Returns the CLI's text (for the
+        log). Raises VastApiError on an API error envelope; a non-JSON or
+        "Aborted" reply is returned, not raised -- destroy() re-lists."""
+        cmd = ["vastai", "destroy", "instance", iid, "-y", "--raw",
+               "--api-key", self.api_key]
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                             stdin=subprocess.DEVNULL)
+        text = ((out.stdout or "") + " " + (out.stderr or "")).strip()
+        err = api_error(out.stderr) or api_error(out.stdout)
+        if err:
+            raise VastApiError(f"vastai destroy instance: {err}")
+        if out.returncode != 0:
+            return f"rc={out.returncode} {text}"
+        if "aborted" in text.lower():
+            return f"ABORTED (confirmation prompt not skipped) {text}"
+        return text
 
     def scp_from(self, instance: dict, remote_glob: str, local_dir: Path) -> bool:
         local_dir.mkdir(parents=True, exist_ok=True)

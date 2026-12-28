@@ -1,0 +1,81 @@
+{
+  "note": "The publisher's own trust, security and vulnerability-reporting pages, shown only on listings the trust gate recognises as that publisher (trust_gating_override.py). Every github_org and host_suffix here must also be in that gate's verified lists. Add a link only after seeing the page at that exact address.",
+  "checked": "2026-12-28",
+  "publishers": {
+    "microsoft": {
+      "name": "Microsoft",
+      "github_orgs": ["microsoft", "azure", "azure-samples", "mssql", "dotnet"],
+      "host_suffixes": [".microsoft.com", ".azure.com", ".azure.net"],
+      "links": [
+        {"kind": "report", "url": "https://www.microsoft.com/en-us/msrc"}
+      ]
+    },
+    "google": {
+      "name": "Google",
+      "github_orgs": ["google", "googleapis", "googlecloudplatform", "google-gemini", "google-ai-edge"],
+      "host_suffixes": [".googleapis.com", ".cloud.google.com"],
+      "links": [
+        {"kind": "trust_center", "url": "https://cloud.google.com/trust-center"}
+      ]
+    },
+    "aws": {
+      "name": "Amazon Web Services",
+      "github_orgs": ["aws", "awslabs", "amazon-web-services", "aws-samples"],
+      "host_suffixes": [],
+      "links": [
+        {"kind": "trust_center", "url": "https://aws.amazon.com/trust-center/"},
+        {"kind": "report", "url": "https://aws.amazon.com/security/vulnerability-reporting/"}
+      ]
+    },
+    "cloudflare": {
+      "name": "Cloudflare",
+      "github_orgs": ["cloudflare"],
+      "host_suffixes": [".cloudflare.com"],
+      "links": [
+        {"kind": "trust_center", "url": "https://www.cloudflare.com/trust-hub/compliance-resources"}
+      ]
+    },
+    "stripe": {
+      "name": "Stripe",
+      "github_orgs": ["stripe"],
+      "host_suffixes": [".stripe.com"],
+      "links": [
+        {"kind": "security", "url": "https://docs.stripe.com/security"}
+      ]
+    },
+    "openai": {
+      "name": "OpenAI",
+      "github_orgs": ["openai"],
+      "host_suffixes": [".openai.com"],
+      "links": [
+        {"kind": "trust_center", "url": "https://trust.openai.com/"}
+      ]
+    },
+    "atlassian": {
+      "name": "Atlassian",
+      "github_orgs": ["atlassian"],
+      "host_suffixes": [".atlassian.com"],
+      "links": [
+        {"kind": "trust_center", "url": "https://www.atlassian.com/trust/resources"},
+        {"kind": "security", "url": "https://www.atlassian.com/trust/security/security-practices"}
+      ]
+    },
+    "supabase": {
+      "name": "Supabase",
+      "github_orgs": ["supabase"],
+      "host_suffixes": [".supabase.com"],
+      "links": [
+        {"kind": "security", "url": "https://supabase.com/security"}
+      ]
+    },
+    "vercel": {
+      "name": "Vercel",
+      "github_orgs": ["vercel"],
+      "host_suffixes": [],
+      "links": [
+        {"kind": "trust_center", "url": "https://security.vercel.com/"},
+        {"kind": "security", "url": "https://vercel.com/security"}
+      ]
+    }
+  }
+}

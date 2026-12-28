@@ -51,7 +51,8 @@ def test_checked_in_switch_is_off_and_the_table_is_what_was_verified(monkeypatch
 def test_off_changes_nothing(off):
     assert ST.published_tier(URL, "postmark-mcp", {"overall_risk": "HIGH"}) == "HIGH"
     assert T.trust_gate(URL, "postmark-mcp", {"overall_risk": "HIGH"})["report"] is None
-    assert T.reported_server_ids() == T.REPORTED_SERVER_IDS
+    import decided_rating_changes as DRC
+    assert T.reported_server_ids() == T.REPORTED_SERVER_IDS | DRC.server_ids()
 
 
 @pytest.mark.parametrize("label", ST.TIERS)

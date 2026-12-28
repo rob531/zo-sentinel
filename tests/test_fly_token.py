@@ -298,3 +298,50 @@ def test_wait_for_proxy_waits_for_postgres_not_the_port(tmp_path):
             wait_for_proxy(P(), dp, tmp_path / "e.err", timeout_s=1, poll_s=0.2)
     finally:
         dead.close()
+
+
+# --------------------------------------------------------------------------
+# r12-21 (2026-12-28): a half-dead moment must not leave one more proxy behind
+# --------------------------------------------------------------------------
+def test_live_follow_port_finds_only_a_postgres_answer():
+    live, lp = _serve(b"S")
+    dead, dp = _serve(None)
+    try:
+        assert _FT.live_follow_port(lp - 1, tries=1) == lp
+        assert _FT.live_follow_port(dp - 1, tries=1) is None     # listens, PostgreSQL silent
+    finally:
+        live.close()
+        dead.close()
+
+
+def test_a_half_dead_proxy_with_a_live_follow_is_reused_not_respawned(monkeypatch, tmp_path):
+    dead, dp = _serve(None)
+    live, lp = _serve(b"N")
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: pytest.fail("spawned over a live follow"))
+    monkeypatch.setattr(_FT, "live_follow_port", lambda after, host="127.0.0.1", tries=20: lp)
+    logs = []
+    try:
+        assert _FT.ensure_live_proxy(dp, "app", tmp_path / "e.err", log=logs.append) == (lp, None)
+        assert any("reusing the live proxy" in m for m in logs)
+        assert port_open(dp)                                     # the old one was not touched
+    finally:
+        dead.close()
+        live.close()
+
+
+def test_one_slow_probe_is_rechecked_before_declaring_half_dead(monkeypatch, tmp_path):
+    live, lp = _serve(b"S")
+    calls = []
+    real = _FT.pg_alive
+
+    def flaky(port, host="127.0.0.1", timeout=3):
+        calls.append(timeout)
+        return False if len(calls) == 1 else real(port, host=host, timeout=timeout)
+
+    monkeypatch.setattr(_FT, "pg_alive", flaky)
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: pytest.fail("spawned on one slow probe"))
+    try:
+        assert _FT.ensure_live_proxy(lp, "app", tmp_path / "e.err") == (lp, None)
+        assert calls[1] == _FT._RECHECK_TIMEOUT_S
+    finally:
+        live.close()

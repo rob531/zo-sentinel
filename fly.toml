@@ -32,6 +32,10 @@ primary_region = "ewr" # Or your preferred region
   # Rating changes decided by the rating-change gate are published (decided_rating_changes.py).
   # Robin's standing yes 2026-12-24. Undo: remove this line and set tools/rescore/rating_change_gate.txt to 0.
   RATING_CHANGE_GATE = "1"
+  # The gate's raises below Critical, and lowerings, are shown too (DECIDED_TIERS), with the wording
+  # agreed with Argon. Robin's yes 2026-12-28. Undo: remove this line and set
+  # tools/rescore/rating_change_gate_tiers.txt to 0, then one full backfill.
+  RATING_CHANGE_GATE_TIERS = "1"
   # Versions table on listing pages, GET /versions/{id} and the `version` argument of the lookup
   # tool (version_ratings.py). ON: Robin chose "Yes, switch it on" on the decision card,
   # 2026-12-25. Off again: set this to "0" and remove the `version` property from get_assessment

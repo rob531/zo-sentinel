@@ -164,19 +164,22 @@ def tiers(monkeypatch):
     return t
 
 
-def test_other_tiers_are_held_while_their_switch_is_off(monkeypatch):
-    """Decided rows below Critical may be in the table; with their own switch off none of them
-    reaches a tier or the list of listings the hourly sync revisits."""
+def test_other_tiers_show_only_with_their_own_switch(monkeypatch):
+    """Decided rows below Critical are on since 2026-12-28 (file and Fly). With the switch set off
+    none of them reaches a tier or the list of listings the hourly sync revisits."""
     monkeypatch.delenv(D.ENV_TIERS, raising=False)
-    assert D._switch(D.ENV_TIERS, D.TIERS_SWITCH_FILE) is False
+    assert D._switch(D.ENV_TIERS, D.TIERS_SWITCH_FILE) is True
+    assert 'RATING_CHANGE_GATE_TIERS = "1"' in (ROOT / "fly.toml").read_text()
+    repo, row = next(iter(D.DECIDED_TIERS.items()))
+    assert D.tier_for(repo, row["old_tier"])["tier"] == row["tier"] and row["server_id"] in D.server_ids()
+    monkeypatch.setenv(D.ENV_TIERS, "0")
     for repo, row in D.DECIDED_TIERS.items():
         assert D.tier_for(repo, row["old_tier"]) is None
         assert row["server_id"] not in D.server_ids()
-    assert "RATING_CHANGE_GATE_TIERS" not in (ROOT / "fly.toml").read_text()
 
 
 def test_a_decided_lowering_changes_nothing_until_its_own_switch(tiers, monkeypatch):
-    monkeypatch.delenv(D.ENV_TIERS, raising=False)
+    monkeypatch.setenv(D.ENV_TIERS, "0")
     g = T.trust_gate(LURL, "catalogue", {"overall_risk": "HIGH"})
     assert g["published_overall_risk"] == "HIGH" and g["report"] is None
     assert "aaaabbbbccccdddd" not in T.reported_server_ids()
@@ -191,8 +194,17 @@ def test_on_a_lowering_shows_with_its_own_wording_and_only_against_the_tier_it_w
     assert g["published_overall_risk"] == "MEDIUM" and g["report"]["kind"] == "decided_tier" and not g["capped"]
     view = {"report": g["report"], "model_tier": "HIGH", "tier": "MEDIUM"}
     note = P.report_note(view)
-    assert P.tier_phrase(view) == "Rated from our review of its code"
-    assert "two independent readers" in note and note.endswith("A lower rating is not a finding that it is safe to use.")
+    assert P.tier_phrase(view) == "Rated from an AI check of its code"
+    assert note.startswith("Two AI models from different vendors, neither seeing the other's verdict, read the linked")
+    assert "A lower rating does not mean the code is free of risk." in note
+    assert "until re-checked after a code or model change" in note and note.endswith("estimated High from the listing alone.")
+    assert g["display"] if "display" in g else True
+    up = dict(g["report"], direction="raise", tier="HIGH", old_tier="MEDIUM")
+    raised = P.report_note({"report": up, "model_tier": "MEDIUM", "tier": "HIGH"})
+    assert raised.startswith("Two different AI models, the second without seeing the first's verdict, read the linked")
+    assert "High means the code can do consequential things as written, not that anyone did something wrong." in raised
+    for text in (note, raised):                     # the reading is described, never the maintainer
+        assert not any(w in text.lower() for w in ("our review", "independent readers", "by design", "malicious", "compromised"))
     assert "aaaabbbbccccdddd" in T.reported_server_ids()
     assert B.plan_row(*row(url=LURL, name="catalogue", overall="HIGH", current="HIGH"))[1] == ("s1", "HIGH", "MEDIUM")
     for other in ("CRITICAL", "MEDIUM", "LOW"):     # the model moved: the decision no longer applies

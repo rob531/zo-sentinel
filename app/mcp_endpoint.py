@@ -4,7 +4,7 @@ Streamable-HTTP MCP, stateless, JSON responses only (no SSE, no sessions), so it
 needs no new dependency. One POST /mcp carries one JSON-RPC message.
 
 Tools
-  search_servers(query, limit)  find agent protocol servers by name or exact URL
+  search_servers(query, limit)  find agent protocol servers by name, domain or URL
   get_assessment(server_id)     the published assessment, same rules as /s/{id}
 
 Every tool result carries the heuristics disclaimer (Robin, 2026-12-05) and a link
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -39,13 +40,14 @@ TOOLS = [
         "name": "search_servers",
         "title": "Search assessed servers",
         "description": ("Find agent protocol servers (MCP, A2A, x402 and more) that AssayMark has "
-                        "assessed, by name fragment or exact repository/package URL. Returns ids to "
+                        "assessed, by name fragment, domain, or repository/package/endpoint URL. Returns ids to "
                         "pass to get_assessment."),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 2, "maxLength": 200,
-                          "description": "Name fragment (e.g. 'filesystem') or an exact URL."},
+                          "description": ("Name fragment (e.g. 'filesystem'), a domain (e.g. 'example.com', "
+                                          "which also finds its subdomains), or a URL.")},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
             },
             "required": ["query"],
@@ -244,15 +246,60 @@ def _scored_candidates(like: str, limit: int) -> list:
         return []
 
 
+# 2026-12-28: "trellis.law" found nothing although a listing is served from
+# https://mcp.trellis.law/..., because only the whole URL or the name was compared. A query
+# shaped like a domain or URL now also matches listings on that host or a subdomain of it.
+# The host match has no index, so it reads the table (~0.6 s warm). It runs only for queries
+# of that shape, inside the same search slot and result cache, under its own short timeout,
+# and a timeout only means the name results are returned alone.
+_URL_QUERY = re.compile(r"(?:https?://)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9])(:\d+)?(/\S*)?", re.I)
+
+
+def url_query(q: str) -> Optional[tuple]:
+    """(host, port + path without a trailing slash or .git) when q is a domain or URL, else None."""
+    m = _URL_QUERY.fullmatch(q.strip())
+    if m is None:
+        return None
+    path = (m.group(2) or "") + (m.group(3) or "").rstrip("/")
+    return m.group(1).lower(), path[:-4] if path.endswith(".git") else path
+
+
+def _url_candidates(q: str, limit: int) -> list:
+    """Listings at the address in q: the exact address first (indexed), then its host."""
+    from sqlalchemy import bindparam, text
+    parts = url_query(q)
+    if parts is None:
+        return []
+    host, path = parts
+    cols = "SELECT server_id, name, registry_source, url, risk_tier FROM mcp_server_registry "
+    same = [f"{scheme}://{www}{host}{path}{end}" for scheme in ("https", "http")
+            for www in ("", "www.") for end in ("", "/")]
+    try:
+        with P._session() as db:
+            P._arm_timeout(db, 2500)
+            rows = [tuple(r) for r in db.execute(
+                text(cols + "WHERE url IN :same LIMIT :n").bindparams(bindparam("same", expanding=True)),
+                {"same": same, "n": limit}).all()]
+            if rows and path:
+                return rows
+            pattern = r"^https?://([^/?#]*\.)?" + re.escape(host + path) + (r"([/?#]|$)" if path else r"([:/?#]|$)")
+            return rows + [tuple(r) for r in db.execute(
+                text(cols + "WHERE url ~* :p LIMIT :n"), {"p": pattern, "n": limit}).all()]
+    except Exception:  # noqa: BLE001 -- timeout or DB hiccup: the name results stand alone
+        log.info("search by address fell back", exc_info=True)
+        return []
+
+
 def _has_tier(risk_tier) -> bool:
     return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unrated", "unknown", "")
 
 
-def rank_search_rows(cands, q: str) -> list:
+def rank_search_rows(cands, q: str, at_address=frozenset()) -> list:
     """(server_id, name, source, url, risk_tier) rows -> (server_id, name, source, url),
-    exact-URL match first, then assessed, keeping scan order within each group."""
+    exact-URL match first, then listings at the searched address, then assessed, keeping
+    scan order within each group."""
     ranked = sorted(enumerate(cands),
-                    key=lambda ir: (ir[1][3] != q, not _has_tier(ir[1][4]), ir[0]))
+                    key=lambda ir: (ir[1][3] != q, ir[1][0] not in at_address, not _has_tier(ir[1][4]), ir[0]))
     out, seen = [], set()
     for _, r in ranked:
         if r[0] not in seen:
@@ -341,16 +388,18 @@ def call_tool(name: str, args: dict) -> dict:
                 return _tool_text("Search is busy; please retry in a few seconds.", is_error=True)
             try:
                 like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                at_url = _url_candidates(q, SEARCH_CANDIDATES)
                 scored = _scored_candidates(like, limit)
                 with P._session() as db:
                     P._arm_timeout(db, 3000)
-                    cands = scored + [tuple(r) for r in db.execute(text(
+                    cands = at_url + scored + [tuple(r) for r in db.execute(text(
                         "SELECT server_id, name, registry_source, url, risk_tier "
                         "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
                         {"u": q, "l": like, "n": SEARCH_CANDIDATES}).all()]
                     cands = collapse_to_identity(db, cands, q)
-                rows = rank_search_rows(cands, q)[:limit]
+                # collapse_to_identity returns one row per candidate, in order.
+                rows = rank_search_rows(cands, q, {c[0] for c in cands[:len(at_url)]})[:limit]
             finally:
                 _SEARCH_SLOTS.release()
             _SEARCH_CACHE.put(key, rows)

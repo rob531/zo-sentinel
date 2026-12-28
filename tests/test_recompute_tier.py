@@ -99,6 +99,7 @@ def test_parity_with_the_apps_unrated_line(monkeypatch):
     monkeypatch.setattr(RV, "evidence_for", lambda db, reg, labels: R.assess(
         labels, "Reads notes.", "x", state["kind"], state["own"], []))
     monkeypatch.setattr(RV, "confirmed_fault", lambda db, sid: state["fault"])
+    monkeypatch.setattr(RV, "known_record", lambda db, sid, *listing: False)
     thin = dict(auth_strength="UNKNOWN", capability_breadth="NARROW", exploit_surface="LIMITED")
     full = dict(thin, data_sensitivity="INTERNAL", network_egress="EXTERNAL")
     n = 0

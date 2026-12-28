@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 
 import rating_evidence as R
-from trust_gating_override import reported, trust_gate
+from trust_gating_override import is_masquerade, reported, trust_gate
 
 from . import axis_evidence as AE
 
@@ -49,6 +49,46 @@ def confirmed_fault(db, server_id: str) -> bool:
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)
         return False
+
+
+def threat_host(url) -> Optional[str]:
+    """The listing's host as threat_intel_refs keys it (otx_threat_refs.hosting_domains)."""
+    import re
+    h = re.sub(r"^https?://(www\.)?", "", (url or "").lower()).split("/")[0].split(":")[0]
+    return h if re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", h) else None
+
+
+def known_record(db, server_id: str, url=None, name=None) -> bool:
+    """Something on file for this server that keeps its rating showing (switch rule S1), looked for on
+    EVERY listing of the server, because they all show one rating: a linked advisory of any severity,
+    a threat reference to a listing's host, or a listing that never_withheld() names.
+    Reads False on any error."""
+    from sqlalchemy import select
+
+    from .identity import identity_ids
+    from .models import McpServerRegistry as Reg, ThreatIntelRef, VulnLink
+    ids = identity_ids(db, server_id)
+    try:
+        with db.begin_nested():
+            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:
+                return True
+            listings = [(url, name)] + [tuple(r) for r in db.execute(
+                select(Reg.url, Reg.name).where(Reg.server_id.in_(ids))).all()]
+            if any(never_withheld(u, n) for u, n in listings):
+                return True
+            hosts = sorted({h for h in (threat_host(u) for u, _ in listings) if h})
+            return bool(hosts) and db.execute(select(ThreatIntelRef.id).where(
+                ThreatIntelRef.indicator_type == "domain",
+                ThreatIntelRef.indicator_value.in_(hosts)).limit(1)).first() is not None
+    except Exception:  # noqa: BLE001
+        log.warning("record lookup failed for %s", server_id, exc_info=True)
+        return False
+
+
+def never_withheld(url, name) -> bool:
+    """Decided without the database: a report, version floor or judge decision sets this listing's
+    tier, or its address imitates a known brand. Its rating is never withheld (switch rule S1)."""
+    return reported(url) is not None or is_masquerade(url, name)
 
 
 def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
@@ -185,8 +225,9 @@ def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None
     ev = evidence_for(db, reg, labels)
-    ev["unrated"] = (ev["too_thin"] and reported(reg.url) is None
-                     and not confirmed_fault(db, reg.server_id))
+    ev["unrated"] = (ev["too_thin"] and not never_withheld(reg.url, reg.name)
+                     and not confirmed_fault(db, reg.server_id)
+                     and not known_record(db, reg.server_id, reg.url, reg.name))
     return (R.UNRATED if ev["unrated"] else tier), ev
 
 

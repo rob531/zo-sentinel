@@ -1,0 +1,31 @@
+# Unrated: which listings always keep their rating
+
+Written 2026-12-28. Adds to `RATING_EVIDENCE_20261222.md`; steps 1 to 4 of that rule are unchanged.
+The switch is still off.
+
+## Why
+A switch that changes many shown ratings at once is now decided by the rating judge (switch rule S1).
+S1 does not let a switch move a listing to Unrated when something specific is known about it, because
+"we could not check enough" would then hide what we do know.
+
+## Rule 5, replaced
+A server keeps its rating, however few axes could be checked, when any listing of that server:
+- is named in a public report, a version floor or a judge decision;
+- is flagged as a possible impersonation of a known brand;
+- has a linked advisory of any severity (before: only an exact match to a critical one);
+- has a threat reference to its host.
+
+All listings of one server show one rating, so these are looked for on every listing of the server.
+
+## Where
+`app/rating_view.py` (`never_withheld`, `known_record`), the registry sync
+(`tools/rescore/apply_risk_tier_backfill.py`, `on_file`) and the offline recompute
+(`tools/recompute_tier.py`, fact `advisory_or_threat_record`).
+
+## Dry run for the judge
+`tools/evidence/unrated_switch_dry_run.py` reads the live register, read-only, and writes the packet
+and the list of every listing whose shown rating would change. It works out the protected flags a
+second time on its own; a correct run finds none.
+
+## Limit
+A new threat reference reaches the stored tier at the next full pass, not the hourly one.

@@ -237,3 +237,7 @@ Routes: /s/{id}, /evidence/{id}
 ## 2026-12-27T00:10:59.907406+00:00
 Reported repos: added 0xwilliamortiz/openclaude-improved (AIR Security TrojanPony 2026-11-26, StepSecurity 2026-12-02), decided by the rating judge (zo-fleet-tools RC-20261227-fc92386573). New optional 'says'/'basis' keys in a report entry let the page say what a report states when it does not print the repository path. Closure grade C2 until merged, deployed and checked live.
 Routes: served tier, /s/<id>, get_assessment
+
+## 2026-12-28T17:20Z
+Unrated (still off): a server with a report, version floor, judge decision, impersonation flag, any linked advisory or a threat reference on any of its listings always keeps its rating, as the rating judge's switch rule requires. Added the read-only dry-run tool that lists every listing the switch would change.
+Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)

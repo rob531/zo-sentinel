@@ -47,24 +47,33 @@ def table(rows, live=True):
 
 @pytest.fixture
 def loaded(monkeypatch):
-    decided, head, skipped = I.build(table([table_row()]))
-    assert not skipped
+    decided, tiers, head, skipped = I.build(table([table_row()]))
+    assert not skipped and not tiers
     monkeypatch.setattr(D, "DECIDED", decided)
     return decided
 
 
-def test_ships_empty_and_off():
-    assert D.DECIDED == {} and D.LEDGER_HEAD is None
-    assert D.enabled() is False and D.server_ids() == frozenset()
+def test_every_shipped_entry_is_a_gate_decision_in_the_refresh_tools_shape():
+    assert D.LEDGER_HEAD is None or len(D.LEDGER_HEAD) == 64
+    for repo, e in D.DECIDED.items():
+        assert repo == repo.lower() and repo.count("/") == 1
+        assert I._DECISION.match(e["decision_id"]) and I._SHA.match(e["pinned"]) and I._ID.match(e["server_id"])
+        assert e["url"].lower().startswith(f"https://github.com/{repo}/blob/{e['pinned']}/")
+        assert 4 <= len(e["marker"]) <= 300 and not any(w in e["finding"].lower() for w in I.BANNED)
     assert "decided_rating_changes.py" in (ROOT / "Dockerfile").read_text()
 
 
-def test_off_nothing_changes_even_with_entries(loaded, monkeypatch):
+def test_the_checked_in_file_and_fly_agree(monkeypatch):
     monkeypatch.delenv(D.ENV_SWITCH, raising=False)
+    fly_on = 'RATING_CHANGE_GATE = "1"' in (ROOT / "fly.toml").read_text()
+    assert D.enabled() is fly_on
+
+
+def test_off_nothing_changes_even_with_entries(loaded, monkeypatch):
+    monkeypatch.setenv(D.ENV_SWITCH, "0")
+    assert D.server_ids() == frozenset()
     assert T.reported(URL) is None and SID not in T.reported_server_ids()
     assert T.trust_gate(URL, "qlik", {"overall_risk": "HIGH"})["published_overall_risk"] == "HIGH"
-    monkeypatch.setenv(D.ENV_SWITCH, "0")
-    assert T.reported(URL) is None
 
 
 def test_on_the_listing_is_critical_and_says_it_is_our_review(loaded, monkeypatch):
@@ -85,7 +94,7 @@ def test_on_the_listing_is_critical_and_says_it_is_our_review(loaded, monkeypatc
 
 
 def test_a_table_that_is_not_live_publishes_nothing():
-    decided, _, skipped = I.build(table([table_row()], live=False))
+    decided, _, _, skipped = I.build(table([table_row()], live=False))
     assert decided == {} and skipped == []
     bad = table([table_row()], live=False)
     bad["entries"] = bad["would_apply"]
@@ -94,7 +103,7 @@ def test_a_table_that_is_not_live_publishes_nothing():
 
 
 @pytest.mark.parametrize("over", [
-    {"tier": "HIGH"}, {"direction": "lower", "tier": "LOW"}, {"basis": "public_report"},
+    {"tier": "HIGH"}, {"direction": "lower"}, {"tier": "SEVERE"}, {"basis": "public_report"},
     {"locator": "npm:qlik-cloud-mcp"}, {"locator": "github:automatesh/qlik-cloud-mcp/extra"},
     {"server_id": "not hex"}, {"decision_id": "x"}, {"decided_at": None},
     {"finding": "Its install step is malicious and runs a hidden program."},
@@ -104,12 +113,12 @@ def test_a_table_that_is_not_live_publishes_nothing():
     {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT}]},
     {"evidence": []},
     {"evidence": [{"url": f"{URL}/blob/{COMMIT[:12]}/package.json", "pinned": COMMIT[:12], "marker": "-o /tmp/.sshd"}]},
-    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": " padded "}]},
+    {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "  ab  "}]},          # too short once trimmed
     {"evidence": [{"url": f"{URL}/blob/{COMMIT}/package.json", "pinned": COMMIT, "marker": "two\nlines"}]},
 ])
 def test_rows_this_site_cannot_publish_are_left_out(over):
-    decided, _, skipped = I.build(table([table_row(**over)]))
-    assert decided == {} and len(skipped) == 1
+    decided, tiers, _, skipped = I.build(table([table_row(**over)]))
+    assert decided == {} and tiers == {} and len(skipped) == 1
 
 
 def test_import_writes_the_block_and_an_empty_table_undoes_it(tmp_path, capsys):
@@ -130,3 +139,103 @@ def test_import_writes_the_block_and_an_empty_table_undoes_it(tmp_path, capsys):
     assert ns["DECIDED"] == {}
     t.write_text("{}")
     assert I.main(["--table", str(t), "--module", str(mod), "--write"]) == 3
+
+
+# ------------------------------------------------------------ lowered and non-Critical raised tiers
+def lowered(**over):
+    r = table_row(decision_id="RC-20261225-0123456789", server_id="aaaabbbbccccdddd", locator="github:someone/catalogue-reader",
+                  old_tier="HIGH", tier="MEDIUM", direction="lower", finding_class="narrow_stated_scope",
+                  finding="The server only reads one public catalogue and has no tool that writes or runs anything.",
+                  evidence=[{"url": f"https://github.com/someone/catalogue-reader/blob/{COMMIT}/server.py",
+                             "pinned": COMMIT, "marker": "@mcp.tool()"}])
+    r.update(over)
+    return r
+
+
+LURL = "https://github.com/someone/catalogue-reader"
+
+
+@pytest.fixture
+def tiers(monkeypatch):
+    _, t, _, skipped = I.build(table([lowered()]))
+    assert not skipped and t["someone/catalogue-reader"]["tier"] == "MEDIUM"
+    monkeypatch.setattr(D, "DECIDED_TIERS", t)
+    monkeypatch.setenv(D.ENV_SWITCH, "1")
+    return t
+
+
+def test_other_tiers_are_held_while_their_switch_is_off(monkeypatch):
+    """Decided rows below Critical may be in the table; with their own switch off none of them
+    reaches a tier or the list of listings the hourly sync revisits."""
+    monkeypatch.delenv(D.ENV_TIERS, raising=False)
+    assert D._switch(D.ENV_TIERS, D.TIERS_SWITCH_FILE) is False
+    for repo, row in D.DECIDED_TIERS.items():
+        assert D.tier_for(repo, row["old_tier"]) is None
+        assert row["server_id"] not in D.server_ids()
+    assert "RATING_CHANGE_GATE_TIERS" not in (ROOT / "fly.toml").read_text()
+
+
+def test_a_decided_lowering_changes_nothing_until_its_own_switch(tiers, monkeypatch):
+    monkeypatch.delenv(D.ENV_TIERS, raising=False)
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "HIGH"})
+    assert g["published_overall_risk"] == "HIGH" and g["report"] is None
+    assert "aaaabbbbccccdddd" not in T.reported_server_ids()
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    monkeypatch.setenv(D.ENV_SWITCH, "0")           # the main switch is needed too
+    assert T.trust_gate(LURL, "catalogue", {"overall_risk": "HIGH"})["published_overall_risk"] == "HIGH"
+
+
+def test_on_a_lowering_shows_with_its_own_wording_and_only_against_the_tier_it_was_decided_for(tiers, monkeypatch):
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "HIGH"})
+    assert g["published_overall_risk"] == "MEDIUM" and g["report"]["kind"] == "decided_tier" and not g["capped"]
+    view = {"report": g["report"], "model_tier": "HIGH", "tier": "MEDIUM"}
+    note = P.report_note(view)
+    assert P.tier_phrase(view) == "Rated from our review of its code"
+    assert "two independent readers" in note and note.endswith("A lower rating is not a finding that it is safe to use.")
+    assert "aaaabbbbccccdddd" in T.reported_server_ids()
+    assert B.plan_row(*row(url=LURL, name="catalogue", overall="HIGH", current="HIGH"))[1] == ("s1", "HIGH", "MEDIUM")
+    for other in ("CRITICAL", "MEDIUM", "LOW"):     # the model moved: the decision no longer applies
+        g2 = T.trust_gate(LURL, "catalogue", {"overall_risk": other})
+        assert g2["published_overall_risk"] == other and g2["report"] is None
+    assert T.trust_gate(LURL + "-x", "catalogue", {"overall_risk": "HIGH"})["report"] is None
+
+
+def test_a_lowering_never_touches_a_reported_listing_or_an_impersonation(tiers, monkeypatch):
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    named = sorted(T._MIOU_REPOS)[0]
+    monkeypatch.setattr(D, "DECIDED_TIERS", {named: dict(tiers["someone/catalogue-reader"], old_tier="HIGH", tier="LOW")})
+    g = T.trust_gate(f"https://github.com/{named}", named, {"overall_risk": "HIGH"})
+    assert g["published_overall_risk"] == "CRITICAL" and g["report"].get("kind") != "decided_tier"
+    monkeypatch.setattr(D, "DECIDED_TIERS", {"someone/stripe": dict(tiers["someone/catalogue-reader"])})
+    g = T.trust_gate("https://github.com/someone/stripe", "Stripe", {"overall_risk": "HIGH"})
+    if g["masquerade_flag"]:
+        assert g["published_overall_risk"] == "HIGH" and g["report"] is None
+
+
+def test_a_decided_raise_below_critical_shows_and_has_no_safety_sentence(tiers, monkeypatch):
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    _, t, _, _ = I.build(table([lowered(old_tier="MEDIUM", tier="HIGH", direction="raise")]))
+    monkeypatch.setattr(D, "DECIDED_TIERS", t)
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "MEDIUM"})
+    assert g["published_overall_risk"] == "HIGH" and g["report"]["direction"] == "raise"
+    assert "not a finding that it is safe" not in P.report_note({"report": g["report"], "model_tier": "MEDIUM", "tier": "HIGH"})
+    # a trusted publisher's cap is not lifted by a decided raise
+    g = T.trust_gate(LURL, "catalogue", {"overall_risk": "MEDIUM", "maintainer_trust": "ESTABLISHED"})
+    assert g["published_overall_risk"] == "MEDIUM"
+
+
+def test_two_listings_of_one_repository_share_one_row_unless_they_disagree():
+    up = dict(old_tier="MEDIUM", tier="HIGH", direction="raise")
+    _, t, _, skipped = I.build(table([lowered(**up), lowered(server_id="ffff000011112222", **up)]))
+    assert len(t) == 1 and any("second listing" in why for _, why in skipped)
+    with pytest.raises(ValueError):
+        I.build(table([lowered(**up), lowered(server_id="ffff000011112222")]))
+
+
+def test_an_indented_marker_line_is_carried_trimmed():
+    r = table_row()
+    r["evidence"][0]["marker"] = "    " + r["evidence"][0]["marker"] + "  "
+    decided, _, _, skipped = I.build(table([r]))
+    assert not skipped and len(decided) == 1
+    assert next(iter(decided.values()))["marker"] == r["evidence"][0]["marker"].strip()

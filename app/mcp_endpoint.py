@@ -124,7 +124,12 @@ def assessment_payload(view: dict) -> dict:
             axes=_axes(view),
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
             stale=P._is_stale(view["scored_at"]),
-            official_publisher_cap=view["trusted_cap"],
+            # True only for an exact organisation or own-host match, never for the model's estimate of
+            # the maintainer. label_capped says whether the label was actually lowered, and from what.
+            official_publisher_cap=bool(view["trusted_cap"] and view.get("cap_basis") == "publisher"),
+            label_capped=bool(view.get("cap_lowered")),
+            cap_basis=(view.get("cap_basis") if view.get("cap_lowered") else None),
+            cap_note=(P.cap_note(view) or None),
         )
         if view.get("publisher_links"):
             base["publisher_links"] = view["publisher_links"]

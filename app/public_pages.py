@@ -376,6 +376,12 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "evidence": (overall.p_top if overall and overall.p_top is not None else None),
         "axes": {r.axis_name: r.label for r in rows},
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
+        # What the cap rests on: an exact organisation or own-host match, or only the model's estimate
+        # of the maintainer. The page and the tool answer say which (cap_note).
+        "cap_basis": cap_basis(gate),
+        # Whether the gate actually lowered the label, and from what (cap_note says nothing otherwise).
+        "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
+        "cap_maintainer": cap_maintainer(gate),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
     # The publisher's own trust and security pages (app/publisher_links.py). Display only.
@@ -628,9 +634,8 @@ def render_page(view: dict) -> str:
         tier_html += _evidence_html(view)
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
-        if view["trusted_cap"]:
-            tier_html += ('<p class="note">Published by a recognised official publisher, so the '
-                          'overall label is capped.</p>')
+        if cap_note(view):
+            tier_html += f'<p class="note">{_esc(cap_note(view))}</p>'
         rows = []
         basis = axis_basis(view)
         for a in AXES:
@@ -757,6 +762,52 @@ c.addEventListener('change',function(){{b.disabled=!c.checked;}});
 b.addEventListener('click',function(){{document.cookie='consent_ack=1;path=/;max-age=2592000;samesite=lax';fb('notice_ack');a.style.display='none';}});
 }})();
 </script></body></html>"""
+
+
+# Wording agreed with the rating judge thread and Argon, CAP-VS-CODE-20261228-R1 to -R3.
+CAP_NOTE_PUBLISHER = ("Published by a recognised official publisher, so the label is shown no higher than "
+                      "Medium instead of {raw_tier}.")
+CAP_NOTE_MODEL = ("From the listing text, our model read this maintainer as {maintainer}, so the label is shown "
+                  "no higher than Medium instead of {raw_tier}. We have not confirmed who publishes it.")
+CAP_NOTE_OUTRANKED = ("From the listing text, our model read this maintainer as {maintainer}; that unconfirmed "
+                      "estimate does not lower a rating from an AI check of the code.")
+_ABOVE_CAP = ("HIGH", "CRITICAL")
+
+
+def cap_basis(gate) -> Optional[str]:
+    """'publisher' for an exact organisation or own-host match, 'model_estimate' for the model's
+    maintainer label alone, None when the gate found no basis."""
+    basis = str((gate or {}).get("trust_basis") or "")
+    if basis.startswith("verified_publisher:"):
+        return "publisher"
+    return "model_estimate" if basis else None
+
+
+def cap_maintainer(gate) -> Optional[str]:
+    """The model's maintainer label behind a model-estimate cap: 'established' or 'verified'."""
+    basis = str((gate or {}).get("trust_basis") or "")
+    return basis.rsplit("_", 1)[-1] if basis.startswith("model_maintainer_") else None
+
+
+def cap_note(view: dict) -> str:
+    """The cap sentence for a page, or '' when there is nothing to say.
+
+    A sentence shows only when the label was actually lowered: a listing the model already put at
+    Medium or below would otherwise look marked down. Only an exact organisation or own-host match
+    is called a recognised publisher. When a judge decision stands above a model-estimate limit, one
+    sentence says the estimate did not lower it."""
+    basis, maint = view.get("cap_basis"), view.get("cap_maintainer") or "established"
+    raw = str(view.get("cap_raw_tier") or "").capitalize()
+    if view.get("cap_lowered") and raw:
+        if basis == "publisher":
+            return CAP_NOTE_PUBLISHER.format(raw_tier=raw)
+        if basis == "model_estimate":
+            return CAP_NOTE_MODEL.format(maintainer=maint, raw_tier=raw)
+        return ""
+    if (basis == "model_estimate" and (view.get("report") or {}).get("kind") == "decided_tier"
+            and view.get("tier") in _ABOVE_CAP):
+        return CAP_NOTE_OUTRANKED.format(maintainer=maint)
+    return ""
 
 
 def _publisher_links_html(view: dict) -> str:

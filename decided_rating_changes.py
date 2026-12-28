@@ -3277,6 +3277,16 @@ def review_for(repo: Optional[str]) -> Optional[dict]:
             "finding": entry["finding"], "decision_id": entry["decision_id"], "pinned": entry["pinned"]}
 
 
+def decision_for(repo: Optional[str]) -> Optional[str]:
+    """The id of the gate's decision about this exact owner/repo (lowercase), a review or a decided
+    tier, or None. It does not look at the switches: whether the decision is published yet or not,
+    the gate has ruled on this listing, and a bulk rule must not move it (switch rule S1)."""
+    if not isinstance(repo, str):
+        return None
+    entry = DECIDED.get(repo) or DECIDED_TIERS.get(repo)
+    return entry["decision_id"] if entry else None
+
+
 def server_ids() -> frozenset:
     """Listings the registry sync must revisit although they get no new score. Empty while off."""
     if not enabled():

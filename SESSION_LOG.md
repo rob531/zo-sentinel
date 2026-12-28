@@ -241,3 +241,7 @@ Routes: served tier, /s/<id>, get_assessment
 ## 2026-12-28T17:20Z
 Unrated (still off): a server with a report, version floor, judge decision, impersonation flag, any linked advisory or a threat reference on any of its listings always keeps its rating, as the rating judge's switch rule requires. Added the read-only dry-run tool that lists every listing the switch would change.
 Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)
+
+## 2026-12-28T18:25Z
+Unrated (still off): only a Low or Medium rating can be shown as Unrated, so a High or Critical warning is never removed for lack of evidence; a listing the rating judge has ruled on keeps its rating even while that ruling is unpublished. The dry run exits 2 if either is broken.
+Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)

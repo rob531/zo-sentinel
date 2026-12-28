@@ -785,6 +785,20 @@ def _arm_timeout(db, ms: int) -> None:
         db.execute(text(f"SELECT set_config('statement_timeout', '{int(ms)}', true)"))
 
 
+def _pool_safe_info(db, server_id: str) -> tuple:
+    """identity.canonical_info, except that a held-back (agent-payments) pool alias whose canonical is
+    not in the pool answers as itself: app.rating_view.pool_safe_canonical, the rule /api/verdict and
+    /servers/{id}/verdict already apply (#19496). With plain canonical_of, the page redirect, badge,
+    evidence and versions served the canonical's tier for a listing the pool hides (r11-342: 61 such
+    aliases on prod, MCP get_assessment showed a tier for 61/61, 46 HIGH/CRITICAL)."""
+    from .identity import canonical_info
+    from .rating_view import pool_safe_canonical
+    canon, settled = canonical_info(db, server_id)
+    if canon != server_id and pool_safe_canonical(db, server_id) == server_id:
+        return server_id, False
+    return canon, settled
+
+
 @router.get("/s/{server_id:path}", response_class=HTMLResponse, include_in_schema=False)
 def server_page(server_id: str, request: Request):
     if (r := _limited(request)) is not None:
@@ -797,10 +811,10 @@ def server_page(server_id: str, request: Request):
         return HTMLResponse(render_not_found(server_id), status_code=404)
     from fastapi.responses import RedirectResponse
 
-    from .identity import also_listed, canonical_info
+    from .identity import also_listed
     with _session() as db:
         _arm_timeout(db, 4000)
-        canon, settled = canonical_info(db, server_id)
+        canon, settled = _pool_safe_info(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
             # One server, one page: every other listing of it points here.
             # Same-origin by construction: a fixed "/s/" prefix and the id fully
@@ -815,7 +829,7 @@ def server_page(server_id: str, request: Request):
         if view is not None:
             view["also_listed"] = also_listed(db, server_id)
         else:
-            hop = _slashless_target(db, server_id, canonical_info)
+            hop = _slashless_target(db, server_id, _pool_safe_info)
             if hop is not None:
                 from urllib.parse import quote
                 target, settled = hop
@@ -844,10 +858,9 @@ def evidence_download(server_id: str, request: Request):
     headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
     if not _SAFE_ID.match(server_id):
         return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
-    from .identity import canonical_info
     with _session() as db:
         _arm_timeout(db, 4000)
-        canon, _settled = canonical_info(db, server_id)
+        canon, _settled = _pool_safe_info(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
             server_id = canon                      # one server, one record: same as the page
         view = load_public_view(db, server_id)
@@ -870,10 +883,9 @@ def versions_download(server_id: str, request: Request, version: Optional[str] =
     headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
     if not _SAFE_ID.match(server_id):
         return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
-    from .identity import canonical_info
     with _session() as db:
         _arm_timeout(db, 4000)
-        canon, _settled = canonical_info(db, server_id)
+        canon, _settled = _pool_safe_info(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
             server_id = canon
         view = load_public_view(db, server_id)
@@ -922,10 +934,9 @@ def badge(server_id: str, request: Request):
     view = None
     if _SAFE_ID.match(sid):
         try:
-            from .identity import canonical_of
             with _session() as db:
                 _arm_timeout(db, 3000)
-                view = load_public_view(db, canonical_of(db, sid))
+                view = load_public_view(db, _pool_safe_info(db, sid)[0])
         except Exception:  # noqa: BLE001 -- a badge must always render
             log.debug("badge lookup failed", exc_info=True)
     # noindex keeps badge files out of search results; it does not stop a page showing one.

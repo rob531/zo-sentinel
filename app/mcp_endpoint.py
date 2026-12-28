@@ -290,10 +290,10 @@ def call_tool(name: str, args: dict) -> dict:
         sid = str(args.get("server_id", "")).strip()
         if not P._SAFE_ID.match(sid):
             return _tool_text("server_id is not valid.", is_error=True)
-        from .identity import canonical_of
         with P._session() as db:
             P._arm_timeout(db, 4000)
-            canon = canonical_of(db, sid)
+            # A hidden pool alias of a non-pool canonical answers as itself (withheld), like /api/verdict.
+            canon = P._pool_safe_info(db, sid)[0]
             view = P.load_public_view(db, canon)
         if view is None:
             return _tool_text(f"No server with id {sid}. Use search_servers first.", is_error=True)

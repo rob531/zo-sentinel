@@ -227,9 +227,12 @@ def test_public_surfaces_resolve_through_identity():
     me = (ROOT / "app" / "mcp_endpoint.py").read_text()
     mn = (ROOT / "app" / "main.py").read_text()
     ds = (ROOT / "dashboard_summary_api.py").read_text()
-    assert "canonical_info(" in pp and "canonical_of(" in pp, "server page + badge must resolve"
+    # r11-342: page/badge/evidence/versions resolve through _pool_safe_info (canonical_info + the
+    # /api/verdict pool-safe rule), so a hidden pool alias never borrows its canonical's tier.
+    assert "canonical_info(" in pp and "pool_safe_canonical(" in pp, "server page + badge must resolve"
+    assert pp.count("_pool_safe_info(") >= 5, "every public per-server surface must use the pool-safe resolver"
     assert 'not_alias_sql("r.server_id")' in pp, "sitemap must exclude alias listings"
-    assert "canonical_of(" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
+    assert "_pool_safe_info(db, sid)" in me and "collapse_to_identity(db, cands" in me, "/mcp must resolve"
     assert "alias_tier_counts(" in mn, "landing scored count must be per server"
     assert "alias_tier_source_counts(" in ds, "dashboard counts + source list must be per server, one snapshot"
     # counts must stay off the request path (v177: an anti-join on every page load)

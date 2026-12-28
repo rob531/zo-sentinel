@@ -129,3 +129,44 @@ def test_tool_answer_carries_the_basis():
     assert p["official_publisher_cap"] is True and p["cap_basis"] == "publisher"
     p = M.assessment_payload(dict(view, cap_basis="publisher", cap_lowered=False))
     assert p["official_publisher_cap"] is True and not p["label_capped"] and p["cap_note"] is None
+
+
+def test_dead_link_check_sorts_answers():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "publisher_links_check", Path(__file__).resolve().parent.parent / "tools" / "publisher_links_check.py")
+    C = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(C)
+    assert C.classify(200, "") == "ok"
+    assert C.classify(404, "") == "dead" and C.classify(410, "") == "dead"
+    assert C.classify(None, "no_such_host") == "dead"
+    for status, detail in ((403, ""), (401, ""), (429, ""), (503, ""), (None, "TimeoutError")):
+        assert C.classify(status, detail) == "unknown"
+    data = {"publishers": {"a": {"links": [{"kind": "security", "url": "https://a.example/ok"},
+                                           {"kind": "report", "url": "https://a.example/gone"},
+                                           {"kind": "trust_center", "url": "http://a.example/plain"}]},
+                           "b": {"links": [{"kind": "trust_center", "url": "https://b.example/wall"}]}}}
+    calls = []
+
+    def fake(url):
+        calls.append(url)
+        return {"https://a.example/ok": (200, ""), "https://a.example/gone": (404, "Not Found")}.get(url, (403, ""))
+
+    rows = C.check(data, fetcher=fake, pause=0, workers=1)
+    assert [r["result"] for r in rows] == ["ok", "dead", "unknown"]       # the http link is never read
+    assert calls.count("https://a.example/ok") == 1 and calls.count("https://a.example/gone") == 2
+    text = C.summary(rows)
+    assert "Loaded 1, gone 1, could not be read 1" in text and "https://a.example/gone (404)" in text
+    # every link in the real file is one the check will read
+    real = json.loads(L.DATA.read_text(encoding="utf-8"))
+    assert len(C.links(real)) == sum(len(p["links"]) for p in real["publishers"].values())
+
+
+def test_every_recognised_publisher_but_the_protocol_org_has_a_record():
+    pubs = json.loads(L.DATA.read_text(encoding="utf-8"))["publishers"]
+    orgs = {o for p in pubs.values() for o in p["github_orgs"]}
+    hosts = {h for p in pubs.values() for h in p["host_suffixes"]}
+    # modelcontextprotocol is a standards organisation with no trust center of its own
+    assert G.VERIFIED_GITHUB_ORGS - orgs == {"modelcontextprotocol"}
+    assert set(G.VERIFIED_HOST_SUFFIXES) == hosts

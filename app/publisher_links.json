@@ -4,77 +4,738 @@
   "publishers": {
     "microsoft": {
       "name": "Microsoft",
-      "github_orgs": ["microsoft", "azure", "azure-samples", "mssql", "dotnet"],
-      "host_suffixes": [".microsoft.com", ".azure.com", ".azure.net"],
+      "github_orgs": [
+        "microsoft",
+        "azure",
+        "azure-samples",
+        "mssql",
+        "dotnet"
+      ],
+      "host_suffixes": [
+        ".microsoft.com",
+        ".azure.com",
+        ".azure.net"
+      ],
       "links": [
-        {"kind": "report", "url": "https://www.microsoft.com/en-us/msrc"}
+        {
+          "kind": "report",
+          "url": "https://www.microsoft.com/en-us/msrc"
+        }
       ]
     },
     "google": {
       "name": "Google",
-      "github_orgs": ["google", "googleapis", "googlecloudplatform", "google-gemini", "google-ai-edge"],
-      "host_suffixes": [".googleapis.com", ".cloud.google.com"],
+      "github_orgs": [
+        "google",
+        "googleapis",
+        "googlecloudplatform",
+        "google-gemini",
+        "google-ai-edge"
+      ],
+      "host_suffixes": [
+        ".googleapis.com",
+        ".cloud.google.com"
+      ],
       "links": [
-        {"kind": "trust_center", "url": "https://cloud.google.com/trust-center"}
+        {
+          "kind": "trust_center",
+          "url": "https://cloud.google.com/trust-center"
+        }
       ]
     },
     "aws": {
       "name": "Amazon Web Services",
-      "github_orgs": ["aws", "awslabs", "amazon-web-services", "aws-samples"],
+      "github_orgs": [
+        "aws",
+        "awslabs",
+        "amazon-web-services",
+        "aws-samples"
+      ],
       "host_suffixes": [],
       "links": [
-        {"kind": "trust_center", "url": "https://aws.amazon.com/trust-center/"},
-        {"kind": "report", "url": "https://aws.amazon.com/security/vulnerability-reporting/"}
+        {
+          "kind": "trust_center",
+          "url": "https://aws.amazon.com/trust-center/"
+        },
+        {
+          "kind": "report",
+          "url": "https://aws.amazon.com/security/vulnerability-reporting/"
+        }
       ]
     },
     "cloudflare": {
       "name": "Cloudflare",
-      "github_orgs": ["cloudflare"],
-      "host_suffixes": [".cloudflare.com"],
+      "github_orgs": [
+        "cloudflare"
+      ],
+      "host_suffixes": [
+        ".cloudflare.com"
+      ],
       "links": [
-        {"kind": "trust_center", "url": "https://www.cloudflare.com/trust-hub/compliance-resources"}
+        {
+          "kind": "trust_center",
+          "url": "https://www.cloudflare.com/trust-hub/compliance-resources"
+        }
       ]
     },
     "stripe": {
       "name": "Stripe",
-      "github_orgs": ["stripe"],
-      "host_suffixes": [".stripe.com"],
+      "github_orgs": [
+        "stripe"
+      ],
+      "host_suffixes": [
+        ".stripe.com"
+      ],
       "links": [
-        {"kind": "security", "url": "https://docs.stripe.com/security"}
+        {
+          "kind": "security",
+          "url": "https://docs.stripe.com/security"
+        }
       ]
     },
     "openai": {
       "name": "OpenAI",
-      "github_orgs": ["openai"],
-      "host_suffixes": [".openai.com"],
+      "github_orgs": [
+        "openai"
+      ],
+      "host_suffixes": [
+        ".openai.com"
+      ],
       "links": [
-        {"kind": "trust_center", "url": "https://trust.openai.com/"}
+        {
+          "kind": "trust_center",
+          "url": "https://trust.openai.com/"
+        }
       ]
     },
     "atlassian": {
       "name": "Atlassian",
-      "github_orgs": ["atlassian"],
-      "host_suffixes": [".atlassian.com"],
+      "github_orgs": [
+        "atlassian"
+      ],
+      "host_suffixes": [
+        ".atlassian.com"
+      ],
       "links": [
-        {"kind": "trust_center", "url": "https://www.atlassian.com/trust/resources"},
-        {"kind": "security", "url": "https://www.atlassian.com/trust/security/security-practices"}
+        {
+          "kind": "trust_center",
+          "url": "https://www.atlassian.com/trust/resources"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.atlassian.com/trust/security/security-practices"
+        }
       ]
     },
     "supabase": {
       "name": "Supabase",
-      "github_orgs": ["supabase"],
-      "host_suffixes": [".supabase.com"],
+      "github_orgs": [
+        "supabase"
+      ],
+      "host_suffixes": [
+        ".supabase.com"
+      ],
       "links": [
-        {"kind": "security", "url": "https://supabase.com/security"}
+        {
+          "kind": "security",
+          "url": "https://supabase.com/security"
+        }
       ]
     },
     "vercel": {
       "name": "Vercel",
-      "github_orgs": ["vercel"],
+      "github_orgs": [
+        "vercel"
+      ],
       "host_suffixes": [],
       "links": [
-        {"kind": "trust_center", "url": "https://security.vercel.com/"},
-        {"kind": "security", "url": "https://vercel.com/security"}
+        {
+          "kind": "trust_center",
+          "url": "https://security.vercel.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://vercel.com/security"
+        }
+      ]
+    },
+    "netlify": {
+      "name": "Netlify",
+      "github_orgs": [
+        "netlify"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.netlify.com/trust-center/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.netlify.com/security/"
+        }
+      ]
+    },
+    "anthropic": {
+      "name": "Anthropic",
+      "github_orgs": [
+        "anthropics"
+      ],
+      "host_suffixes": [
+        ".anthropic.com"
+      ],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://www.anthropic.com/transparency/platform-security"
+        },
+        {
+          "kind": "report",
+          "url": "https://www.anthropic.com/responsible-disclosure-policy"
+        }
+      ]
+    },
+    "huggingface": {
+      "name": "Hugging Face",
+      "github_orgs": [
+        "huggingface"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://huggingface.co/docs/hub/security"
+        }
+      ]
+    },
+    "slack": {
+      "name": "Slack",
+      "github_orgs": [
+        "slackapi"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://slack.com/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://slack.com/security-practices"
+        }
+      ]
+    },
+    "notion": {
+      "name": "Notion",
+      "github_orgs": [
+        "notionhq"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.notion.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.notion.com/security"
+        }
+      ]
+    },
+    "linear": {
+      "name": "Linear",
+      "github_orgs": [
+        "linear"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://linear.app/security"
+        },
+        {
+          "kind": "report",
+          "url": "https://linear.app/security/vulnerability"
+        }
+      ]
+    },
+    "asana": {
+      "name": "Asana",
+      "github_orgs": [
+        "asana"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trustcenter.asana.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://asana.com/trust"
+        }
+      ]
+    },
+    "elastic": {
+      "name": "Elastic",
+      "github_orgs": [
+        "elastic"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.elastic.co/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.elastic.co/cloud/security"
+        }
+      ]
+    },
+    "grafana": {
+      "name": "Grafana Labs",
+      "github_orgs": [
+        "grafana"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.grafana.com"
+        },
+        {
+          "kind": "security",
+          "url": "https://grafana.com/security"
+        },
+        {
+          "kind": "report",
+          "url": "https://grafana.com/legal/report-a-security-issue/"
+        }
+      ]
+    },
+    "hashicorp": {
+      "name": "HashiCorp",
+      "github_orgs": [
+        "hashicorp"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://hashicorp.com/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://hashicorp.com/security"
+        }
+      ]
+    },
+    "redis": {
+      "name": "Redis",
+      "github_orgs": [
+        "redis"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.redis.io/"
+        },
+        {
+          "kind": "report",
+          "url": "https://redis.io/redis-responsible-vulnerability-disclosure/"
+        }
+      ]
+    },
+    "mongodb": {
+      "name": "MongoDB",
+      "github_orgs": [
+        "mongodb",
+        "mongodb-developer"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.mongodb.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.mongodb.com/products/platform/trust"
+        }
+      ]
+    },
+    "docker": {
+      "name": "Docker",
+      "github_orgs": [
+        "docker"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.docker.com/trust/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.docker.com/trust/security/"
+        },
+        {
+          "kind": "report",
+          "url": "https://www.docker.com/trust/vulnerability-disclosure-policy/"
+        }
+      ]
+    },
+    "sentry": {
+      "name": "Sentry",
+      "github_orgs": [
+        "getsentry"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://sentry.io/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://sentry.io/security"
+        }
+      ]
+    },
+    "datadog": {
+      "name": "Datadog",
+      "github_orgs": [
+        "datadog"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.datadoghq.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.datadoghq.com/security/"
+        }
+      ]
+    },
+    "twilio": {
+      "name": "Twilio",
+      "github_orgs": [
+        "twilio",
+        "sendgrid"
+      ],
+      "host_suffixes": [
+        ".twilio.com",
+        ".sendgrid.com"
+      ],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.twilio.com/en-us/trust-center"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.twilio.com/en-us/legal/security-overview"
+        },
+        {
+          "kind": "report",
+          "url": "https://www.twilio.com/docs/usage/security/reporting-vulnerabilities"
+        }
+      ]
+    },
+    "github": {
+      "name": "GitHub",
+      "github_orgs": [
+        "github"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://github.com/trust-center"
+        },
+        {
+          "kind": "report",
+          "url": "https://docs.github.com/en/site-policy/security-policies/coordinated-disclosure-of-security-vulnerabilities"
+        }
+      ]
+    },
+    "gitlab": {
+      "name": "GitLab",
+      "github_orgs": [
+        "gitlab"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.gitlab.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://about.gitlab.com/security"
+        },
+        {
+          "kind": "report",
+          "url": "https://about.gitlab.com/security/disclosure"
+        }
+      ]
+    },
+    "paypal": {
+      "name": "PayPal",
+      "github_orgs": [
+        "paypal"
+      ],
+      "host_suffixes": [
+        ".paypal.com"
+      ],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://www.paypal.com/us/security"
+        }
+      ]
+    },
+    "shopify": {
+      "name": "Shopify",
+      "github_orgs": [
+        "shopify"
+      ],
+      "host_suffixes": [
+        ".shopify.com"
+      ],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://www.shopify.com/security"
+        },
+        {
+          "kind": "report",
+          "url": "https://www.shopify.com/security-response"
+        }
+      ]
+    },
+    "heroku": {
+      "name": "Heroku",
+      "github_orgs": [
+        "heroku"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.heroku.com"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.heroku.com/policy/security"
+        }
+      ]
+    },
+    "digitalocean": {
+      "name": "DigitalOcean",
+      "github_orgs": [
+        "digitalocean"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.digitalocean.com/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.digitalocean.com/security/"
+        }
+      ]
+    },
+    "oracle": {
+      "name": "Oracle",
+      "github_orgs": [
+        "oracle"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.oracle.com/trust/"
+        }
+      ]
+    },
+    "ibm": {
+      "name": "IBM",
+      "github_orgs": [
+        "ibm"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.ibm.com/trust"
+        }
+      ]
+    },
+    "salesforce": {
+      "name": "Salesforce",
+      "github_orgs": [
+        "salesforce"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.salesforce.com/en/trust-and-compliance-documentation"
+        },
+        {
+          "kind": "security",
+          "url": "https://compliance.salesforce.com"
+        }
+      ]
+    },
+    "confluent": {
+      "name": "Confluent",
+      "github_orgs": [
+        "confluentinc"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.confluent.io/trust-and-security/"
+        }
+      ]
+    },
+    "snowflake": {
+      "name": "Snowflake",
+      "github_orgs": [
+        "snowflakedb"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://www.snowflake.com/en/why-snowflake/snowflake-security-hub/"
+        }
+      ]
+    },
+    "postman": {
+      "name": "Postman",
+      "github_orgs": [
+        "postmanlabs"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://security.postman.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.postman.com/trust/security/"
+        }
+      ]
+    },
+    "jetbrains": {
+      "name": "JetBrains",
+      "github_orgs": [
+        "jetbrains"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://www.jetbrains.com/privacy-security"
+        },
+        {
+          "kind": "report",
+          "url": "https://www.jetbrains.com/legal/docs/terms/coordinated-disclosure/"
+        }
+      ]
+    },
+    "neo4j": {
+      "name": "Neo4j",
+      "github_orgs": [
+        "neo4j"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://trust.neo4j.com/"
+        },
+        {
+          "kind": "security",
+          "url": "https://neo4j.com/security/"
+        }
+      ]
+    },
+    "pinecone": {
+      "name": "Pinecone",
+      "github_orgs": [
+        "pinecone-io"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://security.pinecone.io/"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.pinecone.io/security"
+        }
+      ]
+    },
+    "qdrant": {
+      "name": "Qdrant",
+      "github_orgs": [
+        "qdrant"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://qdrant.tech/security/"
+        },
+        {
+          "kind": "report",
+          "url": "https://qdrant.tech/security/bug-bounty-program/"
+        }
+      ]
+    },
+    "weaviate": {
+      "name": "Weaviate",
+      "github_orgs": [
+        "weaviate-io"
+      ],
+      "host_suffixes": [],
+      "links": [
+        {
+          "kind": "security",
+          "url": "https://weaviate.io/security"
+        }
+      ]
+    },
+    "databricks": {
+      "name": "Databricks",
+      "github_orgs": [
+        "databricks"
+      ],
+      "host_suffixes": [
+        ".databricks.com"
+      ],
+      "links": [
+        {
+          "kind": "trust_center",
+          "url": "https://www.databricks.com/trust"
+        },
+        {
+          "kind": "security",
+          "url": "https://www.databricks.com/trust/security-features"
+        }
       ]
     }
   }

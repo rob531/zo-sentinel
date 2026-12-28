@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 from serving_model_allowlist import serving_model_allowlist
-from verdict_breakdown_api import Principal, _answering_id, get_principal
+from verdict_breakdown_api import Principal, _answering_id, _withheld_ids, get_principal
 
 router = APIRouter(prefix="/api", tags=["freshness"])
 
@@ -58,7 +58,14 @@ def server_freshness(db: Session, server_id: str,
     (never scored) while /api/verdict served a scored canonical. requested_server_id (additive)
     is the id asked for when it differs. IDENTITY_RESOLVE=0 restores per-listing answers.
     When the operator arms SERVING_FULL_MODEL_ALLOWLIST, only rows on it count, as in
-    _latest_model_version: an off-allowlist write is never served, so it can't make a score FRESH."""
+    _latest_model_version: an off-allowlist write is never served, so it can't make a score FRESH.
+
+    A scored held-back pool listing (verdict_breakdown_api._withheld_ids, the /api/verdict rule) is
+    answered as GET /api/verdict/{id} answers it, "withheld": no scored_at, no model_version, and
+    sla_status UNKNOWN, so is_fresh() fails closed and no keyed/badge surface passes the gate for a
+    rating the public page hides (r11-337). tier_withheld=True marks it (additive). A failed pool
+    read withholds, as in _withheld_ids. An unscored pool listing stays UNKNOWN, as verdict's
+    "unassessed"."""
     requested = server_id
     if db.get(McpServerRegistry, server_id) is not None:   # get_verdict's exact rule
         server_id = _answering_id(db, server_id)
@@ -79,6 +86,9 @@ def server_freshness(db: Session, server_id: str,
     if row is None:
         return {**out, "last_scored_at": None,
                 "model_version": None, "sla_days": days, "sla_status": UNKNOWN}
+    if server_id in _withheld_ids(db, [server_id]):
+        return {**out, "last_scored_at": None, "model_version": None, "sla_days": days,
+                "sla_status": UNKNOWN, "tier_withheld": True}
     scored_at, model_version = row
     now = now or datetime.utcnow()
     status = FRESH if now - scored_at <= timedelta(days=days) else STALE

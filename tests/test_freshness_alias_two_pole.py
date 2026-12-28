@@ -103,14 +103,13 @@ def test_answering_id_matches_api_verdict(client):
         f = _fr(client, sid)
         v = client.get(f"/api/verdict/{sid}").json()
         assert f["server_id"] == v["server_id"], sid
-        if sid != POOL_ALIAS:   # verdict withholds a pool listing (no model_version); out of scope here
-            assert f["model_version"] == v["model_version"], sid
+        assert f["model_version"] == v["model_version"], sid   # pool: both None (r11-337)
 
 
 def test_pool_alias_of_plain_canonical_answers_as_itself(client):
     p = _fr(client, POOL_ALIAS)
     assert p["server_id"] == POOL_ALIAS and "requested_server_id" not in p
-    assert p["sla_status"] == "STALE"
+    assert p["sla_status"] == "UNKNOWN" and p.get("tier_withheld") is True   # withheld, as verdict (r11-337)
 
 
 def test_plain_and_never_scored_unchanged(client):

@@ -245,3 +245,7 @@ Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)
 ## 2026-12-28T18:25Z
 Unrated (still off): only a Low or Medium rating can be shown as Unrated, so a High or Critical warning is never removed for lack of evidence; a listing the rating judge has ruled on keeps its rating even while that ruling is unpublished. The dry run exits 2 if either is broken.
 Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)
+
+## 2026-12-28T21:30:00Z
+Per-address limit on server and evidence pages switched from counting to refusing (fly.toml PUBLIC_PAGE_LIMIT_ENFORCE = "1"; 20 a minute, search engines exempt). Undo: delete that line.
+Routes: /s/{id}, /evidence/{id}

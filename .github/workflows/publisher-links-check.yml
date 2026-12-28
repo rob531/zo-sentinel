@@ -46,9 +46,10 @@ jobs:
           if [ "$dead" = "0" ]; then exit 0; fi
           title="Publisher links: a linked page is gone"
           { cat summary.md; echo; echo "Run: $RUN_URL"; } > body.md
-          number=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          # REST calls only: the repository's GraphQL allowance is often spent by other jobs.
+          number=$(gh api "repos/$REPO/issues?state=open&per_page=100" --jq "[.[] | select(.pull_request == null and .title == \"$title\")][0].number // empty")
           if [ -n "$number" ]; then
-            gh issue comment "$number" --repo "$REPO" --body-file body.md
+            gh api -X POST "repos/$REPO/issues/$number/comments" -F body=@body.md --jq .html_url
           else
-            gh issue create --repo "$REPO" --title "$title" --body-file body.md
+            gh api -X POST "repos/$REPO/issues" -f title="$title" -F body=@body.md --jq .html_url
           fi

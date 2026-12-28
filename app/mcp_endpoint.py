@@ -126,6 +126,8 @@ def assessment_payload(view: dict) -> dict:
             stale=P._is_stale(view["scored_at"]),
             official_publisher_cap=view["trusted_cap"],
         )
+        if view.get("publisher_links"):
+            base["publisher_links"] = view["publisher_links"]
         if view.get("rating_evidence"):
             base["rating_evidence"] = P._rating.public_evidence(view["rating_evidence"], P.AXIS_TITLES)
         if view.get("axis_evidence"):
@@ -166,6 +168,10 @@ def _assessment_text(p: dict) -> str:
     if p.get("stated_purpose"):
         sp = p["stated_purpose"]
         lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")
+    if p.get("publisher_links"):
+        pl = p["publisher_links"]
+        lines.append(f"From the publisher ({pl['publisher']}): "
+                     + "; ".join(f"{l['label']} {l['url']}" for l in pl["links"]) + f". {pl['note']}")
     if p.get("in_date") and p.get("valid_until"):
         lines.append(f"Treat as out of date after {p['valid_until'][:10]}.")
     if p.get("version_assessment"):

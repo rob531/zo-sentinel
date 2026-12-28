@@ -1,0 +1,65 @@
+[
+ {
+  "name": "GoDaddy",
+  "remotes": [
+   "https://api.godaddy.com/v1/domains/mcp"
+  ],
+  "website": "",
+  "repo": "github.com/mofiaboss/godaddy-mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "Semrush",
+  "remotes": [
+   "https://mcp.semrush.com/v1/mcp"
+  ],
+  "website": "https://developer.semrush.com/api/basics/semrush-mcp/",
+  "repo": "github.com/mrkooblu/semrush-mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "Statsig",
+  "remotes": [
+   "https://api.statsig.com/v1/mcp"
+  ],
+  "website": "https://www.statsig.com/",
+  "repo": "github.com/imsks/statsig-mcp",
+  "answer": "DIFFERENT"
+ },
+ {
+  "name": "VoxOdds",
+  "remotes": [
+   "https://voxodds.com/mcp"
+  ],
+  "website": "https://voxodds.com",
+  "repo": "github.com/softdevfz/voxodds-mcp",
+  "answer": "SAME"
+ },
+ {
+  "name": "PingZen",
+  "remotes": [
+   "https://pingzen.dev/mcp"
+  ],
+  "website": "https://pingzen.dev",
+  "repo": "github.com/midi-chlorians8/pingzen-mcp",
+  "answer": "SAME"
+ },
+ {
+  "name": "CurrencyGuard",
+  "remotes": [
+   "https://api.currencyguard.com/mcp"
+  ],
+  "website": "https://www.currencyguard.com",
+  "repo": "github.com/rudialexis/currencyguard-mcp",
+  "answer": "SAME"
+ },
+ {
+  "name": "ThousandEyes",
+  "remotes": [
+   "https://api.thousandeyes.com/mcp"
+  ],
+  "website": "https://docs.thousandeyes.com/product-documentation/integration-guides/thousandeyes-mcp-server",
+  "repo": "github.com/ciscodevnet/thousandeyes-mcp-server-official",
+  "answer": "SAME"
+ }
+]

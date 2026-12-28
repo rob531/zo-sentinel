@@ -140,7 +140,7 @@ DECIDED: dict = {'automatesh/qlik-cloud-mcp': {'date': '2026-12-24',
                                         'pinned': 'e81233e3dc778a796c3359db75244650c603134f',
                                         'server_id': '47eaef774f7287e8',
                                         'url': 'https://github.com/tradingai-pro/trading-agent-skills/blob/e81233e3dc778a796c3359db75244650c603134f/skills/agent-brief/scripts/lib/sync.js#L45'}}
-LEDGER_HEAD = '5d910045d4e33abeba25e0f7411653d6e9f1675f55debfe2284d297a4a18850e'
+LEDGER_HEAD = '016563ea737b2ef3000218b80d7052d40fe80dfc6cf41086aa8964011fe749e9'
 DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-12-24',
                                            'decision_id': 'RC-20261224-50de166e83',
                                            'direction': 'raise',
@@ -377,19 +377,6 @@ DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-1
                       'server_id': 'a950117c17c2f04b',
                       'tier': 'HIGH',
                       'url': 'https://github.com/Hakeem34/py_mcps/blob/afd6e584995938910fff090204920e2fb21b6138/.scripts/mcp_svn.py#L693'},
- 'hambalimarcel/godot-mcp-terravolt': {'date': '2026-12-27',
-                                       'decision_id': 'RC-20261227-79dd284dfd',
-                                       'direction': 'raise',
-                                       'finding': 'the editor.execute_script method compiles and runs '
-                                                  'GDScript source supplied by the caller inside the Godot '
-                                                  'editor, limited only by a substring denylist that the '
-                                                  'caller can partly switch off',
-                                       'marker': 'gd.source_code = source',
-                                       'old_tier': 'MEDIUM',
-                                       'pinned': '152c302c3b26b2f87a1d678361d2081c26219245',
-                                       'server_id': '33e7bcbc10dac332',
-                                       'tier': 'HIGH',
-                                       'url': 'https://github.com/HambaliMarcel/godot-mcp-terravolt/blob/152c302c3b26b2f87a1d678361d2081c26219245/packages/godot-mcp-addon/handlers/editor.gd#L220'},
  'handudew/han-s-inventor-mcp': {'date': '2026-12-27',
                                  'decision_id': 'RC-20261227-eb46a06e73',
                                  'direction': 'raise',
@@ -1939,17 +1926,6 @@ DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-1
                                   'server_id': 'dc3fbf439cabffbe',
                                   'tier': 'HIGH',
                                   'url': 'https://github.com/PhillyBirds/eol-meta-ads-mcp/blob/5121523e1b04b0dcefbe2cb46e669ec54c835f41/server.py#L32'},
- 'pkarliukou/karliukou-double': {'date': '2026-12-26',
-                                 'decision_id': 'RC-20261226-ce52a9d688',
-                                 'direction': 'raise',
-                                 'finding': 'the build_c tool runs whatever program the caller names in its '
-                                            'cc argument, with caller-supplied flags, without restriction',
-                                 'marker': 'cmd = [cc] + cflags.split() + ["-o", out, src, "-lpthread"]',
-                                 'old_tier': 'MEDIUM',
-                                 'pinned': 'b0169c2aaf3e96332fa7f05fbc20a9c1b20babea',
-                                 'server_id': 'dcbd0177ac80ef42',
-                                 'tier': 'HIGH',
-                                 'url': 'https://github.com/pkarliukou/karliukou-double/blob/b0169c2aaf3e96332fa7f05fbc20a9c1b20babea/bench/refal2c/agent_tool.py#L121'},
  'pnp/cli-microsoft365-mcp-server': {'date': '2026-12-25',
                                      'decision_id': 'RC-20261225-091161d8b3',
                                      'direction': 'raise',
@@ -2358,19 +2334,6 @@ DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-1
                                 'server_id': '2fce60cad1710169',
                                 'tier': 'HIGH',
                                 'url': 'https://github.com/RyutoYoda/tidb-insight-mcp/blob/e345fb140d589c3cd1b7e6fe2b72eceec1495146/server.py#L149'},
- 's1d3kick181/tally-chrome-mcp': {'date': '2026-12-25',
-                                  'decision_id': 'RC-20261225-fec69033fa',
-                                  'direction': 'raise',
-                                  'finding': 'the chrome_evaluate_js tool runs any JavaScript supplied by '
-                                             "the connected agent in a tab of the user's Chrome reached over "
-                                             'the remote debugging port',
-                                  'marker': 'const result = await chromeClient.evaluateJs(script, '
-                                            'tabIdentifier);',
-                                  'old_tier': 'MEDIUM',
-                                  'pinned': '0522186bee559474733160948c019a1cad9634c9',
-                                  'server_id': '372be624282174c9',
-                                  'tier': 'HIGH',
-                                  'url': 'https://github.com/S1D3KICK181/tally-chrome-mcp/blob/0522186bee559474733160948c019a1cad9634c9/packages/chrome-server/src/tools.ts#L489'},
  'sagar-tamang/groww-python-mcp': {'date': '2026-12-27',
                                    'decision_id': 'RC-20261227-2abefb17d0',
                                    'direction': 'raise',

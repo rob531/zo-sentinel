@@ -154,8 +154,12 @@ def _table() -> dict:
         import decided_rating_changes
     except ImportError:
         return {}
-    table = getattr(decided_rating_changes, "DECIDED", {})
-    return dict(table) if isinstance(table, Mapping) else {}
+    rows = {}
+    for name in ("DECIDED", "DECIDED_TIERS"):      # the tier rows promise "until re-checked": re-check them
+        table = getattr(decided_rating_changes, name, {})
+        if isinstance(table, Mapping):
+            rows.update(table)
+    return rows
 
 
 def main(argv=None) -> int:

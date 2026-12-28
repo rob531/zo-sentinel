@@ -152,6 +152,8 @@ def assessment_payload(view: dict) -> dict:
     basis = P.axis_basis(view)      # {} unless LABEL_BASIS=1
     if basis:
         base["axis_basis"] = {P.AXIS_TITLES[a]: b for a, b in basis.items() if a in P.AXIS_TITLES}
+    if view.get("publisher_binding") and not view.get("report"):
+        base["publisher_binding"] = view["publisher_binding"]
     purpose = P._stated_purpose(sid, view["name"], view.get("description"))
     if purpose:
         base["stated_purpose"] = purpose
@@ -179,6 +181,8 @@ def _assessment_text(p: dict) -> str:
         pl = p["publisher_links"]
         lines.append(f"From the publisher ({pl['publisher']}): "
                      + "; ".join(f"{l['label']} {l['url']}" for l in pl["links"]) + f". {pl['note']}")
+    if p.get("publisher_binding"):
+        lines.append(f"Address checked: {p['publisher_binding']['summary']} {p['publisher_binding']['note']}")
     if p.get("in_date") and p.get("valid_until"):
         lines.append(f"Treat as out of date after {p['valid_until'][:10]}.")
     if p.get("version_assessment"):

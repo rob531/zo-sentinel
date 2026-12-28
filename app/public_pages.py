@@ -64,6 +64,7 @@ from . import rating_view as _rating  # noqa: E402
 from . import rating_explain as _explain  # noqa: E402
 import rating_evidence as _RE  # noqa: E402
 from .stated_purpose import stated_purpose as _stated_purpose  # noqa: E402
+from . import publisher_binding as _publisher_binding  # noqa: E402
 from . import publisher_links as _publisher_links  # noqa: E402
 from . import compromised_versions as _compromised  # noqa: E402
 from . import version_lookup as _version_lookup  # noqa: E402
@@ -354,6 +355,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "scored_at": None, "model_version": None, "trusted_cap": False,
         "held_back": held_back(reg.name, reg.description, reg.url),
         "ownership_unconfirmed": _ownership_unconfirmed(reg.meta),
+        # What ties a vendor-hosted address to its publisher (app/publisher_binding.py). Display only.
+        "publisher_binding": _publisher_binding.for_listing(reg.registry_source, reg.url, reg.meta),
         # The four fields the scorer reads, as they are now (app/rating_explain.py).
         "listing_sha256": _explain.listing_fingerprint(reg.name, reg.registry_source, reg.url,
                                                        reg.description),
@@ -580,6 +583,9 @@ def _compromised_versions_html(view: dict) -> str:
 
 def _ownership_html(view: dict) -> str:
     """Page note only: the rating never reads it."""
+    pb = view.get("publisher_binding")
+    if pb and not view.get("report"):
+        return f'<p class="note"><b>Address checked.</b> {_esc(pb["summary"])} {_esc(pb["note"])}</p>'
     if not view.get("ownership_unconfirmed"):
         return ""
     return ('<p class="note"><b>Ownership not confirmed.</b> A connector directory names the company behind this '

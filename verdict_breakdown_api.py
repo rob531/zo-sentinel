@@ -507,16 +507,15 @@ def _published_tier_prefilter(want: str):
     REPORTED_TIER with no row of that label) never by risk=CRITICAL."""
     from trust_gating_override import REPORTED_TIER, reported_server_ids
     labels = _published_tier_labels(want)
-    cond = exists(
-        select(McpLlmAxisScore.id).where(
-            and_(
-                McpLlmAxisScore.server_id == McpServerRegistry.server_id,
-                McpLlmAxisScore.axis_name == "overall_risk",
-                McpLlmAxisScore.label == want if len(labels) == 1 else
-                McpLlmAxisScore.label.in_(labels),
-            )
+    sub = select(McpLlmAxisScore.id).where(
+        and_(
+            McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+            McpLlmAxisScore.axis_name == "overall_risk",
+            McpLlmAxisScore.label == want if len(labels) == 1 else
+            McpLlmAxisScore.label.in_(labels),
         )
     )
+    cond = exists(sub)
     if want == REPORTED_TIER:
         ids = sorted(reported_server_ids())
         if ids:
@@ -526,23 +525,9 @@ def _published_tier_prefilter(want: str):
             # 7.5-8.3s and 503'd against the 8s read budget. OFFSET 0 fences the sub-select
             # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
             # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
-            # The single-label path above keeps its unfenced EXISTS (a semi-join, already cheap).
-            cond = or_(_per_row_exists(want, labels), McpServerRegistry.server_id.in_(ids))
+            # The single-label path keeps its unfenced EXISTS (a semi-join, already cheap).
+            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids))
     return cond
-
-
-def _per_row_exists(want: str, labels):
-    """The prefilter's EXISTS, fenced by OFFSET 0 so Postgres probes it per row (r11-340)."""
-    return exists(
-        select(McpLlmAxisScore.id).where(
-            and_(
-                McpLlmAxisScore.server_id == McpServerRegistry.server_id,
-                McpLlmAxisScore.axis_name == "overall_risk",
-                McpLlmAxisScore.label == want if len(labels) == 1 else
-                McpLlmAxisScore.label.in_(labels),
-            )
-        ).offset(0)
-    )
 
 
 def _alias_listing_stmt(q_conds: list, want: str):

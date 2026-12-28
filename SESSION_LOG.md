@@ -233,3 +233,7 @@ Routes: none
 ## 2026-12-26T21:10:00Z
 Per-address limit for server and evidence pages, counting only at 20 a minute (fly.toml PUBLIC_PAGE_LIMIT_PER_MIN); refuses nothing unless PUBLIC_PAGE_LIMIT_ENFORCE is set. Search engines exempt.
 Routes: /s/{id}, /evidence/{id}
+
+## 2026-12-27T00:10:59.907406+00:00
+Reported repos: added 0xwilliamortiz/openclaude-improved (AIR Security TrojanPony 2026-11-26, StepSecurity 2026-12-02), decided by the rating judge (zo-fleet-tools RC-20261227-fc92386573). New optional 'says'/'basis' keys in a report entry let the page say what a report states when it does not print the repository path. Closure grade C2 until merged, deployed and checked live.
+Routes: served tier, /s/<id>, get_assessment

@@ -423,6 +423,11 @@ def report_note(view: dict) -> str:
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "
                 f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+    if r.get("says"):
+        # The report identifies the repository without printing its path, so say what it does say.
+        return (f"{r['source']}'s report of {day.day} {day:%B %Y} {r['says']}. This rating comes from "
+                f"{r.get('basis') or 'that report'}. Our model's own "
+                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
     return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
             f"{r['finding']}. This rating comes from that report. Our model's own "
             f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")

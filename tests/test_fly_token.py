@@ -265,6 +265,7 @@ def test_a_live_proxy_is_reused(monkeypatch):
 
 
 def test_a_half_dead_proxy_is_left_alone_and_a_fresh_one_started(monkeypatch, tmp_path):
+    monkeypatch.setenv("TEMP", str(tmp_path))
     dead, dp = _serve(None)
     started = []
 
@@ -273,6 +274,7 @@ def test_a_half_dead_proxy_is_left_alone_and_a_fresh_one_started(monkeypatch, tm
         return None
 
     monkeypatch.setattr(_FT, "start_proxy", fake_start)
+    monkeypatch.setattr(_FT, "live_follow_port", lambda *a, **k: None)
     monkeypatch.setattr(_FT, "free_port", lambda after, host="127.0.0.1", tries=20: after + 1)
     monkeypatch.setattr(_FT, "wait_for_proxy", lambda *a, **k: True)
     logs = []
@@ -298,3 +300,71 @@ def test_wait_for_proxy_waits_for_postgres_not_the_port(tmp_path):
             wait_for_proxy(P(), dp, tmp_path / "e.err", timeout_s=1, poll_s=0.2)
     finally:
         dead.close()
+
+
+# --------------------------------------------------------------------------
+# r12-21 (2026-12-28): a half-dead moment must not leave one more proxy behind
+# --------------------------------------------------------------------------
+def test_live_follow_port_needs_our_app_tag_and_a_postgres_answer(monkeypatch, tmp_path):
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    live, lp = _serve(b"S")
+    dead, dp = _serve(None)
+    try:
+        assert _FT.live_follow_port(lp - 1, "app", tries=1) is None   # untagged: never reused
+        _FT._tag_follow_port(lp, "other-db")
+        assert _FT.live_follow_port(lp - 1, "app", tries=1) is None   # another app's proxy
+        _FT._tag_follow_port(lp, "app")
+        assert _FT.live_follow_port(lp - 1, "app", tries=1) == lp
+        _FT._tag_follow_port(dp, "app")
+        assert _FT.live_follow_port(dp - 1, "app", tries=1) is None   # listens, PostgreSQL silent
+    finally:
+        live.close()
+        dead.close()
+
+
+def test_a_spawned_follow_proxy_is_tagged_for_its_app(monkeypatch, tmp_path):
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    dead, dp = _serve(None)
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: None)
+    monkeypatch.setattr(_FT, "live_follow_port", lambda *a, **k: None)
+    monkeypatch.setattr(_FT, "free_port", lambda after, host="127.0.0.1", tries=20: after + 1)
+    monkeypatch.setattr(_FT, "wait_for_proxy", lambda *a, **k: True)
+    try:
+        assert _FT.ensure_live_proxy(dp, "app", tmp_path / "e.err")[0] == dp + 1
+        assert _FT._app_tag_path(dp + 1).read_text(encoding="utf-8") == "app"
+        assert not _FT._app_tag_path(dp).exists()                     # the asked port is never tagged
+    finally:
+        dead.close()
+
+
+def test_a_half_dead_proxy_with_a_live_follow_is_reused_not_respawned(monkeypatch, tmp_path):
+    dead, dp = _serve(None)
+    live, lp = _serve(b"N")
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: pytest.fail("spawned over a live follow"))
+    monkeypatch.setattr(_FT, "live_follow_port", lambda after, app, host="127.0.0.1", tries=20: lp)
+    logs = []
+    try:
+        assert _FT.ensure_live_proxy(dp, "app", tmp_path / "e.err", log=logs.append) == (lp, None)
+        assert any("reusing the live proxy" in m for m in logs)
+        assert port_open(dp)                                     # the old one was not touched
+    finally:
+        dead.close()
+        live.close()
+
+
+def test_one_slow_probe_is_rechecked_before_declaring_half_dead(monkeypatch, tmp_path):
+    live, lp = _serve(b"S")
+    calls = []
+    real = _FT.pg_alive
+
+    def flaky(port, host="127.0.0.1", timeout=3):
+        calls.append(timeout)
+        return False if len(calls) == 1 else real(port, host=host, timeout=timeout)
+
+    monkeypatch.setattr(_FT, "pg_alive", flaky)
+    monkeypatch.setattr(_FT, "start_proxy", lambda *a, **k: pytest.fail("spawned on one slow probe"))
+    try:
+        assert _FT.ensure_live_proxy(lp, "app", tmp_path / "e.err") == (lp, None)
+        assert calls[1] == _FT._RECHECK_TIMEOUT_S
+    finally:
+        live.close()

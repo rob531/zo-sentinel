@@ -167,7 +167,7 @@ def dry_rows(rows, moved, links, why, viewed=frozenset()) -> list:
         out.append({"server_id": i, "old": a, "new": b, "protected": protected(r), "official": official(r) or official(main),
                     "lookups_30d": int(i in viewed) + int(new in viewed),
                     "stars": max(_count(x, "stars", "stargazers_count", "github_stars") for x in (r, main)),
-                    "downloads": max(_count(x, "downloads", "weekly_downloads", "download_count") for x in (r, main)),
+                    "downloads": max(_count(x, "downloads", "package_download_count", "weekly_downloads") for x in (r, main)),
                     "name": r["name"], "url": r["url"],
                     "evidence": {"proof": why.get(i, "another link gives this listing a rated main listing"),
                                  "linked_repository": links.get(i), "listing": _side(r), "main_listing": _side(main)}})

@@ -368,9 +368,69 @@ def test_destroy_does_not_claim_success_on_401(monkeypatch):
         _client().destroy("inst_1")
 
 
-def test_destroy_honours_explicit_success_false(monkeypatch):
-    _fake_run(monkeypatch, stdout='{"success": false}', stderr="")
-    assert _client().destroy("inst_1") is False
+# --- destroy must be PROVEN by the listing, never taken on the CLI's word.
+# vastai 1.x asks "Are you sure ... [y/N]"; with no stdin it prints
+# "Aborted." and exits 0 having destroyed nothing (2026-12-28).
+
+ABORTED_STDOUT = ("Are you sure you want to destroy instance 77? This is "
+                  "irreversible and will delete all data. [y/N] \nAborted.\n")
+
+
+def _scripted_run(monkeypatch, tmp_path, destroy_replies, listings):
+    """destroy calls pop destroy_replies; `show instances` calls pop
+    listings (the last one repeats). Returns the list of argv seen."""
+    monkeypatch.setenv("ZO_VAST_STATE_DIR", str(tmp_path))
+    seen = []
+
+    def run(cmd, *a, **k):
+        seen.append(list(cmd))
+        if cmd[1] == "destroy":
+            out = destroy_replies.pop(0) if len(destroy_replies) > 1 else destroy_replies[0]
+            return _FakeProc(0, out, "")
+        ids = listings.pop(0) if len(listings) > 1 else listings[0]
+        return _FakeProc(0, json.dumps([{"id": i, "actual_status": "running"}
+                                        for i in ids]), "")
+    monkeypatch.setattr(vast_jobs.subprocess, "run", run)
+    return seen
+
+
+def _destroy(iid="77", **kw):
+    return _client().destroy(iid, sleep=lambda s: None, **kw)
+
+
+def test_destroy_passes_yes_flag_and_verifies_absent(monkeypatch, tmp_path):
+    seen = _scripted_run(monkeypatch, tmp_path, ['{"success": true}'], [[]])
+    assert _destroy() is True
+    d = [c for c in seen if c[1] == "destroy"]
+    assert len(d) == 1 and "-y" in d[0]
+    assert any(c[1] == "show" for c in seen)       # it re-listed
+    assert "destroyed" in (tmp_path / "destroy.log").read_text()
+
+
+def test_destroy_aborted_prompt_is_failure_not_success(monkeypatch, tmp_path):
+    """THE regression: 'Aborted.' rc=0 and the instance still listed."""
+    seen = _scripted_run(monkeypatch, tmp_path, [ABORTED_STDOUT], [[77]])
+    assert _destroy(attempts=3) is False
+    assert len([c for c in seen if c[1] == "destroy"]) == 3   # retried
+    log = (tmp_path / "destroy.log").read_text()
+    assert "ABORTED" in log and "NOT destroyed" in log
+
+
+def test_destroy_claimed_success_but_still_listed_is_failure(monkeypatch, tmp_path):
+    _scripted_run(monkeypatch, tmp_path, ['{"success": true}'], [[77]])
+    assert _destroy(attempts=2) is False
+
+
+def test_destroy_retries_until_gone(monkeypatch, tmp_path):
+    seen = _scripted_run(monkeypatch, tmp_path,
+                         [ABORTED_STDOUT, '{"success": true}'], [[77], []])
+    assert _destroy() is True
+    assert len([c for c in seen if c[1] == "destroy"]) == 2
+
+
+def test_destroy_leaves_other_instances_alone(monkeypatch, tmp_path):
+    _scripted_run(monkeypatch, tmp_path, ['{"success": true}'], [[88]])
+    assert _destroy() is True                      # 77 gone; 88 is not ours
 
 
 # --- POSITIVE CONTROLS: the happy path must still work, or the guard above

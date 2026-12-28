@@ -51,10 +51,13 @@ primary_region = "ewr" # Or your preferred region
   # if PUBLIC_NET_LIMIT_ENFORCE = "1" is added, which is Robin's call after reading the counts.
   # Off again: delete this line, or set it to "0".
   PUBLIC_NET_LIMIT_PER_MIN = "120"
-  # Per-address limit on server and evidence pages, COUNTING ONLY (traffic "note.pagelimit_would").
-  # It refuses only if PUBLIC_PAGE_LIMIT_ENFORCE = "1" is added, which is Robin's call.
-  # Off again: delete this line, or set it to "0".
+  # Per-address limit on server and evidence pages: more than 20 a minute from one address gets
+  # a 429 (counted as traffic "note.pagelimit_refused"). Search engines are exempt. Robin switched
+  # it from counting to refusing on 2026-12-28, after a day in which it would have refused 2 of
+  # 39,997 pages of ordinary traffic.
+  # Back to counting only: delete the PUBLIC_PAGE_LIMIT_ENFORCE line. Off entirely: delete both.
   PUBLIC_PAGE_LIMIT_PER_MIN = "20"
+  PUBLIC_PAGE_LIMIT_ENFORCE = "1"
 
 [http_service]
   internal_port = 8080

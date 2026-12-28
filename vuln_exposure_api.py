@@ -37,12 +37,24 @@ def server_vulns(db: Session, server_id: str) -> dict:
     kill-switch is off (=> the caller renders INSUFFICIENT, never a guess)."""
     if not kill_switch_on():
         return {"status": "disabled", "server_id": server_id, "vulns": []}
+    # vuln_links is written per LISTING, so one server's advisories can sit on any
+    # of its listings (r11-222: 67 aliases held links their canonical lacked, 164
+    # aliases lacked their canonical's). Read the whole identity group; one entry
+    # per advisory, the strongest match wins (ties: the canonical's link).
+    from app.identity import identity_ids
+    ids = identity_ids(db, server_id)
+    rank = {s: i for i, s in enumerate(ids)}
     rows = db.execute(
         select(VulnLink, VulnAdvisory)
         .join(VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id)
-        .where(VulnLink.server_id == server_id)).all()
-    vulns: List[dict] = []
+        .where(VulnLink.server_id.in_(ids))).all()
+    best: dict = {}
     for link, adv in rows:
+        key = (-(link.match_confidence or 0.0), rank.get(link.server_id, len(ids)), link.id or 0)
+        if adv.id not in best or key < best[adv.id][0]:
+            best[adv.id] = (key, link, adv)
+    vulns: List[dict] = []
+    for _, link, adv in best.values():
         vulns.append({
             "id": adv.id, "feed": adv.feed, "severity": adv.severity or "UNKNOWN",
             "summary": adv.summary, "source_url": adv.source_url,
@@ -52,8 +64,11 @@ def server_vulns(db: Session, server_id: str) -> dict:
             "match_confidence": link.match_confidence,
         })
     vulns.sort(key=lambda v: (_SEV_ORDER.get(v["severity"], 4), v["id"]))
-    return {"status": "ok", "server_id": server_id, "count": len(vulns),
-            "vulns": vulns}
+    out = {"status": "ok", "server_id": server_id, "count": len(vulns),
+           "vulns": vulns}
+    if ids[0] != server_id:
+        out["canonical_server_id"] = ids[0]
+    return out
 
 
 @router.get("/servers/{server_id}/vulns")

@@ -73,7 +73,7 @@ class Conn:
 def srv(monkeypatch):
     s = LockServer()
     monkeypatch.setattr(B, "_connect", lambda a: s.connect())
-    monkeypatch.setattr(G, "sample", lambda conn, n, origin: {
+    monkeypatch.setattr(G, "sample", lambda conn, n, origin, pool_n=0: {
         "checked": n, "errors": 0, "mismatch": 0, "planner_vs_live_mismatch": 0,
         "locked_during_sample": s.owner is not None})
     return s
@@ -119,7 +119,7 @@ def test_sync_holds_the_lock_for_every_heavy_read_then_frees_it(srv, capsys):
 def test_connection_is_closed_and_lock_freed_when_the_run_fails(srv, monkeypatch):
     conns = []
     monkeypatch.setattr(B, "_connect", lambda a: conns.append(srv.connect()) or conns[-1])
-    monkeypatch.setattr(B, "plan", lambda batch: (_ for _ in ()).throw(ValueError("boom")))
+    monkeypatch.setattr(B, "plan", lambda batch, *_: (_ for _ in ()).throw(ValueError("boom")))
     with pytest.raises(ValueError):
         B.main(["--dsn-file", "x"])
     assert conns[0].closed and srv.owner is None

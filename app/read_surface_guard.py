@@ -155,6 +155,21 @@ def timeout_as_503(exc: BaseException) -> HTTPException:
     raise exc
 
 
+# Some reports work over whole tables in memory, so they are only offered on a small corpus.
+WHOLE_TABLE_REPORT_MAX_SERVERS = 5000
+
+
+def require_small_corpus(db: Session) -> None:
+    """Refuse, before reading anything, a report that cannot run on a corpus this size."""
+    from app.models import McpServerRegistry
+    beyond = db.query(McpServerRegistry.server_id).order_by(McpServerRegistry.server_id).offset(
+        WHOLE_TABLE_REPORT_MAX_SERVERS).limit(1).first()
+    if beyond is not None:
+        raise HTTPException(status_code=503, detail=(
+            "this report is only available on a corpus of up to "
+            f"{WHOLE_TABLE_REPORT_MAX_SERVERS} servers"))
+
+
 # Background statement budget: the full corpus aggregates cost ~460s cold on
 # the 1-vCPU Fly PG (distinct-servers over 4.7M scores + the never-scored
 # anti-join over 560k registry rows), fundamentally more than any client will
@@ -177,6 +192,9 @@ SNAPSHOT_READ_TIMEOUT_MS = 5000
 SNAPSHOT_REFRESH_SECONDS = max(1800, int(os.environ.get("SNAPSHOT_REFRESH_SECONDS", "21600")))
 # "stale" means two refreshes in a row did not land.
 SNAPSHOT_TTL_SECONDS = 2 * SNAPSHOT_REFRESH_SECONDS + 3600
+# A row stamped further than this in the future is not fresh: peek() will not serve it and
+# the refresher recomputes it (otherwise it would read as fresh until the clock caught up).
+FUTURE_SKEW_SECONDS = 300
 
 
 class SharedSnapshot:
@@ -202,8 +220,13 @@ class SharedSnapshot:
                  session_factory: Callable[[], Session],
                  advisory_lock_key: int,
                  ttl_seconds: int = SNAPSHOT_TTL_SECONDS,
-                 refresh_interval_seconds: int = SNAPSHOT_REFRESH_SECONDS):
+                 refresh_interval_seconds: int = SNAPSHOT_REFRESH_SECONDS,
+                 is_current: Optional[Callable[[object], bool]] = None):
         self.surface = surface
+        # Optional: False for a stored payload computed by an older version of `compute`
+        # (r11-205). Such a row is stale whatever its age, so the refresher replaces it on its
+        # first cycle after a deploy instead of a full interval later. None: age only.
+        self._is_current = is_current
         self._compute = compute
         self._session_factory = session_factory
         self.advisory_lock_key = advisory_lock_key
@@ -242,17 +265,28 @@ class SharedSnapshot:
             ca = ca.replace(tzinfo=timezone.utc)
         return (datetime.now(timezone.utc) - ca).total_seconds()
 
+    def _fresh(self, db: Session) -> bool:
+        """The stored row is recent enough (and, with is_current, of the current kind)."""
+        age = self._row_age_seconds(db)
+        if age is None or not (-FUTURE_SKEW_SECONDS <= age < self.refresh_interval_seconds):
+            return False
+        if self._is_current is None:
+            return True
+        try:
+            return bool(self._is_current(self._read_row(db).payload))
+        except Exception:  # noqa: BLE001 -- an unreadable payload is not current
+            return False
+
     def refresh_if_stale(self, force: bool = False) -> bool:
-        """If this surface's row is missing or older than refresh_interval, try
+        """If this surface's row is missing, older than refresh_interval, or (with an
+        is_current hook) not of the current kind, try
         to grab the advisory lock and recompute+persist it. Returns True if THIS
         call did the compute. Never raises (records _last_error). Safe to call
         from any worker: the lock serialises the heavy work to one at a time."""
         db = self._session_factory()
         try:
-            if not force:
-                age = self._row_age_seconds(db)
-                if age is not None and age < self.refresh_interval_seconds:
-                    return False  # fresh enough; some worker already did it
+            if not force and self._fresh(db):
+                return False  # fresh enough; some worker already did it
             # Elect: only the lock holder computes. pg_try_advisory_lock is
             # non-blocking -- a worker that loses the election returns at once.
             is_pg = db.get_bind().dialect.name == "postgresql"
@@ -268,10 +302,8 @@ class SharedSnapshot:
                 try:
                     # Re-check under the lock: another worker may have just
                     # written it while we waited to acquire.
-                    if not force:
-                        age = self._row_age_seconds(compute_db)
-                        if age is not None and age < self.refresh_interval_seconds:
-                            return False
+                    if not force and self._fresh(compute_db):
+                        return False
                     arm_statement_timeout(compute_db, BACKGROUND_STATEMENT_TIMEOUT_MS)
                     t0 = time.monotonic()
                     payload = self._compute(compute_db)
@@ -359,20 +391,40 @@ class SharedSnapshot:
         out["computed_at"] = ca.isoformat()
         return out
 
-    def peek(self, db: Session) -> Optional[dict]:
+    def peek(self, db: Session, max_age_seconds: Optional[float] = None) -> Optional[dict]:
         """Read the persisted payload O(1), or None when it has not been
         computed yet. Unlike get(), NEVER raises and NEVER 503s -- for callers
         that FALL BACK to a live compute path on a cold/missing snapshot instead
         of surfacing a warming 503 (keeps a route non-regressive: cold behaves
         exactly as it did before the snapshot existed). Lazy-kicks the refresher
-        so a never-warmed surface starts warming on first peek."""
+        so a never-warmed surface starts warming on first peek.
+
+        With max_age_seconds, a row older than that (or with no usable
+        computed_at) also reads as None, so a caller that falls back to live
+        never serves a snapshot whose refresher has silently stopped."""
         if self._thread is None or not self._thread.is_alive():
             self.start()
         try:
             row = self._read_row(db)
         except Exception:  # noqa: BLE001 -- a best-effort peek must never break its caller
+            try:
+                db.rollback()  # a failed read aborts the transaction the caller's live path needs
+            except Exception:  # noqa: BLE001
+                pass
             return None
-        return row.payload if row is not None else None
+        if row is None:
+            return None
+        if max_age_seconds is not None:
+            from datetime import datetime, timezone
+            ca = row.computed_at
+            if not isinstance(ca, datetime):
+                return None
+            if ca.tzinfo is None:
+                ca = ca.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - ca).total_seconds()
+            if age > max_age_seconds or age < -FUTURE_SKEW_SECONDS:  # a future stamp is not a fresh one
+                return None
+        return row.payload
 
 
 if __name__ == "__main__":

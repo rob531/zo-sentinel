@@ -379,6 +379,57 @@ def sid_github(full_name): return hashlib.md5(("github|%s" % full_name).encode()
 def sid_npm(name): return hashlib.md5(("npm|%s" % name).encode()).hexdigest()
 def sid_pypi(name): return hashlib.blake2s(("pypi:%s" % name).encode("utf-8"), digest_size=8).hexdigest()
 
+def listing_sha(name, source, url, description):
+    """Same recipe as app/rating_explain.listing_fingerprint (tests hold the two together)."""
+    doc = {"name": name or "", "source": source or "", "url": url or "", "description": description or ""}
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=False).encode("utf-8")).hexdigest()
+
+def changed_listings(harvested, stored):
+    """Harvest rows whose listing differs from the registry row prod already holds.
+    harvested: (sid, name, source, url, description, lane) tuples. stored: {sid: (name, source, url,
+    description)}. A row is compared only with a registry row of the SAME source, and an empty
+    harvested description is never read as a change (a harvest that failed to fetch it looks the
+    same). Returns (sid, sha, name, source, url, description, changed_fields, lane) tuples."""
+    out, seen = [], set()
+    for sid, name, src, url, desc, lane in harvested:
+        old = stored.get(sid)
+        if old is None or (old[1] or "") != (src or ""):
+            continue
+        fields = [f for f, new, was in (("name", name, old[0]), ("url", url, old[2]),
+                                        ("description", desc, old[3]))
+                  if (new or "") != (was or "") and not (f == "description" and not (new or "").strip())]
+        if not fields:
+            continue
+        sha = listing_sha(name, src, url, desc if "description" in fields else old[3])
+        if (sid, sha) in seen:
+            continue
+        seen.add((sid, sha))
+        out.append((sid, sha, name, src, url, desc if "description" in fields else old[3],
+                    ",".join(fields), lane))
+    return out
+
+def record_listing_changes(con, cur, harvested, existing):
+    """Write changed listings to mcp_listing_history (migration 0021). Best-effort."""
+    known = [h for h in harvested if h[0] in existing]
+    if not known:
+        return "no existing rows re-harvested"
+    stored = {}
+    ids = sorted({h[0] for h in known})
+    for i in range(0, len(ids), 2000):
+        cur.execute("SELECT server_id, name, registry_source, url, description FROM mcp_server_registry "
+                    "WHERE server_id = ANY(%s)", (ids[i:i + 2000],))
+        for sid, name, src, url, desc in cur.fetchall():
+            stored[sid] = (name, src, url, desc)
+    changed = changed_listings(known, stored)
+    if changed:
+        execute_values(cur,
+            "INSERT INTO mcp_listing_history (server_id, listing_sha256, name, registry_source, url, "
+            "description, changed_fields, lane) VALUES %s ON CONFLICT (server_id, listing_sha256) DO NOTHING",
+            changed, page_size=1000)
+        con.commit()
+    return "re-harvested=%d changed=%d" % (len(known), len(changed))
+
 def rows_from_file(path):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     out, bad = [], 0
@@ -527,6 +578,15 @@ def main():
         log("nothing net-new to insert")
     cur.execute("SELECT count(*) FROM mcp_server_registry"); after = cur.fetchone()[0]
     log("prod before=%d after=%d net_new=%d" % (before, after, after - before))
+    # Listings that changed since we first imported them (0021). The registry row is left as it
+    # is: it is the listing that was scored. Any failure here is logged and the import stands.
+    try:
+        log("listing history: %s" % record_listing_changes(
+            con, cur, [(sid, name, src, url, desc, (meta or {}).get("harvest_lane"))
+                       for (sid, name, src, url, desc, _now, meta, _gh) in tuples], existing))
+    except Exception as e:  # noqa: BLE001
+        con.rollback()
+        log("listing history skipped (%s)" % e)
     # Server identity at discovery (0018): new listings get their identity row in
     # the same run, so a server listed by another directory never shows up as a
     # second server. Best-effort here; the hourly identity_sync task catches up

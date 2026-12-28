@@ -2,10 +2,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Dict, Optional
 from app.db import get_session
+from app.rating_view import pool_safe_canonical
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.rating_view import shown_scores
 from unauth_access import resolve_unauth_access
+from serving_model_allowlist import serving_model_allowlist
+from datetime import datetime
 
 router = APIRouter()
+
+
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
 
 class AxisScore(BaseModel):
     # nullable: p_critical/p_danger/label are routinely NULL in the data
@@ -23,14 +32,33 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
     # DB-direct (was an HTTP hop to the :8772 write-service that isn't running in the
     # prod container -> 500 Connection refused, zo-sentinel #12368). Same query, local session.
     q = db.query(
-        McpLlmAxisScore.axis_name, McpLlmAxisScore.label, McpLlmAxisScore.p_top,
+        McpLlmAxisScore.server_id, McpLlmAxisScore.axis_name, McpLlmAxisScore.label, McpLlmAxisScore.p_top,
         McpLlmAxisScore.p_critical, McpLlmAxisScore.p_danger, McpLlmAxisScore.escalated,
+        McpLlmAxisScore.model_version,  # read by shown_scores (held-back pool), not returned
+        McpLlmAxisScore.scored_at, McpLlmAxisScore.id,  # newest-per-axis pick, not returned
     ).filter(McpLlmAxisScore.server_id == server_id)
     if version:
         q = q.filter(McpLlmAxisScore.decision_rule_version == version)
 
+    # The SERVED row per axis, the same pick as GET /axis-scores/summary/{id},
+    # /verdict_summary/{id} (#18688) and /export/{id} (#18687): the operator serving
+    # allowlist first, then the newest scored_at per axis (an undated row is oldest; id
+    # breaks ties). This used to loop over EVERY stored row into a dict, so the last
+    # history row in table order won: on prod 2026-12-25, 23 of 75 sampled scored servers
+    # served other axes here than /axis-scores/summary, 5 a different overall_risk label.
+    rows = q.all()
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        allowed = set(allowlist)
+        rows = [r for r in rows if r.model_version in allowed]
+    newest = {}
+    for r in rows:
+        cur = newest.get(r.axis_name)
+        if cur is None or _recency(r) > _recency(cur):
+            newest[r.axis_name] = r
+
     axes = {}
-    for row in q.all():
+    for row in shown_scores(db, [newest[k] for k in sorted(newest)]):
         axes[row.axis_name] = {
             'label': row.label,
             'p_top': row.p_top,
@@ -50,6 +78,17 @@ def read_server_risk_axes(
     # Verify server exists in registry
     if not db_session.query(McpServerRegistry).filter(McpServerRegistry.server_id == server_id).first():
         raise HTTPException(status_code=404, detail="Server not found")
+    # An alias listing (server_identity: the same server listed by another directory) answers
+    # with its canonical's one assessment, as /s/{alias} (301), the badge and the MCP
+    # get_assessment tool already do (app/identity.py). On prod 2026-12-26 these per-server JSON
+    # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
+    # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
+    # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
+    # (Shape pinned by test_risk_axes_newest_per_axis: no id field is added here.)
+    canon = pool_safe_canonical(db_session, server_id)
+    if canon != server_id and db_session.query(McpServerRegistry).filter(
+            McpServerRegistry.server_id == canon).first() is not None:
+        server_id = canon
 
     result = get_server_risk_axes(db_session, server_id, version)
     # additive, fail-open: resolve_unauth_access returns None if the feature is off,
@@ -65,7 +104,8 @@ if __name__ == "__main__":
     from sqlalchemy.orm import sessionmaker
 
     # Setup test database
-    test_engine = create_engine("sqlite:///:memory:")
+    from sqlalchemy.pool import StaticPool
+    test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     TestSession = sessionmaker(bind=test_engine)
     test_session = TestSession()
 
@@ -149,16 +189,17 @@ if __name__ == "__main__":
             decision_rule_version="1.0"
         )
     ]
+    for i, a in enumerate(test_axes, 1):  # SQLite: BigInteger PK does not autoincrement; model_version NOT NULL
+        a.id = i
+        a.model_version = "v1"
     test_session.add_all(test_axes)
     test_session.commit()
 
-    # Override dependencies for testing
-    app.dependency_overrides[get_session] = lambda: test_session
-
-    # Create test client
+    # Create the app, then override its session dependency
     from fastapi import FastAPI
     app = FastAPI()
     app.include_router(router)
+    app.dependency_overrides[get_session] = lambda: test_session
 
     client = TestClient(app)
 

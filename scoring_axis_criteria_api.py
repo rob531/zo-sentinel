@@ -15,7 +15,7 @@ from trust_gating_override import CAP_TIER
 
 router = APIRouter()
 
-CRITERIA_VERSION = "2.0"
+CRITERIA_VERSION = "2.1"
 
 # In the order the scoring model emits them. maintainer_trust is not a low-to-high scale.
 AXIS_LABELS: Dict[str, Tuple[str, ...]] = {
@@ -35,6 +35,18 @@ TIER_RULE = (
     "applied when the listing looks like an impersonation of a well-known brand."
 )
 
+BASIS = (
+    "Today's ratings are based on each server's public listing: its name, source, link and "
+    "description. We have not read its code or used its tools. For some servers we also check how "
+    "sign-in works or confirm who publishes them. Those checks can fill in an axis, but they do not "
+    "change the tier."
+)
+
+AXES_NOTE = (
+    "Six of the seven axes describe one thing each. The seventh, Overall, is the scorer's summary "
+    "label, and it sets the tier."
+)
+
 
 class AxisCriteria(BaseModel):
     name: str
@@ -52,6 +64,8 @@ class ScoringAxisCriteriaResponse(BaseModel):
     axes: List[AxisCriteria]
     risk_tiers: List[RiskTier]
     tier_rule: str
+    basis: str
+    axes_note: str
     disclaimer: str
     criteria_version: str
 
@@ -64,6 +78,8 @@ def get_scoring_axis_criteria() -> ScoringAxisCriteriaResponse:
                            possible_labels=list(AXIS_LABELS[a])) for a in AXES],
         risk_tiers=[RiskTier(tier=t, meaning=TIER_PHRASES[t]) for t in AXIS_LABELS["overall_risk"]],
         tier_rule=TIER_RULE,
+        basis=BASIS,
+        axes_note=AXES_NOTE,
         disclaimer=DISCLAIMER,
         criteria_version=CRITERIA_VERSION,
     )

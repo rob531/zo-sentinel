@@ -1,0 +1,24 @@
+# Packages whose releases are read for per-version ratings, beside app/compromised_versions.json.
+# One per line: ecosystem:package=ADVISORY_ID[+ADVISORY_ID...]   (# starts a comment)
+# The ids are a floor: each must be found and must name that package. Other advisories for the
+# same package are found by tools/evidence/version_ratings_refresh.py from the public OSV export.
+# Removing a line drops the package from app/version_ratings.json: the tool asks for --allow-drop.
+npm:@antv/mcp-server-chart=MAL-2026-4069
+npm:@browserbasehq/mcp=MAL-2025-191195
+npm:@mastra/mcp-docs-server=MAL-2026-5956
+npm:@mcp-use/cli=MAL-2025-190867
+npm:@mcp-use/inspector=MAL-2025-190868
+npm:@postman/postman-mcp-server=MAL-2025-190909
+npm:@redhat-cloud-services/hcc-feo-mcp=MAL-2026-5129
+npm:@redhat-cloud-services/hcc-kessel-mcp=MAL-2026-5139
+npm:@redhat-cloud-services/hcc-pf-mcp=MAL-2026-5140
+npm:@squawk/mcp=MAL-2026-3448
+npm:@zapier/mcp-integration=MAL-2025-190918
+npm:autotel-mcp-instrumentation=MAL-2026-5224
+npm:create-mcp-use-app=MAL-2025-190922
+npm:ids-enterprise-mcp-server=MAL-2025-191107
+npm:mcp-knowledge-graph=MAL-2025-47327
+npm:postmark-mcp=MAL-2025-47604
+npm:proxy-seller-mcp=MAL-2026-10541
+npm:@bestcoolman/dev-mcp=MAL-2026-19052
+npm:mem0-mcp-server=MAL-2026-20011

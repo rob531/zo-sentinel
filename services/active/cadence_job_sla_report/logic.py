@@ -44,7 +44,7 @@ def get_cadence_job_sla_report(session: Session = Depends(get_session)) -> Caden
 
     # success count
     success_cnt = func.sum(
-        case([(CadenceJobRun.status == "success", 1)], else_=0)
+        case([(CadenceJobRun.status == "ok", 1)], else_=0)
     ).label("success_cnt")
 
     stmt = (
@@ -118,17 +118,17 @@ if __name__ == "__main__":
     now = datetime.datetime.utcnow()
     with SessionLocal() as s:
         # heartbeat_job – fast runs (no SLA breach)
-        add_run(s, "heartbeat_job", "success", now - datetime.timedelta(hours=1), now - datetime.timedelta(hours=1) + datetime.timedelta(seconds=100))
-        add_run(s, "heartbeat_job", "success", now - datetime.timedelta(hours=2), now - datetime.timedelta(hours=2) + datetime.timedelta(seconds=120))
+        add_run(s, "heartbeat_job", "ok", now - datetime.timedelta(hours=1), now - datetime.timedelta(hours=1) + datetime.timedelta(seconds=100))
+        add_run(s, "heartbeat_job", "ok", now - datetime.timedelta(hours=2), now - datetime.timedelta(hours=2) + datetime.timedelta(seconds=120))
 
         # scanner_job – one run exceeds 30 min threshold (SLA breach)
-        add_run(s, "scanner_job", "success", now - datetime.timedelta(hours=3), now - datetime.timedelta(hours=3) + datetime.timedelta(seconds=1900))
+        add_run(s, "scanner_job", "ok", now - datetime.timedelta(hours=3), now - datetime.timedelta(hours=3) + datetime.timedelta(seconds=1900))
 
         # good_job_a – normal runs
-        add_run(s, "good_job_a", "success", now - datetime.timedelta(hours=4), now - datetime.timedelta(hours=4) + datetime.timedelta(seconds=80))
+        add_run(s, "good_job_a", "ok", now - datetime.timedelta(hours=4), now - datetime.timedelta(hours=4) + datetime.timedelta(seconds=80))
 
         # good_job_b – normal runs
-        add_run(s, "good_job_b", "success", now - datetime.timedelta(hours=5), now - datetime.timedelta(hours=5) + datetime.timedelta(seconds=90))
+        add_run(s, "good_job_b", "ok", now - datetime.timedelta(hours=5), now - datetime.timedelta(hours=5) + datetime.timedelta(seconds=90))
 
         s.commit()
 

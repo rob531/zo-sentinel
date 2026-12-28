@@ -11,7 +11,7 @@ Mounted by app.main via _OPTIONAL_ROUTERS (exposes `router`).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -20,6 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app import rating_view as _rating
+from rating_evidence import UNRATED
+import served_tier as _served
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
@@ -43,7 +46,30 @@ class AxisDetail(BaseModel):
     p_top: Optional[float] = None
     p_critical: Optional[float] = None
     p_danger: Optional[float] = None
-    probs: Optional[Dict] = None
+    # The scorer writes probs as a JSON ARRAY (one probability per label index); a
+    # dict-only type failed validation on every scored server -> 500 (r11-139). Accept
+    # both stored shapes; any other shape is served as None via _probs(), never a 500.
+    probs: Optional[Union[List[Optional[float]], Dict]] = None
+
+
+def _probs(v):
+    """probs as stored when it is a list or dict; None for any other/unreadable shape."""
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, list) and all(x is None or _num(x) for x in v):
+        return v
+    return None
+
+
+def _num(x) -> bool:
+    """A JSON number the float field can hold (an int past float range would 500)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return False
+    try:
+        float(x)
+    except OverflowError:
+        return False
+    return True
 
 
 class DerivedFields(BaseModel):
@@ -57,8 +83,11 @@ class VerdictAxisDetailResponse(BaseModel):
     verdict: Optional[str] = None
     axes: Dict[str, AxisDetail]
     derived: DerivedFields
-    risk_tier: str
+    risk_tier: Optional[str] = None  # None = no tier shown (held-back pool)
     scored_at: Optional[datetime] = None
+    # Additive (r11-306), the GET /api/verdict/{id} rule (r11-259): an alias listing is answered
+    # by its canonical; requested_server_id is the id asked for when it differs.
+    requested_server_id: Optional[str] = None
 
 
 # ---- Risk-tier computation ---------------------------------------------------
@@ -112,7 +141,21 @@ def get_verdict_axis_detail(
     db: Session = Depends(get_session),
 ) -> VerdictAxisDetailResponse:
     """Return the full 7-axis breakdown for a server, with trust-gating applied
-    and a rule-override risk tier."""
+    and a rule-override risk tier.
+
+    An alias listing answers with its canonical's detail, as GET /api/verdict/{id} does
+    (r11-306: on prod 2026-12-27, 172 of 200 sampled alias listings got their own stale rows or
+    a 404 here while /api/verdict answered with the canonical). verdict_breakdown_api._answering_id
+    is pool-safe: a held-back pool alias with a non-pool canonical still answers as itself, and the
+    held-back check below runs on the listing that answers. If the canonical has no scores the
+    route 404s (its rule for a listed-but-unscored listing; /api/verdict calls it unassessed) and
+    never falls back to the alias's own stale rows (2 of 87,651 aliases on prod, 2026-12-27).
+    IDENTITY_RESOLVE=0 restores per-listing answers."""
+    from verdict_breakdown_api import _answering_id   # late, as server_compare_api's helpers are
+    requested = server_id
+    if db.get(McpServerRegistry, server_id) is not None:
+        server_id = _answering_id(db, server_id)
+    req_out = requested if requested != server_id else None
     reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
@@ -126,6 +169,11 @@ def get_verdict_axis_detail(
     mv = _latest_model_version(db, server_id)
     if mv is None:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+    if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
+        # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
+        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=None, axes={},
+                                         derived=DerivedFields(), risk_tier=None, scored_at=None,
+                                         requested_server_id=req_out)
 
     rows = (
         db.execute(
@@ -148,7 +196,7 @@ def get_verdict_axis_detail(
             p_top=r.p_top,
             p_critical=r.p_critical,
             p_danger=r.p_danger,
-            probs=r.probs,
+            probs=_probs(r.probs),
         )
         if r.label:
             labels[r.axis_name] = r.label
@@ -157,17 +205,23 @@ def get_verdict_axis_detail(
 
     gate = trust_gate(url, name, labels)
 
+    published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
+    if _rating.published(db, reg, labels, tier)[0] == UNRATED:
+        verdict = published = tier = UNRATED
+        axes.pop("overall_risk", None)
+
     return VerdictAxisDetailResponse(
         server_id=server_id,
         name=name,
         verdict=verdict,
         axes=axes,
         derived=DerivedFields(
-            published_overall_risk=gate.get("published_overall_risk"),
+            published_overall_risk=published,
             trusted=bool(gate.get("trusted")),
         ),
-        risk_tier=_compute_risk_tier(labels),
+        risk_tier=tier,
         scored_at=scored_at,
+        requested_server_id=req_out,
     )
 
 

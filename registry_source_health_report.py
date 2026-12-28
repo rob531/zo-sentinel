@@ -20,8 +20,9 @@ from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.bg_value import BackgroundValue
 from app.db import get_session
-from app.models import Base, McpServerRegistry
+from app.models import Base, McpLlmAxisScore, McpServerRegistry
 
 router = APIRouter(prefix="/api", tags=["registry_source_health"])
 
@@ -33,6 +34,45 @@ class SourceHealthItem(BaseModel):
     max_last_scanned: Optional[str] = None
     min_last_scanned: Optional[str] = None
     oldest_scan_hours_ago: Optional[float] = None
+    # The four fields above read the INGEST scan stamp (last_scanned/scan_count), which
+    # only registry ingest and metadata backfill write; scoring never does. So a null
+    # max_last_scanned means "no ingest scan stamp", NOT "never assessed": on prod
+    # glama/pulsemcp/mcp_registry/curated_hosted/candidate_promoter were all null while
+    # 67,879 of their servers were scored (r11-168). These two say which it is.
+    scanned_servers: int = 0
+    scored_servers: Optional[int] = None   # None = not known yet (UNKNOWN), never 0
+
+
+def _compute_scored_by_source() -> dict:
+    """Servers per registry_source with at least one axis-score row. Off the request
+    path (3.6 s on prod). RAISES on a failed read so BackgroundValue keeps its last
+    good value instead of caching an empty dict as 'nothing scored'."""
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('statement_timeout', '60000', true)"))
+        rows = db.execute(
+            select(McpServerRegistry.registry_source, func.count())
+            .where(McpServerRegistry.server_id.in_(
+                select(McpLlmAxisScore.server_id).distinct()))
+            .group_by(McpServerRegistry.registry_source)
+        ).all()
+        out: dict = {}
+        for s, n in rows:   # NULL / "" fold into "unknown" like the route does: SUM, never overwrite
+            k = s or "unknown"
+            out[k] = out.get(k, 0) + int(n)
+        return out
+
+
+_SCORED_BY_SOURCE = BackgroundValue(_compute_scored_by_source, ttl=600.0, err_ttl=60.0,
+                                    first_wait=1.5, name="registry_source_health_scored")
+
+
+def _scored_lookup() -> Optional[dict]:
+    try:
+        return _SCORED_BY_SOURCE.get()
+    except Exception:  # noqa: BLE001 -- display only; unknown, never a fake 0
+        return None
 
 
 def _to_iso(dt: Optional[datetime]) -> Optional[str]:
@@ -63,11 +103,13 @@ def get_registry_source_health(
             func.avg(McpServerRegistry.scan_count).label("avg_scan_count"),
             func.max(McpServerRegistry.last_scanned).label("max_last_scanned"),
             func.min(McpServerRegistry.last_scanned).label("min_last_scanned"),
+            func.count(McpServerRegistry.last_scanned).label("scanned_servers"),
         )
         .group_by(McpServerRegistry.registry_source)
         .order_by(func.count().desc())
     ).all()
 
+    scored = _scored_lookup()   # None until the first off-request read lands
     now = datetime.now(timezone.utc)
     results: List[SourceHealthItem] = []
     for row in rows:
@@ -89,6 +131,8 @@ def get_registry_source_health(
                 max_last_scanned=_to_iso(max_scanned),
                 min_last_scanned=_to_iso(min_scanned),
                 oldest_scan_hours_ago=round(oldest_hours, 2) if oldest_hours is not None else None,
+                scanned_servers=int(row[5] or 0),
+                scored_servers=(int(scored.get(source, 0)) if isinstance(scored, dict) else None),
             )
         )
     return results

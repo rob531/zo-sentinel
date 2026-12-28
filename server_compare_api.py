@@ -18,9 +18,12 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app import rating_view as _rating
+from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from verdict_breakdown_api import (
     get_principal, charge_lookup, Principal, _latest_model_version, AXES,
+    _answering_id, _withheld_ids,
 )
 
 router = APIRouter(prefix="/api", tags=["compare"])
@@ -42,6 +45,19 @@ class CompareServer(BaseModel):
     published_overall_risk: Optional[str] = None    # trust_gate-capped (DERIVED, not stored)
     trusted: bool = False
     axes: Dict[str, AxisCell] = {}
+    # Parity with GET /api/verdict/{id} (r11-182): the same trust_gate record, so a side-by-side
+    # pick never hides what the single-server page warns about. All additive.
+    status: str = "scored"                          # scored | unrated | unassessed | not_found
+    scored_at: Optional[str] = None
+    trust_basis: Optional[str] = None
+    masquerade_flag: bool = False                   # possible brand impersonation
+    display_label: Optional[str] = None
+    report: Optional[dict] = None                   # the published report that set the tier
+    # Additive (r11-302), the /api/verdict/{id} rule (r11-259): an alias listing is answered by
+    # its canonical (requested_server_id = the id asked for), and a held-back pool listing whose
+    # tier the public page hides serves no labels (status "withheld").
+    requested_server_id: Optional[str] = None
+    tier_withheld: bool = False
 
 
 class CompareResponse(BaseModel):
@@ -59,28 +75,65 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
         raise HTTPException(status_code=400, detail="Provide between 2 and 8 server_ids")
     charge_lookup(db, principal)   # a comparison counts as one lookup
 
+    # Each id is answered as GET /api/verdict/{id} answers it (r11-302: on prod 2026-12-27 this
+    # route served alias listings their own stale rows and hidden pool listings their tier).
+    answering = [(_answering_id(db, s) if db.get(McpServerRegistry, s) is not None else s)
+                 for s in server_ids]
+    withheld = _withheld_ids(db, sorted(set(answering)))   # failed pool read -> withholds all
     out: List[CompareServer] = []
-    for sid in server_ids:
+    for requested, sid in zip(server_ids, answering):
+        req_out = requested if requested != sid else None
         mv = _latest_model_version(db, sid)
+        reg = db.get(McpServerRegistry, sid)
         if mv is None:
-            out.append(CompareServer(server_id=sid, found=False))
+            if reg is None:
+                out.append(CompareServer(server_id=sid, requested_server_id=req_out,
+                                         found=False, status="not_found"))
+            else:   # listed but not scored yet: what /api/verdict calls unassessed, not "not found"
+                out.append(CompareServer(
+                    server_id=sid, requested_server_id=req_out,
+                    found=True, name=reg.name, url=reg.url, status="unassessed",
+                    published_overall_risk="UNASSESSED",
+                    scored_at=(reg.last_assessed.isoformat() if reg.last_assessed else None),
+                    display_label="Queued for automated 7-axis assessment"))
+            continue
+        if sid in withheld:
+            # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
+            # (app.rating_view.tier_hidden): serve the listing, never a label.
+            out.append(CompareServer(
+                server_id=sid, requested_server_id=req_out, found=True,
+                name=reg.name if reg else None, url=reg.url if reg else None,
+                status="withheld", tier_withheld=True, display_label="Rating withheld"))
             continue
         rows = db.execute(select(McpLlmAxisScore).where(
             McpLlmAxisScore.server_id == sid,
             McpLlmAxisScore.model_version == mv)).scalars().all()
-        reg = db.get(McpServerRegistry, sid)
         url = reg.url if reg else None
         name = reg.name if reg else None
+        scored_ts = max((r.scored_at for r in rows if r.scored_at), default=None)
         labels = {r.axis_name: r.label for r in rows if r.label}
         axes = {r.axis_name: AxisCell(label=r.label, label_index=r.label_index, p_top=r.p_top)
                 for r in rows}
         gate = trust_gate(url, name, labels)   # returns a dict; unpack it
+        shown, _ev = _rating.published(db, reg, labels,
+                                       gate.get("published_overall_risk") or labels.get("overall_risk"))
+        if shown == UNRATED:
+            axes.pop("overall_risk", None)
         out.append(CompareServer(
-            server_id=sid, found=True, name=name, url=url, model_version=mv,
-            model_overall_risk=gate.get("original_overall_risk") or labels.get("overall_risk"),
-            published_overall_risk=gate.get("published_overall_risk") or labels.get("overall_risk"),
+            server_id=sid, requested_server_id=req_out, found=True, name=name, url=url,
+            model_version=mv,
+            model_overall_risk=(None if shown == UNRATED else
+                                gate.get("original_overall_risk") or labels.get("overall_risk")),
+            published_overall_risk=shown,
             trusted=bool(gate.get("trusted")),
-            axes=axes))
+            axes=axes,
+            status=("unrated" if shown == UNRATED else "scored"),
+            scored_at=(scored_ts.isoformat() if scored_ts else (
+                reg.last_assessed.isoformat() if reg and reg.last_assessed else None)),
+            trust_basis=gate.get("trust_basis"),
+            masquerade_flag=bool(gate.get("masquerade_flag")),
+            display_label=gate.get("display_label"),
+            report=gate.get("report")))
     return CompareResponse(servers=out)
 
 

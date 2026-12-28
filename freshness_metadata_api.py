@@ -25,8 +25,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import McpLlmAxisScore
-from verdict_breakdown_api import Principal, get_principal
+from app.models import McpLlmAxisScore, McpServerRegistry
+from serving_model_allowlist import serving_model_allowlist
+from verdict_breakdown_api import Principal, _answering_id, _withheld_ids, get_principal
 
 router = APIRouter(prefix="/api", tags=["freshness"])
 
@@ -48,21 +49,50 @@ def sla_days() -> int:
 def server_freshness(db: Session, server_id: str,
                      now: Optional[datetime] = None) -> dict:
     """Pure business fn. UNKNOWN when the server has never been scored --
-    downstream keyed surfaces MUST treat UNKNOWN as not-fresh (fail closed)."""
+    downstream keyed surfaces MUST treat UNKNOWN as not-fresh (fail closed).
+
+    Freshness is read from the listing GET /api/verdict/{id} answers with (r11-334): an alias
+    listing answers with its canonical (verdict_breakdown_api._answering_id, pool-safe), so the
+    age reported is the age of the score actually served. On prod 2026-12-28 (main 9a36ddb6)
+    181/200 sampled alias listings got their own rows' age here instead, 111 of them UNKNOWN
+    (never scored) while /api/verdict served a scored canonical. requested_server_id (additive)
+    is the id asked for when it differs. IDENTITY_RESOLVE=0 restores per-listing answers.
+    When the operator arms SERVING_FULL_MODEL_ALLOWLIST, only rows on it count, as in
+    _latest_model_version: an off-allowlist write is never served, so it can't make a score FRESH.
+
+    A scored held-back pool listing (verdict_breakdown_api._withheld_ids, the /api/verdict rule) is
+    answered as GET /api/verdict/{id} answers it, "withheld": no scored_at, no model_version, and
+    sla_status UNKNOWN, so is_fresh() fails closed and no keyed/badge surface passes the gate for a
+    rating the public page hides (r11-337). tier_withheld=True marks it (additive). A failed pool
+    read withholds, as in _withheld_ids. An unscored pool listing stays UNKNOWN, as verdict's
+    "unassessed"."""
+    requested = server_id
+    if db.get(McpServerRegistry, server_id) is not None:   # get_verdict's exact rule
+        server_id = _answering_id(db, server_id)
+    q = (select(McpLlmAxisScore.scored_at, McpLlmAxisScore.model_version)
+         .where(McpLlmAxisScore.server_id == server_id,
+                McpLlmAxisScore.scored_at.is_not(None)))
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
     row = db.execute(
-        select(McpLlmAxisScore.scored_at, McpLlmAxisScore.model_version)
-        .where(McpLlmAxisScore.server_id == server_id,
-               McpLlmAxisScore.scored_at.is_not(None))
-        .order_by(McpLlmAxisScore.scored_at.desc())
+        q.order_by(McpLlmAxisScore.scored_at.desc(),
+                   McpLlmAxisScore.model_version.desc())
         .limit(1)).first()
     days = sla_days()
+    out = {"server_id": server_id}
+    if requested != server_id:
+        out["requested_server_id"] = requested
     if row is None:
-        return {"server_id": server_id, "last_scored_at": None,
+        return {**out, "last_scored_at": None,
                 "model_version": None, "sla_days": days, "sla_status": UNKNOWN}
+    if server_id in _withheld_ids(db, [server_id]):
+        return {**out, "last_scored_at": None, "model_version": None, "sla_days": days,
+                "sla_status": UNKNOWN, "tier_withheld": True}
     scored_at, model_version = row
     now = now or datetime.utcnow()
     status = FRESH if now - scored_at <= timedelta(days=days) else STALE
-    return {"server_id": server_id, "last_scored_at": scored_at.isoformat(),
+    return {**out, "last_scored_at": scored_at.isoformat(),
             "model_version": model_version, "sla_days": days,
             "sla_status": status}
 

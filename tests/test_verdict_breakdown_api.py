@@ -50,6 +50,11 @@ def client():
             d.close()
 
     app.dependency_overrides[get_session] = _override
+    # /api/* needs a Clerk principal (get_principal -> 401 without a token). An insider
+    # principal also skips the daily public quota, whose api_usage table this SQLite
+    # fixture does not create; the trust-cap behaviour under test is role-independent.
+    app.dependency_overrides[vapi.get_principal] = lambda: vapi.Principal(
+        user_id="test-insider", role="insider")
     return TestClient(app)
 
 

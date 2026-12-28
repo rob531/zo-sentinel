@@ -4,6 +4,7 @@ from typing import List
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpServerRegistry
+from app.read_surface_guard import require_small_corpus
 
 router = APIRouter()
 
@@ -24,6 +25,7 @@ def get_call_graph(db: Session = Depends(get_session)):
 
 @router.get("/probes/routers/callers", response_model=UncalledRouterResponse)
 def get_uncalled_routers(db: Session = Depends(get_session)):
+    require_small_corpus(db)
     routing_registry = get_routing_registry(db)
     call_graph = get_call_graph(db)
 

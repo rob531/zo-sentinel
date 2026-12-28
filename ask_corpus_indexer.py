@@ -33,12 +33,13 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import (AskCorpusDoc, McpLlmAxisScore, McpServerRegistry,
                         VulnAdvisory, VulnLink)
-from facet_enum_service import latest_global_model_version
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["ask"])
 
 DESC_HEAD_CHARS = 400
+_OWN = object()          # build_doc default: the listing's own registry tier/verdict
+WITHHELD = "withheld"    # tier/verdict text for a server whose public page hides its tier
 _TOKEN_RX = re.compile(r"[a-z0-9_]{2,40}")
 
 
@@ -74,7 +75,9 @@ def terms_not_in_snippet(snippet: Optional[str],
 
 def build_doc(server: McpServerRegistry,
               axis_labels: Dict[str, str],
-              cves: Optional[List[str]] = None) -> dict:
+              cves: Optional[List[str]] = None,
+              tier: Optional[str] = _OWN,
+              verdict: Optional[str] = _OWN) -> dict:
     """One corpus doc: snippet (human-readable, citation-ready) + field-scoped
     terms so retrieval can weight name > verdict/tier > axes > description.
 
@@ -83,17 +86,26 @@ def build_doc(server: McpServerRegistry,
     as exact snippet substrings, so until the ids are IN the snippet the
     matcher can only ever return []. The segment and the `cve` terms field are
     emitted ONLY when links exist, so unlinked docs keep their content_hash and
-    a reindex touches just the linked rows."""
+    a reindex touches just the linked rows.
+
+    r11-235: `tier`/`verdict` default to the listing's own registry columns (the
+    pre-fix shape, kept for direct callers); reindex passes what the server's public
+    page shows (_served_for), so an alias listing cites its canonical's tier and a
+    held-back pool listing cites none."""
+    if tier is _OWN:
+        tier = server.risk_tier
+    if verdict is _OWN:
+        verdict = server.verdict
     desc_head = (server.description or "")[:DESC_HEAD_CHARS]
     axis_text = " ".join(f"{a}={l}" for a, l in sorted(axis_labels.items()))
     cve_text = " ".join(cves or [])
     cve_seg = f"cve={cve_text} | " if cve_text else ""
-    snippet = (f"{server.name or server.server_id} | verdict={server.verdict} "
-               f"tier={server.risk_tier} source={server.registry_source} | "
+    snippet = (f"{server.name or server.server_id} | verdict={verdict} "
+               f"tier={tier} source={server.registry_source} | "
                f"{axis_text} | {cve_seg}{desc_head}")
     terms = {
         "name": tokenize(server.name),
-        "verdict": tokenize(f"{server.verdict} {server.risk_tier} "
+        "verdict": tokenize(f"{verdict} {tier} "
                             f"{server.registry_source}"),
         "axes": tokenize(" ".join(list(axis_labels.keys()) +
                                   list(axis_labels.values()))),
@@ -111,7 +123,8 @@ def _content_hash(doc: dict) -> str:
 
 def _axis_labels_for(db: Session, sids: Sequence[str],
                      mv: Optional[str]) -> Dict[str, Dict[str, str]]:
-    """Axis labels for ONE chunk of server_ids only -- never the whole fleet."""
+    """Axis labels at ONE model_version for one chunk of server_ids (kept for callers;
+    reindex reads each server's own served model via _served_for)."""
     out: Dict[str, Dict[str, str]] = {}
     if mv and sids:
         for sid, axis, label in db.execute(
@@ -121,6 +134,91 @@ def _axis_labels_for(db: Session, sids: Sequence[str],
                        McpLlmAxisScore.server_id.in_(list(sids)))):
             if label:
                 out.setdefault(sid, {})[axis] = str(label)
+    return out
+
+
+def _served_for(db: Session, servers: Sequence[McpServerRegistry]) -> Dict[str, tuple]:
+    """{listing_id: (tier, verdict, axis_labels)} as the listing's public page shows them,
+    for ONE chunk (bounded: the chunk plus its canonicals, never the fleet).
+
+    r11-235. The corpus used to carry each LISTING's own registry tier/verdict and its axis
+    labels at the single global newest model (facet_enum_service.latest_global_model_version).
+    Prod 2026-12-26: 42/60 alias listings cited a tier their page contradicts (10 HIGH/CRITICAL
+    cited lower), and 29/60 plain servers carried another model's (or no) axes, because the
+    served model differs per server (v5 224k, v3.0 157k, v3.4 81k at the time).
+
+    Same rules as the per-server routes, batched:
+      * answer id = app.rating_view.pool_safe_canonical (canonical_of, except a hidden
+        held-back pool alias with a non-pool canonical answers as itself);
+      * model = verdict_breakdown_api._latest_model_version (newest scored_at, model_version
+        tie-break, SERVING_FULL_MODEL_ALLOWLIST honoured);
+      * a tier the pool hides (app.rating_view.tier_hidden) is WITHHELD with no axes, never the
+        stale registry tier (served_tier.registry_target leaves the pool's column untouched).
+    Fails toward withholding: if the pool read fails, every listing in the chunk answers as
+    itself and nothing in the pool shows a tier."""
+    import served_tier as S
+    from app.identity import canonical_map
+    from serving_model_allowlist import serving_model_allowlist
+
+    # reg: server_id -> (name, description, url, risk_tier, verdict); canonicals outside the
+    # chunk are read as plain columns (no ORM objects: the 1GB worker's memory bound).
+    reg = {s.server_id: (s.name, s.description, s.url, s.risk_tier, s.verdict)
+           for s in servers}
+    sids = sorted(reg)
+    cmap = canonical_map(db, sids) if sids else {}
+    ids = sorted(set(sids) | set(cmap.values()))
+    missing = [i for i in ids if i not in reg]
+    R = McpServerRegistry
+    for k in range(0, len(missing), 1000):
+        for sid, *cols in db.execute(select(R.server_id, R.name, R.description, R.url,
+                                            R.risk_tier, R.verdict)
+                                     .where(R.server_id.in_(missing[k:k + 1000]))):
+            reg[sid] = tuple(cols)
+    allow = serving_model_allowlist()
+    rows: Dict[str, list] = {}
+    for k in range(0, len(ids), 1000):
+        q = (select(McpLlmAxisScore.server_id, McpLlmAxisScore.axis_name,
+                    McpLlmAxisScore.label, McpLlmAxisScore.model_version,
+                    McpLlmAxisScore.scored_at)
+             .where(McpLlmAxisScore.server_id.in_(ids[k:k + 1000])))
+        if allow is not None:
+            q = q.where(McpLlmAxisScore.model_version.in_(allow))
+        for sid, axis, label, mv, ts in db.execute(q):
+            rows.setdefault(sid, []).append((axis, label, mv, ts))
+
+    def served_mv(sid):
+        best = None
+        for _, _, mv, ts in rows.get(sid, ()):
+            key = (ts is not None, ts, mv or "")
+            if best is None or key > best[0]:
+                best = (key, mv)
+        return best[1] if best else None
+
+    mvs = {i: served_mv(i) for i in ids}
+    try:
+        held = {i for i in ids if i in reg and S.held_back(*reg[i][:3])}
+        pool_ok = True
+    except Exception:  # noqa: BLE001 -- withhold rather than guess
+        held, pool_ok = set(ids), False
+    released = {i for i in held if pool_ok and mvs.get(i) in S.HYBRID_MODEL_VERSIONS}
+
+    out: Dict[str, tuple] = {}
+    for sid in sids:
+        canon = cmap.get(sid, sid)
+        if canon not in reg:
+            canon = sid
+        if not pool_ok:
+            ans = sid
+        elif canon != sid and sid in held and canon not in held and sid not in released:
+            ans = sid
+        else:
+            ans = canon
+        if ans in held and ans not in released:
+            out[sid] = (WITHHELD, WITHHELD, {})
+            continue
+        mv = mvs.get(ans)
+        labels = {a: str(l) for a, l, m, _ in rows.get(ans, ()) if m == mv and l}
+        out[sid] = (reg[ans][3], reg[ans][4], labels)
     return out
 
 
@@ -151,8 +249,8 @@ def reindex(db: Session, batch_size: int = 1000, limit: int = 0,
             chunk_size = max(1, int(os.environ.get("ASK_REINDEX_CHUNK", "2000")))
         except (TypeError, ValueError):
             chunk_size = 2000
-    mv = latest_global_model_version(db)
-    stats = {"scanned": 0, "written": 0, "unchanged": 0, "model_version": mv,
+    stats = {"scanned": 0, "written": 0, "unchanged": 0,
+             "model_version": "per-server served",
              "chunk_size": chunk_size}
     last_sid = ""
     while True:
@@ -169,15 +267,16 @@ def reindex(db: Session, batch_size: int = 1000, limit: int = 0,
             break
         sids = [s.server_id for s in servers]
         last_sid = sids[-1]
-        axis_map = _axis_labels_for(db, sids, mv)
+        served = _served_for(db, servers)
         cve_map = _cve_ids_for(db, sids)
         existing = {r.server_id: r for r in db.execute(
             select(AskCorpusDoc)
             .where(AskCorpusDoc.server_id.in_(sids))).scalars()}
         for server in servers:
             stats["scanned"] += 1
-            doc = build_doc(server, axis_map.get(server.server_id, {}),
-                            cve_map.get(server.server_id))
+            tier, verdict, labels = served[server.server_id]
+            doc = build_doc(server, labels, cve_map.get(server.server_id),
+                            tier=tier, verdict=verdict)
             h = _content_hash(doc)
             row = existing.get(server.server_id)
             if row is not None and row.content_hash == h:

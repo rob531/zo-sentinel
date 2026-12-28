@@ -73,7 +73,7 @@
   <h2>Dispute a risk score</h2>
   <p class="sub">Think we got a server wrong? Tell us which server, what tier you believe is right,
      and why. Disputes are reviewed by an admin, and the outcome is recorded — this is how the
-     registry gets better. Signing in is required so we can follow up on your dispute.</p>
+     registry gets better. We decide every dispute within 10 business days. Every decided dispute is public: <a href="/disputes/log">see the log</a>. Signing in is required so we can follow up on your dispute.</p>
 
   <div class="signin" id="signinNote" style="display:none">
     You need to <a href="/app">sign in</a> to submit a dispute.
@@ -101,7 +101,8 @@
   </select>
 
   <label for="why">Explanation</label>
-  <textarea id="why" placeholder="What's wrong, and what evidence supports the tier you propose? (min 10 characters)"></textarea>
+  <textarea id="why" aria-describedby="whyHint" placeholder="What's wrong, and what evidence supports the tier you propose? (min 10 characters)"></textarea>
+  <div class="hint" id="whyHint">Your explanation will be public. Your account details won't be shown. Please leave out anything private.</div>
 
   <div class="bar">
     <button id="sendBtn">Submit dispute</button>
@@ -163,7 +164,7 @@ async function send(){
   finally{clearTimeout(timer);$('sendBtn').disabled=false;}
 }
 $('sendBtn').onclick=send;
-try{const q=new URLSearchParams(location.search).get('server_id');if(q&&!$('sid').value)$('sid').value=q.slice(0,128);}catch(e){}
+try{const q=new URLSearchParams(location.search).get('server_id')||new URLSearchParams(location.hash.slice(1)).get('server_id');if(q&&!$('sid').value)$('sid').value=q.slice(0,128);}catch(e){}
 
 const CLERK_PK="__CLERK_PK__";
 function clerkHost(pk){try{return atob(pk.split('_')[2]).replace(/\$+$/,'');}catch(e){return '';}}

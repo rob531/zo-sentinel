@@ -29,6 +29,7 @@ from __future__ import annotations
 import hmac
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -190,10 +191,42 @@ def _worker_session() -> Session:
     return SessionLocal()
 
 
+_WAIT_POLL_S = 15
+
+
+def _wait_for_earlier_jobs(db: Session, run_id: int) -> int:
+    """Hold this run until earlier-started cadence runs finish; return the
+    seconds waited.
+
+    The daily trigger fires both jobs seconds apart and a web machine has 1 GB
+    and no swap: on 2026-12-23 runs 303 + 304 overlapped and the worker was
+    OOM-killed; the same reindex alone finished in 155s. Only LOWER ids are
+    waited for, so two runs can never wait on each other. The wait is capped
+    (CADENCE_SERIAL_WAIT_S, default 3600; 0 disables) because a killed run
+    reads 'running' until it is reaped; past the cap this run proceeds.
+    """
+    cap = _env_int("CADENCE_SERIAL_WAIT_S", 3600)
+    cutoff = datetime.utcnow() - timedelta(
+        hours=_env_int("CADENCE_ZOMBIE_HOURS", 6))
+    started = time.monotonic()
+    while True:
+        busy = db.execute(
+            select(func.count()).select_from(CadenceJobRun)
+            .where(CadenceJobRun.status == "running",
+                   CadenceJobRun.id < run_id,
+                   CadenceJobRun.started_at >= cutoff)).scalar() or 0
+        db.commit()  # hand the connection back to the pool while waiting
+        waited = int(time.monotonic() - started)
+        if not busy or waited >= cap:
+            return waited
+        time.sleep(_WAIT_POLL_S)
+
+
 def _run_snapshots(run_id: int) -> None:
     db = _worker_session()
     got_lock = False
     try:
+        _wait_for_earlier_jobs(db, run_id)
         run = db.get(CadenceJobRun, run_id)
         got_lock = _acquire(db, JOB_SNAPSHOTS)
         if not got_lock:
@@ -211,19 +244,35 @@ def _run_snapshots(run_id: int) -> None:
             return
         events = 0
         snapped = 0
+        boundaries = []   # r11-166: perspectives diffed like-with-like across a model flip
+        # r11-319: one exact hidden pool read per run, before any event is queued; a failed
+        # read fails the run (no events, no snapshot) rather than store withheld tiers.
+        from perspective_query_api import hidden_pool_ids
+        hidden = hidden_pool_ids(db)
         for pid in ids:
             # diff vs the previous baseline queues PerspectiveEvent rows
             # (the trust-diff product loop) ...
-            d = diff_perspective(db, pid, queue_events=True)
+            d = diff_perspective(db, pid, queue_events=True, hidden=hidden)
             if not d.get("baseline"):
                 events += (len(d.get("entered") or []) + len(d.get("left") or [])
                            + len(d.get("tier_changed") or []))
+                if d.get("model_boundary"):
+                    boundaries.append(d["model_boundary"])
             # ... then re-baseline: exactly one snapshot per perspective/cycle.
-            snapshot_perspective(db, pid)
+            snapshot_perspective(db, pid, hidden=hidden)
             snapped += 1
         _finish(db, run, "ok", snapped,
-                {"perspectives": snapped, "events_queued": events})
+                {"perspectives": snapped, "events_queued": events,
+                 "model_boundary": (boundaries[0] if boundaries else None),
+                 "model_boundary_perspectives": len(boundaries)})
     except Exception as e:  # forced-fail gate G2: status=failed, lock released
+        # r11-319: a failed statement (the hidden pool read, a membership query) leaves a
+        # PG transaction aborted; without the rollback _finish's commit fails silently, the
+        # run stays 'running' and _release cannot run, so the session lock outlives the run.
+        try:
+            db.rollback()
+        except Exception:
+            pass
         try:
             run = db.get(CadenceJobRun, run_id)
             if run is not None:
@@ -232,6 +281,10 @@ def _run_snapshots(run_id: int) -> None:
             pass
     finally:
         if got_lock:
+            try:
+                db.rollback()
+            except Exception:
+                pass
             _release(db, JOB_SNAPSHOTS)
         db.close()
 
@@ -263,10 +316,32 @@ def _drift_stats(db: Session) -> dict:
             "scores_newer_than_index": newer}
 
 
+def _unfinished_reindex(db: Session) -> Optional[int]:
+    """Run id of the latest reindex attempt if it FAILED, else None.
+
+    reindex() commits per chunk, so a worker killed partway (Fly OOM,
+    2026-12-23 run 304) leaves max(indexed_at) fresh while thousands of rows
+    are still missing. scores_newer_than_index then reads False and every
+    later check is a no-op (run 305). Clean-check rows carry triggered=False
+    and are not attempts, so they never mask a failed one. A killed run reads
+    'running' until _reap_zombies marks it failed; until then it is left
+    alone, because it may still be working.
+    """
+    for run in db.execute(
+            select(CadenceJobRun)
+            .where(CadenceJobRun.job == JOB_DRIFT)
+            .order_by(CadenceJobRun.id.desc())).scalars():
+        if (run.detail or {}).get("triggered") is False:
+            continue
+        return run.id if run.status == "failed" else None
+    return None
+
+
 def _run_reindex(run_id: int) -> None:
     db = _worker_session()
     got_lock = False
     try:
+        _wait_for_earlier_jobs(db, run_id)
         run = db.get(CadenceJobRun, run_id)
         got_lock = _acquire(db, JOB_DRIFT)
         if not got_lock:
@@ -344,8 +419,10 @@ def _graded_stats(db: Session, force: bool = False) -> tuple[dict, bool]:
     """
     stats = _drift_stats(db)
     stats["threshold_pct"] = _env_float("CADENCE_DRIFT_PCT", 5.0)
+    stats["unfinished_reindex_run"] = _unfinished_reindex(db)
     triggered = bool(force or stats["drift_pct"] > stats["threshold_pct"]
-                     or stats["scores_newer_than_index"])
+                     or stats["scores_newer_than_index"]
+                     or stats["unfinished_reindex_run"] is not None)
     return stats, triggered
 
 
@@ -528,5 +605,18 @@ if __name__ == "__main__":
     h3 = client.get("/api/admin/cadence/health", headers=H).json()
     assert h3["zombie_running"] == 0, h3
     assert h3["alert"] is False, h3
+
+    # 7) the check that reaped the zombie also resumed its unfinished reindex
+    # (2026-12-23 scar: run 304 died partway, 305 called the index complete).
+    s = TestSession()
+    resumed = s.execute(
+        select(CadenceJobRun).where(CadenceJobRun.job == JOB_DRIFT)
+        .order_by(CadenceJobRun.id.desc()).limit(1)).scalars().first()
+    assert resumed.id > zid and "reindex" in (resumed.detail or {}), resumed.detail
+    s.close()
+    # a completed reindex settles it: the next check is a clean no-op
+    r7 = client.post("/api/admin/cadence/ask/drift-check", headers=H).json()
+    assert r7["triggered"] is False, r7
+    assert r7["drift"]["unfinished_reindex_run"] is None, r7
 
     print("PASS")

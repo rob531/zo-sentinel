@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.paging import MAX_OFFSET
 from typing import List, Optional
 from app.db import get_session
 from app.models import McpScoreDispute
@@ -7,13 +8,16 @@ import requests
 
 router = APIRouter()
 
-def get_dispute(server_id: str, status: Optional[str] = None, limit: int = 100, offset: int = 0, db: Session = Depends(get_session)) -> List[dict]:
+def get_dispute(server_id: str, status: Optional[str] = None, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=MAX_OFFSET), db: Session = Depends(get_session)) -> List[dict]:
     query = db.query(McpScoreDispute).filter(McpScoreDispute.server_id == server_id)
 
     if status:
         query = query.filter(McpScoreDispute.status == status)
 
-    disputes = query.limit(limit).offset(offset).all()
+    # Newest first, id (PK) last: without any ORDER BY offset pages came back in
+    # plan order, so a dispute could repeat or vanish between pages (r11-147).
+    disputes = (query.order_by(McpScoreDispute.created_at.desc(), McpScoreDispute.id.desc())
+                .limit(limit).offset(offset).all())
 
     # Public route: no account identifiers or reviewer notes in the record.
     return [

@@ -38,6 +38,8 @@ class DisputeCreate(BaseModel):
 class DisputeDecision(BaseModel):
     decision: str
     admin_note: Optional[str] = None
+    # Shown to everyone on /disputes/log and /disputes/{id}. Keep private detail in admin_note.
+    public_reason: Optional[str] = None
 
 @router.post('/disputes')
 def create_dispute(
@@ -148,6 +150,8 @@ def resolve_dispute(
 
     dispute.status = decision.decision
     dispute.admin_note = decision.admin_note
+    if decision.public_reason is not None:
+        dispute.public_reason = decision.public_reason.strip()[:2000] or None
     dispute.resolved_at = datetime.now(timezone.utc)
     db.commit()
 

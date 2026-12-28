@@ -28,7 +28,7 @@ import re
 from typing import Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -106,18 +106,32 @@ def _servers_with_ti_ref(db: Session) -> Set[str]:
     return hit
 
 
-def extend_facets(db: Session, facets: Dict[str, List[dict]]) -> None:
+def extend_facets(db: Session, facets: Dict[str, List[dict]], member=None) -> None:
     """Add the two boolean vuln facets IN PLACE. No-op when the kill-switch
-    is off -- an off switch must leave zero trace in the facet universe."""
+    is off -- an off switch must leave zero trace in the facet universe.
+
+    `member` (r11-311): the registry predicate a filtered perspective counts with
+    (facet_enum_service._server_pred). has_known_cve is clickable
+    (perspective_query_api.compile_filters: EXISTS vuln_link), so it counts registry
+    rows under `member` with / without a vuln_link -- what each click returns. Before,
+    `true` counted distinct vuln_link server ids (alias listings and ids with no
+    registry row included) and `false` was every listing minus that. None = no
+    predicate. referenced_in_threat_intel is unchanged: compile_filters has no
+    predicate for it, so it has no click total to agree with."""
     if not kill_switch_on():
         return
     total = db.execute(
         select(func.count()).select_from(McpServerRegistry)).scalar() or 0
-    linked = db.execute(
-        select(func.count(func.distinct(VulnLink.server_id)))).scalar() or 0
+    has_cve = exists(select(VulnLink.advisory_id).where(
+        VulnLink.server_id == McpServerRegistry.server_id))
+    base = select(func.count()).select_from(McpServerRegistry)
+    if member is not None:
+        base = base.where(member)
+    linked = int(db.execute(base.where(has_cve)).scalar() or 0)
+    clean = int(db.execute(base.where(~has_cve)).scalar() or 0)
     facets["has_known_cve"] = [
-        {"value": "true", "count": int(linked)},
-        {"value": "false", "count": max(0, total - int(linked))}]
+        {"value": "true", "count": linked},
+        {"value": "false", "count": clean}]
     ti = len(_servers_with_ti_ref(db))
     facets["referenced_in_threat_intel"] = [
         {"value": "true", "count": ti},

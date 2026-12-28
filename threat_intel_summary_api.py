@@ -5,16 +5,29 @@ Reads from three threat tables:
   - vuln_links JOIN vuln_advisories: advisories by severity
   - vuln_links: direct linkage count
 
-Output: {server_id, threat_refs, vuln_advisories, overall_threat_level, fetched_at}
+Output: {server_id, threat_refs, vuln_advisories, overall_threat_level, fetched_at,
+         served_at, feeds}
+
+r11-118 (2026-12-24): `fetched_at` used to be datetime.now() -- the moment the response
+was built -- so every call claimed the evidence was fetched just now. On prod the OTX
+references were last fetched 2026-07-04, and a 0-ref / 0-advisory answer read as a fresh
+"none". `fetched_at` is now the as-of time of the evidence: the OLDER of the two feeds'
+newest fetch (the summary is no fresher than its stalest input), and null when either
+feed has never been fetched (control a: no evidence time is unknown, never "now").
+`served_at` carries the response time; `feeds` gives each feed's newest fetch. The
+threat level is computed exactly as before.
 """
 from __future__ import annotations
 
+import threading
+import time
+import weakref
 from datetime import datetime, timezone
-from typing import Dict, Literal
+from typing import Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -35,15 +48,81 @@ class VulnAdvisoriesSummary(BaseModel):
     osv_count: int
 
 
+class FeedAsOf(BaseModel):
+    last_fetched_at: Optional[str] = None
+
+
+class Feeds(BaseModel):
+    threat_intel_refs: FeedAsOf
+    vuln_advisories: FeedAsOf
+
+
 class ThreatIntelSummary(BaseModel):
     server_id: str
     threat_refs: ThreatRefs
     vuln_advisories: VulnAdvisoriesSummary
     overall_threat_level: Literal["none", "low", "medium", "high", "critical"]
-    fetched_at: str
+    fetched_at: Optional[str] = None
+    served_at: str
+    feeds: Feeds
 
 
 THREAT_LEVEL_ORDER = ("none", "low", "medium", "high", "critical")
+
+# The feeds' newest fetch moves only when an ingestor runs, so one MAX per table every
+# few minutes is enough on an unauthenticated route (shared-cpu prod, r11-74).
+_FEED_TTL_SECONDS = 300.0
+_FEED_CACHE: dict = {"bind": None, "at": None, "value": None}
+_FEED_LOCK = threading.Lock()      # guards _FEED_CACHE reads/writes (never held over a query)
+_REFRESH_LOCK = threading.Lock()   # single-flight: one MAX pair at a time, not one per caller
+
+
+def _iso(v) -> Optional[str]:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        if v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc).isoformat()
+    return None  # an unparseable driver value is unknown, not a time
+
+
+def _cached(bind) -> Optional[Dict[str, Optional[str]]]:
+    with _FEED_LOCK:
+        ref = _FEED_CACHE["bind"]
+        if (ref is not None and ref() is bind and _FEED_CACHE["value"] is not None
+                and time.monotonic() - _FEED_CACHE["at"] < _FEED_TTL_SECONDS):
+            return dict(_FEED_CACHE["value"])
+    return None
+
+
+def _feed_as_of(db: Session) -> Dict[str, Optional[str]]:
+    # Keyed on the engine itself (a weakref, not id(): a freed engine's id can be reused),
+    # so one database's feed times never answer for another.
+    bind = db.get_bind()
+    hit = _cached(bind)
+    if hit is not None:
+        return hit
+    with _REFRESH_LOCK:
+        hit = _cached(bind)  # another caller refreshed while we waited
+        if hit is not None:
+            return hit
+        value = {
+            "threat_intel_refs": _iso(db.execute(select(func.max(ThreatIntelRef.fetched_at))).scalar()),
+            "vuln_advisories": _iso(db.execute(select(func.max(VulnAdvisory.fetched_at))).scalar()),
+        }
+        with _FEED_LOCK:
+            # Stamped when the read finished; refreshes are serialized, so an older read
+            # can never land after a newer one.
+            _FEED_CACHE.update(bind=weakref.ref(bind), at=time.monotonic(), value=value)
+        return dict(value)
+
+
+def _evidence_as_of(feeds: Dict[str, Optional[str]]) -> Optional[str]:
+    vals = list(feeds.values())
+    if not vals or any(v is None for v in vals):
+        return None
+    return min(vals, key=lambda s: datetime.fromisoformat(s))
 
 
 def _compute_overall_threat(sev_counts: dict, total_refs: int) -> str:
@@ -116,6 +195,7 @@ def threat_intel_summary(server_id: str, db: Session = Depends(get_session)) -> 
                 osv_count += 1
 
     overall_threat_level = _compute_overall_threat(sev_counts, total_refs)
+    feeds = _feed_as_of(db)
 
     return ThreatIntelSummary(
         server_id=server_id,
@@ -126,7 +206,12 @@ def threat_intel_summary(server_id: str, db: Session = Depends(get_session)) -> 
             osv_count=osv_count,
         ),
         overall_threat_level=overall_threat_level,
-        fetched_at=datetime.now(timezone.utc).isoformat(),
+        fetched_at=_evidence_as_of(feeds),
+        served_at=datetime.now(timezone.utc).isoformat(),
+        feeds=Feeds(
+            threat_intel_refs=FeedAsOf(last_fetched_at=feeds["threat_intel_refs"]),
+            vuln_advisories=FeedAsOf(last_fetched_at=feeds["vuln_advisories"]),
+        ),
     )
 
 

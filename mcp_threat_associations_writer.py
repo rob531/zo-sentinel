@@ -142,25 +142,25 @@ def resolve_threat_type(server_name: str, registry_source: str) -> tuple | None:
 
 
 def upsert_threat_association(server_id: str, threat_type: str, severity: str, evidence: str) -> None:
-    """Insert or update a threat_associations row (DuckDB upsert)."""
-    reported_at = datetime.now(timezone.utc).isoformat()
-    sql = f"""
-    INSERT INTO mcp_threat_associations (server_id, threat_type, severity, evidence, reported_at)
-    VALUES ('{server_id}', '{threat_type}', '{severity}', '{evidence}', '{reported_at}')
-    ON CONFLICT (server_id) DO UPDATE SET
-        threat_type = EXCLUDED.threat_type,
-        severity = EXCLUDED.severity,
-        evidence = EXCLUDED.evidence,
-        reported_at = EXCLUDED.reported_at
+    """Record one (server, threat_type) row for this writer, once.
+
+    2026-12-25: this used raw SQL with ON CONFLICT (server_id). server_id was never
+    a key (a server can have many threats), so DuckDB rejected every statement.
+    The table key is (server_id, threat_type, source); /write inserts the row or
+    ignores it when this writer has already recorded the pair.
     """
     try:
-        resp = requests.post(f'{WRITE_SERVICE_URL}/execute', json={'sql': sql}, timeout=30)
-        if resp.status_code in (200, 201):
-            log.debug('Upserted threat_association for server_id=%s', server_id)
-        else:
-            log.warning('Failed to upsert for %s: %s', server_id, resp.text)
+        ws_write('mcp_threat_associations', [{
+            'server_id': server_id,
+            'threat_type': threat_type,
+            'severity': severity,
+            'evidence': evidence,
+            'source': 'heuristic',
+            'reported_at': datetime.now(timezone.utc).isoformat(),
+        }])
+        log.debug('Recorded threat_association for server_id=%s', server_id)
     except Exception as exc:
-        log.warning('Exception upserting threat_association for %s: %s', server_id, exc)
+        log.warning('Exception recording threat_association for %s: %s', server_id, exc)
 
 
 def cycle() -> int:

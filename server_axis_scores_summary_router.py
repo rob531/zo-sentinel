@@ -3,10 +3,18 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 from app.db import get_session
+from app.rating_view import pool_safe_canonical
 from app.models import McpServerRegistry, McpLlmAxisScore
+from app.rating_view import shown_scores
 from sqlalchemy.orm import Session
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter()
+
+
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
 
 class AxisScoreSummary(BaseModel):
     axis_name: str
@@ -29,9 +37,31 @@ class ServerAxisScoresSummary(BaseModel):
 
 @router.get("/servers/{server_id}/axis-scores-summary", response_model=ServerAxisScoresSummary)
 def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = pool_safe_canonical(db, server_id)
     # DB-direct (was an HTTP hop + f-string SQL to the :8772 write-service that isn't
     # running in prod -> 500, zo-sentinel #12368). Parameterized ORM, no injection.
-    rows = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id).all()
+    # A SUMMARY: the newest row per axis, the same pick as GET /axis-scores/summary/{id}
+    # (axis_scores_query_api). This used to return EVERY stored row, unordered: retired
+    # v3.0 / v3.4 scores beside the served one, so one server showed overall_risk HIGH,
+    # HIGH and CRITICAL in one response and a first-match reader got a retired verdict.
+    # The operator serving allowlist (SERVING_FULL_MODEL_ALLOWLIST, default OFF) is
+    # honoured before the pick, as in the sibling route (POSTMORTEM_20261030). History
+    # stays at /axis-scores/servers/{id} and /servers/{id}/scoring-timeline.
+    q = db.query(McpLlmAxisScore).filter(McpLlmAxisScore.server_id == server_id)
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        q = q.filter(McpLlmAxisScore.model_version.in_(allowlist))
+    newest = {}
+    for r in q.all():
+        cur = newest.get(r.axis_name)
+        if cur is None or _recency(r) > _recency(cur):
+            newest[r.axis_name] = r
+    rows = [newest[k] for k in sorted(newest)]
     axes = [
         AxisScoreSummary(
             axis_name=r.axis_name,
@@ -45,7 +75,7 @@ def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_ses
             model_version=r.model_version,
             decision_rule_version=r.decision_rule_version,
         )
-        for r in rows
+        for r in shown_scores(db, rows)
     ]
     return ServerAxisScoresSummary(
         server_id=server_id,

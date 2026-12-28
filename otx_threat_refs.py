@@ -101,22 +101,40 @@ def _parse_dt(s: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _upsert(db: Session, refs: list, existing: set) -> int:
+def _upsert(db: Session, refs: list, existing: dict,
+            confirmed: Optional[set] = None) -> tuple:
+    """Insert new refs; RE-CONFIRM refs OTX returned again.
+
+    fetched_at means "last time OTX returned this pulse for this indicator"
+    (every reader treats it that way: the summary as-of and the rollup's
+    30-day staleness). Insert-only stamping froze it at first sight, so a
+    fresh successful run still read as stale. Only refs present in THIS
+    successful fetch are bumped; a ref OTX no longer lists keeps its old
+    stamp and ages honestly. Returns (created, confirmed_count)."""
     created = 0
+    confirmed = set() if confirmed is None else confirmed
+    now = _now()
     for r in refs:
         key = (r["indicator_type"], r["indicator_value"], r["pulse_id"])
-        if key in existing:
+        if key in confirmed:
             continue
-        db.add(ThreatIntelRef(
+        row = existing.get(key)
+        if row is not None:
+            row.fetched_at = now
+            confirmed.add(key)
+            continue
+        row = ThreatIntelRef(
             indicator_type=r["indicator_type"],
             indicator_value=r["indicator_value"],
             pulse_id=r["pulse_id"], pulse_name=r["pulse_name"],
             pulse_created=_parse_dt(r.get("pulse_created")),
             is_aggregator=r["is_aggregator"], source="otx",
-            source_url=r["source_url"], fetched_at=_now()))
-        existing.add(key)
+            source_url=r["source_url"], fetched_at=now)
+        db.add(row)
+        existing[key] = row
+        confirmed.add(key)
         created += 1
-    return created
+    return created, len(confirmed)
 
 
 def linked_cves(db: Session) -> list:
@@ -160,9 +178,10 @@ def refresh(db: Session, fetch_indicator: FetchIndicator,
         return {"enabled": False, "note": "vuln.otx_enabled is off; "
                 "pass force to ingest while the surface stays dark"}
     stats = {"cves_queried": 0, "domains_queried": 0,
-             "refs_created": 0, "errors": 0}
-    existing = {(t.indicator_type, t.indicator_value, t.pulse_id)
+             "refs_created": 0, "refs_reconfirmed": 0, "errors": 0}
+    existing = {(t.indicator_type, t.indicator_value, t.pulse_id): t
                 for t in db.execute(select(ThreatIntelRef)).scalars()}
+    confirmed: set = set()
     work = []
     if do_cves:
         work += [("cve", v) for v in linked_cves(db)[:limit]]
@@ -174,8 +193,11 @@ def refresh(db: Session, fetch_indicator: FetchIndicator,
             stats["errors"] += 1
             continue
         stats["cves_queried" if itype == "cve" else "domains_queried"] += 1
-        stats["refs_created"] += _upsert(db, normalize_pulses(itype, value, d),
-                                         existing)
+        before = len(confirmed)
+        created, _ = _upsert(db, normalize_pulses(itype, value, d),
+                             existing, confirmed)
+        stats["refs_created"] += created
+        stats["refs_reconfirmed"] += (len(confirmed) - before) - created
     db.commit()
     return stats
 
@@ -223,7 +245,14 @@ class RealOtxFetcher:
 def api_refresh(limit: int = 300, force: bool = False,
                 db: Session = Depends(get_session),
                 principal: Principal = Depends(require_admin)) -> dict:
-    return refresh(db, RealOtxFetcher(), limit=min(limit, 1000), force=force)
+    try:
+        fetcher = RealOtxFetcher()
+    except RuntimeError as e:
+        # No key on this host (prod carries none): refuse with the reason
+        # instead of a 500. Nothing was fetched, nothing is claimed fresh.
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail=f"otx refresh unavailable: {e}")
+    return refresh(db, fetcher, limit=min(limit, 1000), force=force)
 
 
 @router.get("/vuln/threat_refs")

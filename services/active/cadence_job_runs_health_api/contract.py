@@ -61,7 +61,7 @@ def get_cadence_health(session: Session = Depends(get_session)) -> HealthRespons
 
     # Summary counts
     total = len(runs)
-    success = sum(1 for r in runs if r.status == "success")
+    success = sum(1 for r in runs if r.status == "ok")
     failed = sum(1 for r in runs if r.status == "failed")
     running = sum(1 for r in runs if r.status == "running")
     error = sum(1 for r in runs if r.status == "error")
@@ -147,7 +147,7 @@ if __name__ == "__main__":
     seed = [
         CadenceJobRun(
             job="job_a",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=1),
             finished_at=now - timedelta(hours=1, minutes=30),
             rows_affected=10,
@@ -179,7 +179,7 @@ if __name__ == "__main__":
         ),
         CadenceJobRun(
             job="job_e",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=20),
             finished_at=now - timedelta(hours=20, minutes=20),
             rows_affected=7,

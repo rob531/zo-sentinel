@@ -98,3 +98,66 @@ def test_module_default_is_the_fallback_until_resolved():
     never a permissive one."""
     assert sha_green.REQUIRED == FALLBACK
     assert sha_green.REQUIRED
+
+
+# --- FU-204 (2026-12-27): a failed gh query on the PR-head redirect is UNKNOWN with a
+# query-failed REASON, never a plain 'incomplete', so --self-test cannot read a transient
+# gh failure as a classifier FAIL (rc=1 -> fu_verify RED -> auto-reopen).
+
+_TIP, _HEAD = "a" * 40, "b" * 40
+
+
+def _fake_gh(pulls_ok=True, head_ok=True):
+    def fake(path):
+        if f"commits/{_TIP}/check-runs" in path:
+            return {"check_runs": [{"name": "pytest", "status": "completed",
+                                    "conclusion": "success", "id": 1}]}
+        if f"commits/{_TIP}/pulls" in path:
+            return [{"number": 7, "merge_commit_sha": _TIP, "head": {"sha": _HEAD}}] if pulls_ok else None
+        if f"commits/{_HEAD}/check-runs" in path:
+            if not head_ok:
+                return None
+            return {"check_runs": [{"name": n, "status": "completed", "conclusion": "success",
+                                    "id": i} for i, n in enumerate(sha_green.REQUIRED)]}
+        raise AssertionError(path)
+    return fake
+
+
+def test_redirect_adopts_a_green_pr_head(monkeypatch):
+    monkeypatch.setattr(sha_green, "_gh", _fake_gh())
+    got = sha_green._judge("o/r", _TIP, allow_redirect=True)
+    assert got["verdict"] == "GREEN" and got["pr"] == 7
+
+
+@pytest.mark.parametrize("pulls_ok,head_ok", [(False, True), (True, False)])
+def test_failed_redirect_query_is_named_not_incomplete(monkeypatch, pulls_ok, head_ok):
+    monkeypatch.setattr(sha_green, "_gh", _fake_gh(pulls_ok=pulls_ok, head_ok=head_ok))
+    got = sha_green._judge("o/r", _TIP, allow_redirect=True)
+    assert got["verdict"] == "UNKNOWN"
+    assert got["reason"] == "redirect_query_failed"
+    assert got["reason"] in sha_green.QUERY_FAILED_REASONS
+
+
+def _rejecting_gh(err):
+    """A fake gh whose pulls lookup FAILS with stderr `err` (as _gh records it)."""
+    base = _fake_gh()
+
+    def fake(path):
+        if f"commits/{_TIP}/pulls" in path:
+            sha_green.LAST_GH_ERROR = err
+            return None
+        return base(path)
+    return fake
+
+
+@pytest.mark.parametrize("err,reason", [
+    ("gh: Not Found (HTTP 404)", "redirect_query_rejected"),
+    ("gh: No commit found for SHA: feat/foo (HTTP 422)", "redirect_query_rejected"),
+    ("stream error: stream ID 15; CANCEL; received from peer", "redirect_query_failed"),
+    ("gh: Bad Gateway (HTTP 502)", "redirect_query_failed"),
+])
+def test_rejected_query_is_a_defect_transient_is_unevaluable(monkeypatch, err, reason):
+    # Argon review: a deterministic 404/422 must not be masked as 'could not evaluate'.
+    monkeypatch.setattr(sha_green, "_gh", _rejecting_gh(err))
+    got = sha_green._judge("o/r", _TIP, allow_redirect=True)
+    assert got["verdict"] == "UNKNOWN" and got["reason"] == reason

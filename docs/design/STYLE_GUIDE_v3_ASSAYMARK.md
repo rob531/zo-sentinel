@@ -35,7 +35,7 @@ v3 tokens for one release, so un-migrated pages render in the new palette.
 
 ## Copy
 - Tagline: **"Assayed, not assumed."** Subline: "Every agent endpoint, assayed."
-- Badge: `AssayMark: HIGH · evidence 0.72`. Attribution: `AssayMark · evidence 0.72`.
+- Badge: `AssayMark: HIGH · model certainty 0.72`. Attribution: `AssayMark · model certainty 0.72`.
   Unknown: `Unassayed: not enough evidence yet` (never N/A, Pending, 0 risk or blank).
 - Promise measurement, never safety: assayed, scored, evidence, verdict. Never safe, certified,
   protected, guaranteed, shield, guard. Verdict data labels (TRUSTED_GENERAL …) stay as data.

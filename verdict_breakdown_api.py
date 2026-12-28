@@ -17,12 +17,14 @@ import os
 import time
 import urllib.request
 from datetime import date
+from itertools import zip_longest
 from typing import Dict, Optional
 
 import jwt
 import requests
 from jwt import PyJWKClient
 from fastapi import APIRouter, Depends, HTTPException
+from app.paging import MAX_OFFSET
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import select, or_, and_, func, text, exists
@@ -32,6 +34,8 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app import rating_view as _rating
+from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
@@ -199,12 +203,36 @@ class Verdict(BaseModel):
     axes: Dict[str, AxisScore]
     model_overall_risk: Optional[str] = None       # raw model overall_risk label
     published_overall_risk: Optional[str] = None    # after trust_gating_override (capped)
+    report: Optional[dict] = None                    # published malware report naming this exact repository
     trusted_override: bool = False                   # trust_gate applied an override
     override_reason: Optional[str] = None           # basis string when override applied
     trusted: bool = False
     trust_basis: Optional[str] = None
     masquerade_flag: bool = False
     display_label: str = "Automated heuristic assessment"
+    rating_evidence: Optional[dict] = None          # what was checked; None unless UNRATED_DISPLAY=1
+    # Additive (r11-259): the listing id asked for when an alias listing is answered by its
+    # canonical, and whether the labels are withheld (held-back pool, as on the public page).
+    requested_server_id: Optional[str] = None
+    tier_withheld: bool = False
+
+
+def _withheld_ids(db: Session, ids) -> set:
+    """Listings whose tier the public page hides: the held-back (agent-payments) pool, not
+    hybrid-released. One rule with /servers/{id}/verdict (server_verdict_router._hidden_ids):
+    a failed pool read withholds every listing asked about."""
+    from server_verdict_router import _hidden_ids   # late: that module imports this one
+    return _hidden_ids(db, ids)
+
+
+def _answering_id(db: Session, server_id: str) -> str:
+    """The listing a per-server answer is read from: the alias's canonical
+    (app.rating_view.pool_safe_canonical, the /verdict_summary and /servers/{id}/verdict rule),
+    or the listing itself when it has no registry-backed canonical."""
+    canon = _rating.pool_safe_canonical(db, server_id)
+    if canon != server_id and db.get(McpServerRegistry, canon) is None:
+        return server_id
+    return canon
 
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
@@ -238,14 +266,24 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     """Per-server verdict = its 7 axis rows for the latest model_version, with the
     trust-gating override applied to the published overall_risk. If a server exists
     in mcp_server_registry without scores yet, return an explicit unassessed payload
-    instead of HTTP 404."""
+    instead of HTTP 404.
+
+    An alias listing answers with its canonical's verdict (r11-259: on prod 2026-12-26 alias
+    listings served their own stale rows here, the class /verdict_summary fixed in #19491). A
+    held-back pool listing whose tier the public page hides serves no labels (status "withheld"),
+    as /servers/{id}/verdict (#19579) and the public page do."""
+    requested = server_id
+    if db.get(McpServerRegistry, server_id) is not None:
+        server_id = _answering_id(db, server_id)
     mv = _latest_model_version(db, server_id)
     reg = db.get(McpServerRegistry, server_id)
+    req_out = requested if requested != server_id else None
     if mv is None:
         if reg is None:
             raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
         return Verdict(
             server_id=server_id,
+            requested_server_id=req_out,
             name=reg.name,
             url=reg.url,
             registry_source=reg.registry_source,
@@ -264,6 +302,18 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
             display_label="Queued for automated 7-axis assessment",
         )
     charge_lookup(db, principal)   # opening a server's breakdown counts as a lookup
+    if server_id in _withheld_ids(db, [server_id]):
+        # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
+        # (app.rating_view.tier_hidden): serve the listing, never a label.
+        return Verdict(
+            server_id=server_id, requested_server_id=req_out,
+            name=reg.name if reg else None, url=reg.url if reg else None,
+            registry_source=(reg.registry_source if reg else None),
+            description=(reg.description if reg else None),
+            status="withheld", scored_at=None, model_version=None, axes={},
+            model_overall_risk=None, published_overall_risk=None,
+            tier_withheld=True, display_label="Rating withheld",
+        )
 
     rows = db.execute(
         select(McpLlmAxisScore).where(
@@ -323,25 +373,41 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         except Exception:
             pass  # never fail the request on an audit-log failure
 
+    model_overall = gate.get("original_overall_risk") or labels.get("overall_risk")
+    shown, ev = _rating.published(db, reg, labels,
+                                  gate.get("published_overall_risk") or labels.get("overall_risk"))
+    if shown == UNRATED:
+        # Withhold every route back to the tier: raw label, its axis row and the publisher cap.
+        model_overall, trusted_override, override_reason = None, False, None
+        axes.pop("overall_risk", None)
+
     return Verdict(
         server_id=server_id,
+        requested_server_id=req_out,
         name=name,
         url=url,
         registry_source=(reg.registry_source if reg else None),
         description=(reg.description if reg else None),
-        status="scored",
+        status="unrated" if shown == UNRATED else "scored",
         scored_at=scored_at,
         model_version=mv,
         axes=axes,
-        model_overall_risk=gate.get("original_overall_risk") or labels.get("overall_risk"),
-        published_overall_risk=gate.get("published_overall_risk") or labels.get("overall_risk"),
+        model_overall_risk=model_overall,
+        published_overall_risk=shown,
+        rating_evidence=_rating.public_evidence(ev, _axis_titles()),
         trusted_override=trusted_override,
         override_reason=override_reason,
         trusted=trusted,
         trust_basis=trust_basis,
         masquerade_flag=masquerade_flag,
         display_label=gate.get("display_label", "Automated heuristic assessment"),
+        report=gate.get("report"),
     )
+
+
+def _axis_titles() -> dict:
+    from app.public_pages import AXIS_TITLES   # imported late: public_pages imports this module
+    return AXIS_TITLES
 
 
 class SubmitMCP(BaseModel):
@@ -356,9 +422,33 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     if not reveal:
         return [{"server_id": r.server_id, "name": r.name, "url": r.url,
                  "registry_source": r.registry_source,
-                 "published_overall_risk": None, "trusted": None, "hidden": True}
+                 "published_overall_risk": None, "trusted": None, "hidden": True,
+                 "tier_withheld": False}
                 for r in rows]
-    sids = [r.server_id for r in rows]
+    # Each listing answers from its canonical (pool-safe, as on the server page), and a listing
+    # whose answering id is in the held-back pool shows no tier (r11-259).
+    # Batched pool_safe_canonical: a hidden pool alias of a non-pool canonical answers as itself.
+    from app.identity import canonical_map
+    cmap = canonical_map(db, [r.server_id for r in rows])
+    every = sorted({r.server_id for r in rows} | set(cmap.values()))
+    try:
+        with db.begin_nested():
+            held = _rating._held_back_ids(db, every)
+            hidden = held - _rating._released_ids(db, sorted(held)) if held else set()
+    except Exception:  # noqa: BLE001 -- a failed pool read withholds every row (as _withheld_ids)
+        held = hidden = set(every)
+    ans = {}
+    for r in rows:
+        c = cmap.get(r.server_id, r.server_id)
+        own = c == r.server_id or (r.server_id in hidden and c not in held)
+        ans[r.server_id] = r.server_id if own else c
+    withheld = {a for a in ans.values() if a in hidden}
+    regs = {r.server_id: r for r in rows}
+    extra = sorted({a for a in ans.values() if a not in regs})
+    if extra:
+        regs.update({x.server_id: x for x in db.execute(
+            select(McpServerRegistry).where(McpServerRegistry.server_id.in_(extra))).scalars()})
+    sids = sorted(set(ans.values()))
     score_rows = db.execute(
         select(
             McpLlmAxisScore.server_id,
@@ -376,15 +466,122 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
         by_sid.setdefault(sid, {})[axis_name] = label
     out = []
     for r in rows:
-        lab = by_sid.get(r.server_id, {})
-        gate = trust_gate(r.url, r.name, {k: lab.get(k) for k in lab})
+        a = ans[r.server_id]
+        src = regs.get(a, r)
+        if a in withheld:
+            out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
+                        "registry_source": r.registry_source, "published_overall_risk": None,
+                        "trusted": None, "hidden": False, "tier_withheld": True})
+            continue
+        lab = by_sid.get(a, {})
+        gate = trust_gate(src.url, src.name, {k: lab.get(k) for k in lab})
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
-            "published_overall_risk": gate.get("published_overall_risk") or lab.get("overall_risk"),
-            "trusted": bool(gate.get("trusted")), "hidden": False,
+            "published_overall_risk": (UNRATED if _rating.stored_unrated(src) else
+                                       gate.get("published_overall_risk") or lab.get("overall_risk")),
+            "trusted": bool(gate.get("trusted")), "hidden": False, "tier_withheld": False,
         })
     return out
+
+
+def _published_tier_labels(want: str) -> list[str]:
+    """overall_risk labels a listing can hold and still be PUBLISHED at `want` (r11-272).
+    trust_gate caps a trusted publisher's higher tier down to CAP_TIER, so a CAP_TIER listing
+    may hold only HIGH/CRITICAL rows."""
+    from trust_gating_override import CAP_TIER, RISK_ORDER
+    labels = [want]
+    if want == CAP_TIER:
+        labels += [t for t, r in RISK_ORDER.items() if r > RISK_ORDER[CAP_TIER]]
+    return labels
+
+
+def _published_tier_prefilter(want: str):
+    """SQL superset of the listings whose PUBLISHED tier is `want` (r11-272). The post-filter on
+    the published tier (_hits_batch) stays the precise test; this only must never miss one. It
+    tests the listing's OWN rows and id (an alias found by `q` is read by _alias_listing_stmt on
+    keyset pages, r11-285/r11-293). A garbage label published as UNKNOWN is still missed
+    (pre-r11-272). The reported id table matched reported(url) 441/441 on prod (2026-12-27).
+    Before r11-272 it matched `label == want` alone, so on prod 878 trust-capped listings could
+    never be fetched by risk=MEDIUM, and 396 listings named in a security report (published at
+    REPORTED_TIER with no row of that label) never by risk=CRITICAL."""
+    from trust_gating_override import REPORTED_TIER, reported_server_ids
+    labels = _published_tier_labels(want)
+    sub = select(McpLlmAxisScore.id).where(
+        and_(
+            McpLlmAxisScore.server_id == McpServerRegistry.server_id,
+            McpLlmAxisScore.axis_name == "overall_risk",
+            McpLlmAxisScore.label == want if len(labels) == 1 else
+            McpLlmAxisScore.label.in_(labels),
+        )
+    )
+    cond = exists(sub)
+    if want == REPORTED_TIER:
+        ids = sorted(reported_server_ids())
+        if ids:
+            # r11-340: under this OR the planner turns the EXISTS into a HASHED subplan that reads
+            # every overall_risk=CRITICAL row (prod 2026-12-28: 57,349 rows, 52,583 pages) before
+            # the PK-ordered LIMIT can stop; on a cold cache the q-less risk=CRITICAL browse ran
+            # 7.5-8.3s and 503'd against the 8s read budget. OFFSET 0 fences the sub-select
+            # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
+            # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
+            # The single-label path keeps its unfenced EXISTS (a semi-join, already cheap).
+            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids))
+    return cond
+
+
+def _alias_listing_stmt(q_conds: list, want: str):
+    """The alias half of a `q` + risk search (r11-285, r11-289): the q-matched alias listings
+    whose canonical's registry tier is `want`. A `q` search is the only read that returns alias
+    listings, and each answers with its canonical's tier (_hits_batch), but the tier prefilter
+    tests the listing's own rows and id, so on prod (2026-12-27) 53,304 alias listings (LOW
+    2,327, MEDIUM 29,592, HIGH 17,119, CRITICAL 4,266) could never be fetched under the tier they
+    answer. It is its own statement, merged by server_id in search_servers; the published-tier
+    post-filter stays the precise test.
+    The bound is the canonical's registry risk_tier (the published tier the backfill writes): on
+    prod (2026-12-27, 600 random aliases) it equalled the alias's published tier on 596/596
+    aliases that publish one (the other 4 publish none, so no risk filter reaches them). Without
+    it (r11-285) every q-matched alias of any tier filled the merged chunks and the post-filter
+    dropped them: stripe|MEDIUM 2.8s -> 8.7s, server|LOW 25 -> 17 rows. Shapes that do not work:
+    an EXISTS over the canonical's score rows here hash-joins every overall_risk row of the
+    label (rare q, HIGH: 25.1s), and any alias branch inside the main statement's OR flips that
+    plan (q=github&risk=HIGH 0.58s -> 8s 503, r11-277). None when identity resolution is off (an
+    alias then answers as itself)."""
+    from app.identity import enabled as _identity_on
+    if not _identity_on():
+        return None
+    from sqlalchemy.orm import aliased
+    from app.models import ServerIdentity
+    canon = aliased(McpServerRegistry)
+    return (select(McpServerRegistry)
+            .join(ServerIdentity, ServerIdentity.server_id == McpServerRegistry.server_id)
+            .join(canon, canon.server_id == ServerIdentity.canonical_server_id)
+            .where(and_(*q_conds,
+                        ServerIdentity.canonical_server_id != ServerIdentity.server_id,
+                        func.upper(canon.risk_tier) == want)))
+
+
+# r11-285: the alias stream is one more scan of the q match (a rare q reads the whole registry:
+# prod 1.0s with the r11-289 tier bound, 3.2-4.1s without), so it runs under its own tighter
+# budget. When it is cancelled the page ends before that chunk, or 503s if it has no row yet
+# (r11-293: serving the chunk without it would move the cursor past aliases never read).
+ALIAS_STATEMENT_TIMEOUT_MS = 5000
+
+
+def _read_alias_stream(db: Session, q_):
+    """Rows of the alias statement, or None when it ran past ALIAS_STATEMENT_TIMEOUT_MS."""
+    try:
+        with db.begin_nested():
+            arm_statement_timeout(db, ALIAS_STATEMENT_TIMEOUT_MS)
+            return db.execute(q_).scalars().all()
+    except OperationalError as e:
+        if not is_statement_timeout(e):
+            raise
+        logging.getLogger(__name__).warning("r11-285 alias stream cancelled at %sms; page ends before this chunk",
+                    ALIAS_STATEMENT_TIMEOUT_MS)
+        return None
+    finally:
+        arm_statement_timeout(db)   # the rest of the request keeps the read-surface budget
 
 
 def _hit(db: Session, r, reveal: bool = True) -> dict:
@@ -393,15 +590,27 @@ def _hit(db: Session, r, reveal: bool = True) -> dict:
     return _hits_batch(db, [r], reveal=reveal)[0]
 
 
+# r11-267: most LIMIT=limit chunks one risk-filtered page reads to fill itself (each chunk is its
+# own statement under the read budget; the first is the unchanged pre-r11-267 query).
+FILTERED_MAX_CHUNKS = 4
+# ... and stops reading further chunks once this much wall time is spent (the 2-worker pool must
+# not be pinned for several statement budgets by one request; the cursor resumes the rest).
+FILTERED_BUDGET_S = 6.0
+class _AliasReadTimeout(Exception):
+    """The alias statement timed out before this page read a row (r11-293): 503, retry."""
+
+
 @router.get("/servers")
 def search_servers(q: str = "", risk: str = "", source: str = "",
-                   limit: int = 30, offset: int = 0,
+                   limit: int = 30, offset: int = 0, after: Optional[str] = None,
                    db: Session = Depends(get_session),
                    principal: Principal = Depends(get_principal)) -> dict:
-    """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination."""
+    """Wildcard search (name/url/id) with optional risk-tier + source filters + pagination.
+    Passing `after` (even empty, as /app Explore does on page 1) selects keyset paging; only a
+    keyset page of a q + risk search also reads alias listings (r11-293)."""
     charge_lookup(db, principal)   # a search counts as a lookup
     reveal = _reveal(principal)
-    limit = max(1, min(limit, 100)); offset = max(0, offset)
+    limit = max(1, min(limit, 100)); offset = max(0, min(offset, MAX_OFFSET))
     conds = []
     if q.strip():
         # q is caller text: match it literally (r11-29). Imported here because
@@ -413,27 +622,28 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                          McpServerRegistry.server_id.ilike(like, escape="\\")))
     if source.strip():
         conds.append(McpServerRegistry.registry_source == source.strip())
+    q_conds = list(conds)   # q + source: the alias statement's own match (r11-285)
     if risk.strip() and reveal:   # public can't enumerate by risk tier (preserves mystery)
         want = risk.strip().upper()
-        conds.append(
-            exists(
-                select(McpLlmAxisScore.id).where(
-                    and_(
-                        McpLlmAxisScore.server_id == McpServerRegistry.server_id,
-                        McpLlmAxisScore.axis_name == "overall_risk",
-                        McpLlmAxisScore.label == want,
-                    )
-                )
-            )
-        )
+        # UNRATED is a registry value, never an axis label.
+        conds.append(McpServerRegistry.risk_tier == UNRATED if want == UNRATED else
+                     _published_tier_prefilter(want))
     if not q.strip():   # default browse: hide blank/1-char junk-named rows from the first impression
+        # One row per server, not per directory listing (the /servers rule, #19490): an alias
+        # listing is found by a query and then answers with its canonical's tier (_hits_batch).
+        from app.identity import not_alias_sql
+        conds.append(text(not_alias_sql("mcp_server_registry.server_id")))
         conds.append(McpServerRegistry.name.isnot(None))
         conds.append(func.length(func.trim(McpServerRegistry.name)) >= 2)
+    filtered = bool(risk.strip()) and reveal
+    want = risk.strip().upper()
     stmt = select(McpServerRegistry)
+    # r11-285: a q + risk search also reads the alias listings that answer `want` from their
+    # canonical, as a second statement merged by server_id (see _alias_listing_stmt).
+    alias_stmt = (_alias_listing_stmt(q_conds, want)
+                  if filtered and q.strip() and want != UNRATED else None)
     if conds:
         stmt = stmt.where(and_(*conds))
-    # PK-ordered early termination: avoids sorting 80k+ matching rows in memory on broad queries.
-    stmt = stmt.order_by(McpServerRegistry.server_id).offset(offset).limit(limit)
     # Bound the heavy filtered read. A leading-wildcard ILIKE (%q%) across name/url/id
     # plus the EXISTS risk predicate cannot use a btree index, so a filtered Explore
     # search (e.g. q=stripe&risk=CRITICAL) can seq-scan the full 600k+ registry on the
@@ -444,9 +654,86 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
     # sqlite (dev/CI). The root cure -- a trigram / lower(name) index -- is a prod-schema
     # change (HELD); this guard is the behaviour-preserving availability floor under it.
     arm_statement_timeout(db)
+    # r11-267: the risk prefilter is a superset (any overall_risk row of that label, from any
+    # model), and the published-tier post-filter drops the rest, so a page of `limit` rows came
+    # back short on prod (risk=CRITICAL: 21-28 of 30 on 10/10 pages) and the /app Explore view
+    # disabled "next" on page 1 (servers.length < 25), hiding the rest of the tier. A short
+    # filtered page now reads further chunks by keyset (server_id > last row read), each the
+    # same LIMIT=limit statement as the first. A wider LIMIT flips the prod plan to a full
+    # label scan and 503s risk=HIGH, and so does a deep OFFSET (prod, risk=HIGH: offset<=25
+    # 0.04s, offset>=50 7-14s against the 8s budget; the same rows by keyset 0.09s). So it
+    # returns next_after, a keyset cursor (the last listing read; pass it back as `after`, which
+    # replaces offset), plus next_offset for offset callers; both None once nothing is left.
+    keyset = after is not None
+    after = (after or "").strip()[:512]
+    # r11-293: the alias stream is merged on KEYSET pages only: the caller passed `after` (even
+    # empty, which /app Explore sends on page 1) and no offset. An offset page reads the main
+    # stream exactly as before r11-285: merging two streams under one OFFSET has no consistent
+    # unit (red-team r11-289 F2/N1: skip + repeat), and each stream would have to read its first
+    # offset+limit rows (N3: unbounded deep reads). On a merged page next_offset counts MAIN rows
+    # only, so an offset follow-up continues the main stream with no gap or repeat.
+    if not keyset or (offset and not after):
+        alias_stmt = None
     try:
-        rows = db.execute(stmt).scalars().all()
-        hits = _hits_batch(db, rows, reveal)
+        hits, consumed_main, last, more = [], 0, (after or None), False
+        first = True
+        # r11-289: once the alias statement returns fewer than `limit` rows it has no row past
+        # what it returned, so later chunks serve the rest from this buffer instead of re-reading
+        # it (prod: stripe|MEDIUM reads 4 chunks; the alias read was repeated in each).
+        alias_buf = None
+        main_ids = set()   # rows the MAIN stream returned (an alias can also match it)
+        t0 = time.monotonic()
+        for _ in range(FILTERED_MAX_CHUNKS if filtered else 1):
+            q_ = stmt if last is None else stmt.where(McpServerRegistry.server_id > last)
+            # PK-ordered early termination: avoids sorting 80k+ matching rows in memory.
+            q_ = q_.order_by(McpServerRegistry.server_id).limit(limit)
+            if first and not after:
+                q_ = q_.offset(offset)
+            first = False
+            rows = db.execute(q_).scalars().all()
+            more = len(rows) == limit          # a full chunk: the prefilter may hold more rows
+            main_ids.update(r.server_id for r in rows)
+            if alias_stmt is not None:
+                if alias_buf is None:
+                    a_ = alias_stmt if last is None else alias_stmt.where(McpServerRegistry.server_id > last)
+                    got = _read_alias_stream(db, a_.order_by(McpServerRegistry.server_id).limit(limit))
+                    if got is None:
+                        # red-team r11-289 N2: serving this chunk without the alias stream would
+                        # move the cursor past aliases never read. End the page before it (the
+                        # cursor resumes exactly here; a page of 0 hits with next_after is the
+                        # r11-267 "keeps looking" page) or, with no row read yet, 503.
+                        if last == (after or None):
+                            raise _AliasReadTimeout()
+                        more = True
+                        break
+                    if len(got) < limit:
+                        alias_buf = got
+                else:
+                    got = [r for r in alias_buf if last is None or r.server_id > last]
+                more = more or len(got) == limit
+                # keyset merge of two server_id-ordered streams: the union's first `limit` rows
+                # all lie within each stream's first `limit`
+                uniq = sorted({r.server_id: r for r in rows + got}.values(), key=lambda r: r.server_id)
+                more = more or len(uniq) > limit
+                rows = uniq[:limit]
+            # more: a full chunk, the prefilter may hold more rows
+            for i, h in enumerate(_hits_batch(db, rows, reveal)):
+                if rows[i].server_id in main_ids:
+                    consumed_main += 1
+                last = rows[i].server_id
+                if not filtered or (h.get("published_overall_risk") or "").upper() == want:
+                    hits.append(h)
+                    if len(hits) == limit:
+                        more = more or i + 1 < len(rows)
+                        break
+            if len(hits) == limit or not more:
+                break
+            if time.monotonic() - t0 > FILTERED_BUDGET_S:
+                break      # short page, but next_after still resumes after the last row read
+    except _AliasReadTimeout:
+        raise HTTPException(status_code=503, detail=(
+            "search exceeded the read budget -- this filter combination is too slow to serve "
+            "right now; narrow it (add a longer query term or a source filter) and retry"))
     except OperationalError as e:
         if is_statement_timeout(e):
             raise HTTPException(
@@ -456,11 +743,15 @@ def search_servers(q: str = "", risk: str = "", source: str = "",
                         "or a source filter) and retry"),
             ) from e
         raise
-    if risk.strip() and reveal:   # keep results consistent with badges (published tier)
-        want = risk.strip().upper()
-        hits = [h for h in hits if (h.get("published_overall_risk") or "").upper() == want]
+    next_after = last if more else None
+    next_offset = offset + consumed_main if more and not after else None
+    if alias_stmt is not None and not consumed_main:
+        next_offset = None   # all-alias page: offset 0 again would re-serve it (r11-293)
+    if next_offset is not None and next_offset > MAX_OFFSET:
+        next_offset = None   # the offset clamp would re-serve an earlier page
     return {"servers": hits, "count": len(hits),
-            "offset": offset, "limit": limit, "reveal": reveal}
+            "offset": offset, "limit": limit, "reveal": reveal,
+            "next_offset": next_offset, "next_after": next_after}
 
 
 def _compute_summary(db: Session) -> dict:
@@ -546,11 +837,36 @@ def top_servers(risk: str = "CRITICAL", limit: int = 24,
     want = risk.strip().upper()
     limit = max(1, min(limit, 100))
     # Filter on PUBLISHED (post-trust-gate) tier so the list agrees with the badges.
+    # One row per server (r11-259): alias listings are dropped before the candidate LIMIT, so
+    # they cannot crowd out servers.
+    from app.identity import not_alias_sql
+    # r11-272: listings named in a security report publish at REPORTED_TIER with no row of that
+    # label, so the label sample alone never offers them; they are added (and lead) here. The
+    # trust-capped MEDIUM superset is NOT widened in: an 8x sample of HIGH/CRITICAL rows would
+    # mostly post-filter away and thin the curated MEDIUM list.
+    from trust_gating_override import REPORTED_TIER, reported_server_ids
     sub = select(McpLlmAxisScore.server_id).where(
         McpLlmAxisScore.axis_name == "overall_risk",
-        McpLlmAxisScore.label == want).limit(limit * 8)
-    cands = db.execute(select(McpServerRegistry).where(
-        McpServerRegistry.server_id.in_(sub)).limit(limit * 8)).scalars().all()
+        McpLlmAxisScore.label == want,
+        text(not_alias_sql("mcp_llm_axis_scores.server_id"))).limit(limit * 8)
+    pick = McpServerRegistry.server_id.in_(sub)
+    if want == REPORTED_TIER:
+        rep = sorted(reported_server_ids())
+        if rep:
+            rep_rows = db.execute(select(McpServerRegistry).where(
+                McpServerRegistry.server_id.in_(rep),
+                text(not_alias_sql("mcp_server_registry.server_id")))
+                .order_by(McpServerRegistry.server_id).limit(limit * 8)).scalars().all()
+        else:
+            rep_rows = []
+    else:
+        rep_rows = []
+    # Interleave the two sources so neither fills the curated list alone (441 report-named ids
+    # would otherwise take every slot of a 24-row list in server_id order).
+    seen = {r.server_id for r in rep_rows}
+    lab_rows = [r for r in db.execute(select(McpServerRegistry).where(pick)).scalars().all()
+                if r.server_id not in seen]
+    cands = [r for pair in zip_longest(rep_rows, lab_rows) for r in pair if r is not None]
     out = []
     for h in _hits_batch(db, cands, True):
         if (h.get("published_overall_risk") or "").upper() == want:

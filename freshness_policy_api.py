@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.db import get_session
-from freshness_gate import fleet_freshness, sla_days
+from app.db import SessionLocal, get_session
+from app.read_surface_guard import SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS, SharedSnapshot
+from freshness_gate import fleet_freshness, served_freshness, sla_days
 
 router = APIRouter(tags=["freshness"])
 
@@ -35,12 +36,37 @@ ENFORCEMENT = {
 }
 
 
+# corpus.status reads ONE row (the newest in the table): it says the pipeline is
+# alive, not that what we serve is within SLA. served{} is the per-server answer
+# (r11-183). It is a GROUP BY over every score row, so ONE elected worker computes
+# it on the snapshot cadence (FU-667 band key 667007) and the route peeks O(1).
+# Cold -> "warming", never a fabricated zero; the route itself always serves.
+_served_snapshot = SharedSnapshot(
+    "freshness_policy_served", served_freshness, SessionLocal, advisory_lock_key=667007,
+    ttl_seconds=SNAPSHOT_TTL_SECONDS, refresh_interval_seconds=SNAPSHOT_REFRESH_SECONDS)
+
+CORPUS_BASIS = ("corpus.status / breaching_sla / corpus_age_days read the single newest "
+                "score row in the table (is the scoring pipeline alive), not the age of "
+                "what each server is served; served{} counts servers by the age of "
+                "their own served score against the same SLA.")
+
+
+def _served(db: Session) -> dict:
+    snap = _served_snapshot.peek(db, max_age_seconds=SNAPSHOT_TTL_SECONDS)
+    if snap is None:
+        return {"status": "warming",
+                "detail": "per-server freshness snapshot not computed yet; retry shortly"}
+    return snap
+
+
 @router.get("/freshness/policy")
 def freshness_policy(db: Session = Depends(get_session)) -> dict:
     fleet = fleet_freshness(db)
     return {
         "sla_days": sla_days(),
         "corpus": fleet,
+        "corpus_basis": CORPUS_BASIS,
+        "served": _served(db),
         "enforcement": ENFORCEMENT,
         "line": ("no signed/keyed surface on stale data; "
                  "public surfaces serve, labelled honestly"),

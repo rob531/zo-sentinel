@@ -171,7 +171,7 @@ async function loadWatchlist(){
     $('wList').innerHTML=items.map(it=>`<div class="row">
       <div class="nm"><b><a href="/app/server/${esc(it.server_id)}">${esc(it.server_name||it.server_id)}</a> · ${esc(it.decision)}</b>
       <span>${it.condition?'condition: '+esc(it.condition)+' · ':''}${it.expires_at?'expires: '+esc(it.expires_at)+' · ':''}${esc(it.reason||'')}</span></div>
-      <span class="badge b-${esc((it.risk_tier||'').toUpperCase())}">${esc(it.risk_tier||'unassessed')}</span>
+      <span class="badge b-${esc((it.risk_tier||'').toUpperCase())}">${esc(it.tier_withheld?'withheld':(it.risk_tier||'unassessed'))}</span>
       <button class="ghost sm" onclick="delWatch('${esc(it.id)}')">Remove</button></div>`).join('')
       ||'<p class="muted">no active watches or exemptions yet</p>';
   }catch(e){$('wList').innerHTML='<p class="note" style="color:var(--HIGH)">'+esc(e.message)+'</p>';}

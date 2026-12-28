@@ -1,6 +1,17 @@
 """FastAPI router exposing GET /risk_tier_summary -- risk tier distribution across the
 scored registry. Reads from mcp_llm_axis_scores (axis_name='overall_risk') via the
-app DB session. Mirrors verdict_breakdown_api.py patterns exactly."""
+app DB session. Mirrors verdict_breakdown_api.py patterns exactly.
+
+r11-178: the tier list was a seven-label trust vocabulary (TRUSTED_GENERAL ..
+INSUFFICIENT) that no overall_risk row carries, so on prod (2026-12-25) every tier read
+0 and total 0 over 1,205,785 rows / 463,320 servers. It also counted every history
+row, not servers. Now: one count per server on its NEWEST overall_risk row (latest
+scored_at, id tie-break -- the serving read's rule), in the stored vocabulary
+LOW/MEDIUM/HIGH/CRITICAL. A label outside it is counted in unrecognised_label_servers,
+never silently dropped, so a vocabulary drift cannot read as an empty registry again.
+The newest-per-server pass costs ~8-11s on prod PG, so it runs off the request path in
+a SharedSnapshot (one elected worker, FU-667); the route reads one row and 503s while
+the first compute is warming (an unknown is not a fabricated zero)."""
 from __future__ import annotations
 
 import base64
@@ -18,15 +29,15 @@ from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import SessionLocal, get_session
 from app.models import McpLlmAxisScore
+from app.read_surface_guard import (SNAPSHOT_REFRESH_SECONDS, SNAPSHOT_TTL_SECONDS,
+                                     SharedSnapshot)
 
 router = APIRouter(prefix="/api", tags=["risk_tier_summary"])
 
-ALL_TIERS = (
-    "TRUSTED_GENERAL", "TRUSTED_RESEARCH", "ENTERPRISE_CONTROLLED",
-    "CAUTION_LIMITED", "HIGH_RISK_ISOLATED", "KNOWN_THREAT", "INSUFFICIENT",
-)
+# The overall_risk label vocabulary as stored (and as every public tier route serves it).
+ALL_TIERS = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 # ===================== Clerk auth =====================
 LOOKUP_CAP = int(os.getenv("PUBLIC_LOOKUP_CAP", "20"))
@@ -124,6 +135,40 @@ class TierCount(BaseModel):
 class RiskTierSummary(BaseModel):
     tiers: Dict[str, int]
     total: int
+    # Servers whose newest overall_risk label is outside ALL_TIERS (NULL included).
+    unrecognised_label_servers: int = 0
+    computed_at: Optional[str] = None
+    # True once the snapshot is older than its TTL (its refresher has stopped).
+    stale: Optional[bool] = None
+
+
+def _compute(db: Session) -> dict:
+    """One count per server: its newest overall_risk row (scored_at DESC NULLS LAST, id DESC)."""
+    rn = func.row_number().over(
+        partition_by=McpLlmAxisScore.server_id,
+        order_by=(McpLlmAxisScore.scored_at.desc().nullslast(), McpLlmAxisScore.id.desc()),
+    ).label("rn")
+    newest = (select(McpLlmAxisScore.label.label("label"), rn)
+              .where(McpLlmAxisScore.axis_name == "overall_risk").subquery())
+    rows = db.execute(
+        select(newest.c.label, func.count()).where(newest.c.rn == 1).group_by(newest.c.label)
+    ).all()
+    counts: Dict[str, int] = {tier: 0 for tier in ALL_TIERS}
+    unrecognised = 0
+    for label, cnt in rows:
+        key = (label or "").strip().upper()
+        if key in counts:
+            counts[key] += int(cnt)
+        else:
+            unrecognised += int(cnt)
+    return {"tiers": counts, "total": sum(counts.values()),
+            "unrecognised_label_servers": unrecognised}
+
+
+# advisory_lock_key in the FU-667 667_0xx band (667001-667005 taken).
+_snapshot = SharedSnapshot(
+    "risk_tier_summary_dashboard", _compute, SessionLocal, advisory_lock_key=667006,
+    ttl_seconds=SNAPSHOT_TTL_SECONDS, refresh_interval_seconds=SNAPSHOT_REFRESH_SECONDS)
 
 
 # ===================== Endpoint =====================
@@ -131,23 +176,15 @@ class RiskTierSummary(BaseModel):
 def get_risk_tier_summary(
         db: Session = Depends(get_session),
         principal: Principal = Depends(get_principal)) -> RiskTierSummary:
-    """Count of servers per risk tier (overall_risk axis labels) across the scored registry."""
-    rows = db.execute(
-        select(McpLlmAxisScore.label, func.count(McpLlmAxisScore.server_id))
-        .where(McpLlmAxisScore.axis_name == "overall_risk")
-        .group_by(McpLlmAxisScore.label)
-    ).all()
-
-    counts: Dict[str, int] = {tier: 0 for tier in ALL_TIERS}
-    for label, cnt in rows:
-        if label in counts:
-            counts[label] = cnt
-
-    total = sum(counts.values())
-    return RiskTierSummary(tiers=counts, total=total)
+    """Count of servers per risk tier: each server's newest overall_risk label."""
+    snap = _snapshot.get(db)
+    return RiskTierSummary(tiers=snap["tiers"], total=snap["total"],
+                           unrecognised_label_servers=snap.get("unrecognised_label_servers", 0),
+                           computed_at=snap.get("computed_at"), stale=snap.get("stale"))
 
 
 if __name__ == "__main__":
+    from datetime import datetime, timedelta
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
@@ -160,17 +197,20 @@ if __name__ == "__main__":
     Base.metadata.create_all(eng)
     TS = sessionmaker(bind=eng, autoflush=False, autocommit=False)
 
+    t0 = datetime(2026, 12, 1)
     s = TS()
-    # Seed: 3 servers across 3 different tiers
-    s.add(McpLlmAxisScore(id=1, server_id="srv1", axis_name="overall_risk",
-                          label="TRUSTED_GENERAL", model_version="v3.0_40974559"))
-    s.add(McpLlmAxisScore(id=2, server_id="srv2", axis_name="overall_risk",
-                          label="HIGH_RISK_ISOLATED", model_version="v3.0_40974559"))
-    s.add(McpLlmAxisScore(id=3, server_id="srv3", axis_name="overall_risk",
-                          label="KNOWN_THREAT", model_version="v3.0_40974559"))
+    # srv1: history HIGH (old model) -> newest LOW; srv2 CRITICAL; srv3 unrecognised label.
+    s.add(McpLlmAxisScore(id=1, server_id="srv1", axis_name="overall_risk", label="HIGH",
+                          model_version="v3.0_40974559", scored_at=t0))
+    s.add(McpLlmAxisScore(id=2, server_id="srv1", axis_name="overall_risk", label="LOW",
+                          model_version="v3.4_4971edc314ed", scored_at=t0 + timedelta(days=1)))
+    s.add(McpLlmAxisScore(id=3, server_id="srv2", axis_name="overall_risk", label="CRITICAL",
+                          model_version="v3.4_4971edc314ed", scored_at=t0))
+    s.add(McpLlmAxisScore(id=4, server_id="srv3", axis_name="overall_risk", label="KNOWN_THREAT",
+                          model_version="v3.0_40974559", scored_at=t0))
     # Non-overall_risk rows should be ignored
-    s.add(McpLlmAxisScore(id=4, server_id="srv1", axis_name="auth_strength",
-                          label="STRONG", model_version="v3.0_40974559"))
+    s.add(McpLlmAxisScore(id=5, server_id="srv1", axis_name="auth_strength",
+                          label="STRONG", model_version="v3.0_40974559", scored_at=t0))
     s.commit(); s.close()
 
     app = FastAPI(); app.include_router(router)
@@ -184,18 +224,18 @@ if __name__ == "__main__":
 
     app.dependency_overrides[get_session] = _override_session
     app.dependency_overrides[get_principal] = lambda: Principal(user_id="t", role="admin")
+    _snapshot._session_factory = TS
+    _snapshot.start = lambda: None  # no daemon in the self-test
+    _snapshot._thread = None
 
     c = TestClient(app)
     r = c.get("/api/risk_tier_summary")
+    assert r.status_code == 503, r.text  # warming: unknown, not zero
+    assert _snapshot.refresh_if_stale(force=True), _snapshot._last_error
+    r = c.get("/api/risk_tier_summary")
     assert r.status_code == 200, r.text
     j = r.json()
-    assert set(ALL_TIERS) == set(j["tiers"].keys()), f"Missing tiers: {set(ALL_TIERS) - set(j['tiers'].keys())}"
-    assert j["tiers"]["TRUSTED_GENERAL"] == 1, j
-    assert j["tiers"]["HIGH_RISK_ISOLATED"] == 1, j
-    assert j["tiers"]["KNOWN_THREAT"] == 1, j
-    assert j["tiers"]["TRUSTED_RESEARCH"] == 0, j
-    assert j["tiers"]["ENTERPRISE_CONTROLLED"] == 0, j
-    assert j["tiers"]["CAUTION_LIMITED"] == 0, j
-    assert j["tiers"]["INSUFFICIENT"] == 0, j
-    assert j["total"] == 3, j
-    print("PASS")
+    assert set(j["tiers"]) == set(ALL_TIERS), j
+    assert j["tiers"] == {"LOW": 1, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 1}, j
+    assert j["total"] == 2 and j["unrecognised_label_servers"] == 1, j
+    print("risk_tier_summary_dashboard self-test OK")

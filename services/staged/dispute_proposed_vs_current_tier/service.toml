@@ -1,0 +1,11 @@
+[service]
+name = "dispute_proposed_vs_current_tier"
+import_path = "services.active.dispute_proposed_vs_current_tier.router"
+prefix = "/api"
+tag = "dispute_proposed_vs_current_tier"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by tools/service_decomposer.py. import_path names services.ACTIVE
+# because that is where router.py lives AFTER promotion.

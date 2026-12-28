@@ -39,7 +39,7 @@ if __name__ == "__main__":
     seed_runs = [
         CadenceJobRun(
             job="job_success_a",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=1),
             finished_at=now - timedelta(minutes=55),
             rows_affected=12,
@@ -71,7 +71,7 @@ if __name__ == "__main__":
         ),
         CadenceJobRun(
             job="job_success_b",
-            status="success",
+            status="ok",
             started_at=now - timedelta(hours=4),
             finished_at=now - timedelta(hours=3, minutes=50),
             rows_affected=7,

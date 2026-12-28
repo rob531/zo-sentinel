@@ -1,0 +1,12 @@
+{
+ "services": {
+  "score_provenance_lineage": {
+   "at": "2026-12-23T10:57:07Z",
+   "summary": "prod build d2c4eb04 (/version), promoted by #17205",
+   "evidence": {
+    "spine_health": "2026-12-23T11:30Z ok:true mount_ok:true failures:[] service_count:77, score_provenance_lineage mounted",
+    "probe": "GET /api/scores/provenance: 200 for 3 real servers in 0.09-0.31 s, tier equal to the public page on the 2 compared; 404 for an unknown server"
+   }
+  }
+ }
+}

@@ -6,7 +6,7 @@ for a given advisory_id.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional, List
+from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -26,8 +26,11 @@ class AdvisoryDetail(BaseModel):
     severity: Optional[str] = None
     ecosystem: Optional[str] = None
     package: Optional[str] = None
-    affected_ranges: Optional[dict] = None
-    aliases: Optional[dict] = None
+    # Ingest (vuln_ingest normalize) stores both columns as JSON ARRAYS: every
+    # prod row is jsonb_typeof 'array'. A dict-only type 500'd every advisory.
+    # The dict arm keeps any legacy object-shaped row serializable.
+    affected_ranges: Optional[Union[List[Any], Dict[str, Any]]] = None
+    aliases: Optional[Union[List[Any], Dict[str, Any]]] = None
     source_url: Optional[str] = None
     published_at: Optional[datetime] = None
 
@@ -101,8 +104,8 @@ if __name__ == "__main__":
         severity="HIGH",
         ecosystem="npm",
         package="test-pkg",
-        affected_ranges={"ranges": []},
-        aliases={"aliases": ["GHSA-2024-0001"]},
+        affected_ranges=[{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.2.3"}]}],
+        aliases=["GHSA-2024-0001"],
         source_url="https://nvd.nist.gov/vuln/detail/CVE-2024-0001",
         published_at=datetime(2024, 1, 1, 0, 0, 0),
     ))
@@ -134,6 +137,8 @@ if __name__ == "__main__":
     j = r.json()
     assert j["advisory"]["id"] == "CVE-2024-0001", j
     assert j["advisory"]["severity"] == "HIGH", j
+    assert j["advisory"]["aliases"] == ["GHSA-2024-0001"], j
+    assert j["advisory"]["affected_ranges"][0]["type"] == "SEMVER", j
     assert len(j["links"]) == 1, j
     assert j["links"][0]["server_id"] == "srv123", j
     assert j["links"][0]["match_confidence"] == 1.0, j

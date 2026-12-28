@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime
 from io import StringIO
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
@@ -11,8 +12,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import shown_scores
 from clerk_m2m_auth import Principal, get_principal
+from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["export"])
 
@@ -29,18 +33,45 @@ class VerdictExportResponse(BaseModel):
     scores: List[AxisScore]
 
 
+def _recency(r):
+    """Sort key for 'newest': a row with no scored_at is older than any dated row; id breaks ties."""
+    return (r.scored_at is not None, r.scored_at or datetime.min, r.id or 0)
+
+
 def _render_server_csv(db: Session, server_id: str, include_headers: bool = True) -> Response:
+    # An alias listing (server_identity: the same server listed by another directory) reads
+    # its canonical's rows, as /s/{alias} (301), the badge, MCP get_assessment and (#19491)
+    # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
+    # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
+    # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
+    server_id = pool_safe_canonical(db, server_id)
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()
     if not scores:
         raise HTTPException(status_code=404, detail="Server not found")
+    # The SERVED row per axis, the same pick as GET /axis-scores/summary/{id}
+    # (axis_scores_query_api) and /servers/{id}/axis-scores-summary: the operator serving
+    # allowlist first (POSTMORTEM_20261030), then the newest scored_at per axis. This used to
+    # write EVERY stored row in table order, with no scored_at or model_version column, so one
+    # CSV carried overall_risk HIGH, HIGH and CRITICAL and its first row was a retired verdict.
+    # History stays at /axis-scores/servers/{id} and /servers/{id}/scoring-timeline.
+    allowlist = serving_model_allowlist()
+    if allowlist is not None:
+        allowed = set(allowlist)
+        scores = [s for s in scores if s.model_version in allowed]
+    newest = {}
+    for s in scores:
+        cur = newest.get(s.axis_name)
+        if cur is None or _recency(s) > _recency(cur):
+            newest[s.axis_name] = s
+    scores = [newest[k] for k in sorted(newest)]
 
     output = StringIO()
     writer = csv.writer(output)
     if include_headers:
         writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger"])
-    for score in scores:
+    for score in shown_scores(db, scores):
         writer.writerow([
             score.axis_name,
             score.label,
@@ -84,26 +115,67 @@ def export_portfolio_csv(
     db: Session = Depends(get_session),
     principal: Principal = Depends(get_principal),
 ) -> Response:
-    """Authenticated CSV export of registry servers (filtered optionally by tier/source)."""
+    """Authenticated CSV export of registry servers (filtered optionally by tier/source).
+
+    One row per SERVER, as /servers (#19490) and the perspectives (#19578) list them: an alias
+    listing (server_identity canonical <> self) is left out, because its page shows its
+    canonical's assessment while this CSV wrote the alias row's own stored tier (prod RO
+    2026-12-27: 43/250 default rows were aliases; r11-294). A listing whose tier the public page
+    hides (held-back pool, server_verdict_router._hidden_ids) writes risk_tier "withheld" with no
+    verdict or trust_score, and never matches a risk filter (membership in a tier-filtered export
+    would disclose the tier). A failed pool read withholds every row it was asked about.
+    Rows come in server_id order, so the export is deterministic.
+    Kill switch: IDENTITY_RESOLVE=0 keeps alias listings (per-listing, as before)."""
+    from app.identity import enabled as identity_enabled
+    from app.models import ServerIdentity
+    from server_verdict_router import _hidden_ids
+    from sqlalchemy import and_, exists
+
     bounded = max(1, min(int(limit), 1000))
+    tier_filter = risk.strip().upper()
     stmt = select(McpServerRegistry)
-    if risk.strip():
-        stmt = stmt.where(func.upper(McpServerRegistry.risk_tier) == risk.strip().upper())
+    if tier_filter:
+        stmt = stmt.where(func.upper(McpServerRegistry.risk_tier) == tier_filter)
     if source.strip():
         stmt = stmt.where(McpServerRegistry.registry_source == source.strip())
-    rows = db.execute(stmt.limit(bounded)).scalars().all()
+    if identity_enabled():
+        stmt = stmt.where(~exists(select(ServerIdentity.server_id).where(and_(
+            ServerIdentity.server_id == McpServerRegistry.server_id,
+            ServerIdentity.canonical_server_id != ServerIdentity.server_id))))
+    stmt = stmt.order_by(McpServerRegistry.server_id)
+
+    rows, hidden, after = [], set(), None
+    # A tier-filtered export drops hidden listings, so read on by server_id keyset until the
+    # page is full or the filter is exhausted (hidden listings are ~0.3% of a tier, so this
+    # is normally one read). Unfiltered exports keep hidden rows, withheld, in one read.
+    for _ in range(5):
+        page = stmt if after is None else stmt.where(McpServerRegistry.server_id > after)
+        want = bounded - len(rows)
+        chunk = db.execute(page.limit(want)).scalars().all()
+        if not chunk:
+            break
+        h = _hidden_ids(db, [r.server_id for r in chunk])
+        if tier_filter:
+            rows.extend(r for r in chunk if r.server_id not in h)
+        else:
+            rows, hidden = chunk, h
+            break
+        after = chunk[-1].server_id
+        if len(rows) >= bounded or len(chunk) < want:
+            break
 
     output = StringIO()
     writer = csv.writer(output)
     writer.writerow(["server_id", "name", "registry_source", "risk_tier", "verdict", "trust_score", "url"])
     for r in rows:
+        withheld = r.server_id in hidden
         writer.writerow([
             r.server_id,
             r.name or "",
             r.registry_source or "",
-            r.risk_tier or "unassessed",
-            r.verdict or "",
-            r.trust_score if r.trust_score is not None else "",
+            "withheld" if withheld else (r.risk_tier or "unassessed"),
+            "" if withheld else (r.verdict or ""),
+            "" if withheld or r.trust_score is None else r.trust_score,
             r.url or "",
         ])
     return Response(

@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpServerRegistry
+from app.read_surface_guard import arm_statement_timeout, timeout_as_503
 from pydantic import BaseModel
 from typing import Dict
 
@@ -12,10 +14,16 @@ class SourceDistribution(BaseModel):
 
 @router.get("/registry/source-distribution", response_model=SourceDistribution)
 def get_source_distribution(db: Session = Depends(get_session)):
-    query = db.query(McpServerRegistry.registry_source, McpServerRegistry.server_id).all()
-    distribution = {}
-    for source, _ in query:
-        distribution[source] = distribution.get(source, 0) + 1
+    arm_statement_timeout(db)
+    try:
+        rows = db.query(McpServerRegistry.registry_source, func.count()).group_by(
+            McpServerRegistry.registry_source).all()
+    except Exception as exc:
+        raise timeout_as_503(exc)
+    distribution: Dict[str, int] = {}
+    for source, count in rows:
+        key = source or "unknown"
+        distribution[key] = distribution.get(key, 0) + count
     return {"distribution": distribution}
 
 if __name__ == "__main__":

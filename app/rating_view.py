@@ -1,0 +1,201 @@
+"""Apply rating_evidence to one served rating: the single place the app decides "unrated".
+
+published(db, reg, labels, tier) returns (tier or "UNRATED", evidence). With UNRATED_DISPLAY off it
+returns the tier unchanged and None, and runs no query.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Optional
+
+import rating_evidence as R
+from trust_gating_override import reported, trust_gate
+
+from . import axis_evidence as AE
+
+log = logging.getLogger(__name__)
+
+# brand().unknown_word ("Unassayed") means never scored. "Unrated" means scored, but on too little.
+LABEL = "Unrated"
+SHORT = "too few axes could be checked"
+KEY = ("Unrated: we looked at this server, but too few of the axes that apply to its kind could be "
+       "checked, so we don't show a rating. It isn't a good or a bad mark. Each page lists what we "
+       "couldn't check and why.")
+
+
+def _exposure(db, server_id: str) -> Optional[str]:
+    from .models import McpUnauthAccess
+    try:
+        with db.begin_nested():
+            row = db.get(McpUnauthAccess, server_id)
+            return row.unauth_access if row else None
+    except Exception:  # noqa: BLE001 -- table missing or unreadable: the kind falls back to the URL
+        return None
+
+
+def confirmed_fault(db, server_id: str) -> bool:
+    """An exact package or repository match to a CRITICAL advisory. Reads False on any error."""
+    from sqlalchemy import select
+
+    from .identity import identity_ids
+    from .models import VulnAdvisory, VulnLink
+    ids = identity_ids(db, server_id)   # links are per listing; the fault is the server's
+    try:
+        with db.begin_nested():
+            return db.execute(select(VulnLink.id).join(
+                VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
+                VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
+                VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
+    except Exception:  # noqa: BLE001
+        log.warning("fault lookup failed for %s", server_id, exc_info=True)
+        return False
+
+
+def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
+    """rating_evidence.assess from values already read. The page and the registry sync
+    (tools/rescore/apply_risk_tier_backfill.py) both call this, so they cannot disagree.
+    obs = (outcome, pkce_s256, observed_at) or None; exposure = mcp_unauth_access.unauth_access."""
+    signin = AE.auth_from_observation(*obs) if obs else None
+    current = bool(signin) or bool(obs and obs[0] == "unclear")
+    outcome = obs[0] if current else None
+    own = ["auth_strength"] if signin else []
+    basis = trust_gate(url, name, {})     # no labels: only the curated publisher list can match
+    if AE.maintainer_from_registry(source, name) or basis.get("trusted"):
+        own.append("maintainer_trust")
+    kind = R.kind_of(AE.listing_endpoints(url, meta), outcome, exposure)
+    return R.assess(labels, description, name, kind, own,
+                    ["auth_strength"] if outcome == "unclear" else [])
+
+
+def evidence_for(db, reg, labels) -> dict:
+    """evidence_from for one registry row, from what the database already holds."""
+    return evidence_from(reg.registry_source, reg.name, reg.url, reg.description, reg.meta, labels,
+                         AE.find_observation(db, reg.server_id, reg.url, reg.meta),
+                         _exposure(db, reg.server_id))
+
+
+def stored_unrated(reg) -> bool:
+    """The registry sync marked this row unrated. For lists: no query per row."""
+    return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
+
+
+def _held_back_ids(db, ids) -> set:
+    """Server ids in the agent-payments pool (served_tier.held_back on the registry row). Always on:
+    the public page and the MCP tool hide these labels whatever UNRATED_DISPLAY says."""
+    import served_tier as S
+    from sqlalchemy import select
+
+    from .models import McpServerRegistry as Reg
+    out = set()
+    for i in range(0, len(ids), 1000):
+        for sid, name, desc, url in db.execute(select(Reg.server_id, Reg.name, Reg.description, Reg.url)
+                                               .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
+            if S.held_back(name, desc, url):
+                out.add(sid)
+    return out
+
+
+def _released_ids(db, ids) -> set:
+    """Held-back servers the public page shows: served_tier.is_hidden is False for the version
+    the page serves (verdict_breakdown_api._latest_model_version, which honours the
+    SERVING_FULL_MODEL_ALLOWLIST kill switch)."""
+    import served_tier as S
+    from verdict_breakdown_api import _latest_model_version
+
+    return {sid for sid in ids if _latest_model_version(db, sid) in S.HYBRID_MODEL_VERSIONS}
+
+
+def tier_hidden(db, server_id) -> bool:
+    """True when the public page hides this server's tier: it is in the held-back (agent-payments)
+    pool and the version the page serves is not hybrid-released. The same rule shown_scores applies
+    to raw score rows, for routes that serve a TIER rather than rows. mcp_server_registry.risk_tier
+    must not be served for these servers: served_tier.registry_target leaves it UNTOUCHED for the
+    pool on purpose (a cache sync must neither release nor change hidden labels), so it holds a
+    stale pre-recalibration tier."""
+    held = _held_back_ids(db, [server_id])
+    return bool(held) and not _released_ids(db, sorted(held))
+
+
+def pool_safe_canonical(db, server_id: str) -> str:
+    """The id a per-server route answers for: the listing's canonical (app.identity.canonical_of),
+    EXCEPT when the requested listing's tier is hidden by the held-back (agent-payments) pool
+    (tier_hidden: in the pool and not hybrid-released) while its canonical is not in the pool.
+    The pool is keyed by listing text (served_tier.held_back on name/description/url), so one
+    server's npm listing can be held back while its github canonical is not. Answering such an
+    alias with the canonical's assessment served a tier and axes for a listing the pool hides: on
+    prod 2026-12-26 (main 6f0b5498), 61 hidden pool alias listings with a non-pool canonical
+    (e.g. monospay-mcp) went from tier_withheld on /verdict_summary to the canonical's tier once the
+    alias redirect landed (#19491, #19493). Such a listing answers as itself again, so the pool
+    rule (tier_hidden / shown_scores) withholds it as before. A hybrid-released pool alias keeps the
+    canonical answer (#19491). If the pool read fails, the listing answers as itself (the
+    pre-#19491 behaviour), never with a tier the pool might hide."""
+    from .identity import canonical_of
+
+    canon = canonical_of(db, server_id)
+    if canon == server_id:
+        return canon
+    try:
+        with db.begin_nested():
+            held = _held_back_ids(db, [server_id, canon])
+            if server_id in held and canon not in held and not _released_ids(db, [server_id]):
+                return server_id
+    except Exception:  # noqa: BLE001
+        log.info("pool_safe_canonical held-back read failed; answering as the listing", exc_info=True)
+        return server_id
+    return canon
+
+
+def shown_scores(db, rows) -> list:
+    """Axis-score rows as a route that returns raw scores may show them.
+
+    1. A held-back (agent-payments) server shows labels only where its public page does: when the
+       version the page serves is hybrid-released (allowlist-aware). Even then only rows of a
+       hybrid model version show. A row that carries no model_version never shows for this pool.
+    2. With UNRATED_DISPLAY on, a server whose rating is withheld loses its overall label; the six
+       checked axes stay. No query for this step while the switch is off."""
+    import served_tier as S
+
+    rows = list(rows)
+    ids = sorted({r.server_id for r in rows})
+    if ids:
+        held_back = _held_back_ids(db, ids)
+        if held_back:
+            released = _released_ids(db, sorted(held_back))
+
+            def _shown(r) -> bool:
+                if r.server_id not in held_back:
+                    return True
+                return (r.server_id in released
+                        and getattr(r, "model_version", None) in S.HYBRID_MODEL_VERSIONS)
+            rows = [r for r in rows if _shown(r)]
+    ids = sorted({r.server_id for r in rows if r.axis_name == "overall_risk"}) if R.enabled() else []
+    if not ids:
+        return rows
+    from sqlalchemy import select
+
+    from .models import McpServerRegistry as Reg
+    held = set()
+    for i in range(0, len(ids), 1000):
+        held |= set(db.execute(select(Reg.server_id).where(
+            Reg.server_id.in_(ids[i:i + 1000]), Reg.risk_tier == R.UNRATED)).scalars())
+    return [r for r in rows if r.axis_name != "overall_risk" or r.server_id not in held]
+
+
+def published(db, reg, labels, tier: Optional[str]) -> tuple:
+    if not R.enabled() or reg is None or not tier:
+        return tier, None
+    ev = evidence_for(db, reg, labels)
+    ev["unrated"] = (ev["too_thin"] and reported(reg.url) is None
+                     and not confirmed_fault(db, reg.server_id))
+    return (R.UNRATED if ev["unrated"] else tier), ev
+
+
+def public_evidence(ev: Optional[dict], titles: dict) -> Optional[dict]:
+    """The machine-readable record for API and MCP output."""
+    if ev is None:
+        return None
+    return {"kind": ev["kind"], "kind_label": R.KIND_PHRASES[ev["kind"]],
+            "summary": R.summary(ev), "basis": R.basis(ev), "axes_checked": ev["count"], "axes_that_apply": ev["of"],
+            "checked": [titles[a] for a in ev["checked"]],
+            "not_checked": {titles[a]: R.REASONS[w] for a, w in ev["missing"].items()},
+            "does_not_apply": [titles[a] for a in ev["not_applicable"]]}

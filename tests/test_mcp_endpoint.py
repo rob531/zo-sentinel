@@ -93,3 +93,31 @@ def test_search_dedupes_scored_prefetch_and_falls_back(monkeypatch):
         def __exit__(self, *a): return False
     monkeypatch.setattr(M.P, "_session", lambda: Boom())
     assert M._scored_candidates("%notion%", 5) == []
+
+
+# --- 2026-12-23: lookups by our own scheduled checks are not take-up.
+def test_call_source_and_own_calls_counted_apart(monkeypatch):
+    from app import mcp_endpoint as M
+    from app import traffic as T
+
+    class R:
+        def __init__(self, **h):
+            self.headers = h
+    assert M.call_source(R(**{"user-agent": "registry-tier-drift-guard/1"})) == "own"
+    assert M.call_source(R(**{"user-agent": "Mozilla/5.0", "origin": "https://x-y.static.hf.space"})) == "space"
+    assert M.call_source(R(**{"user-agent": "Mozilla/5.0", "origin": "https://example.org"})) == "browser"
+    assert M.call_source(R(**{"user-agent": "claude-code/2.0"})) == "client"
+    assert M.call_source(R(**{"user-agent": "assaymark-space/1 python-requests/2.32"})) == "space"
+
+    seen = []
+    monkeypatch.setattr(T.COUNTER, "record_mcp", lambda k, n: seen.append((k, n)) or True)
+    monkeypatch.setattr(M, "call_tool", lambda name, args: M._tool_text("ok"))
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "search_servers", "arguments": {"query": "x"}}}
+    init = {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"clientInfo": {"name": "guard"}}}
+    M.handle(call, "own"); M.handle(init, "own")
+    assert seen == [("own", "search_servers")]
+    seen.clear()
+    M.handle(call, "space"); M.handle(init); M.handle(call)
+    assert seen == [("tool", "search_servers"), ("src", "space"), ("client", "guard"),
+                    ("tool", "search_servers"), ("src", "client")]

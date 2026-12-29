@@ -234,3 +234,12 @@ def test_starvation_hostile_dirs_refused(starvation):
                        params={"pending_dir": bad, "proposed_dir": str(root / "proposed")})
         assert r.status_code == 400, bad
         assert "secret_name.json" not in r.text
+
+
+def test_starvation_root_itself_is_still_a_valid_directory(starvation):
+    mod, client, root, _ = starvation
+    (root / "top_1.json").write_text("{}")
+    r = client.get("/api/directives/starvation",
+                   params={"pending_dir": str(root), "proposed_dir": str(root / "proposed")})
+    assert r.status_code == 200
+    assert "top_1.json" in [d["file"] for d in r.json()["directives"]]

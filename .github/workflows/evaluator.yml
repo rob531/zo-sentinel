@@ -14,8 +14,16 @@ concurrency:
 
 on:
   push:
-    branches:
-      - "**"
+    # BUILDER BRANCHES ARE NOT RUN TWICE (2026-12-29). Every auto/build/* branch
+    # gets a PR the moment it is pushed, so `push` and `pull_request` both fired
+    # and ran the same 10-minute `pytest` on the same commit, in two different
+    # concurrency groups. MEASURED 2026-12-29 07:30Z: the builder opened 576 PRs
+    # between 00:00Z and 04:00Z (about 125/hour against the usual ~40), the
+    # account's 20-job limit fell 4h40m behind, and 155 of the 1,418 queued runs
+    # were this duplicate. The pull_request run reports the required `pytest`
+    # context; pr-relander's dispatch path is untouched.
+    branches-ignore:
+      - "auto/build/**"
   # pr-relander dispatches this on relanded PR branches: GITHUB_TOKEN pushes
   # (its update-branch merge commits) never fire push/pull_request workflows
   # (GitHub recursion guard), and `pytest` here is a REQUIRED context -- without

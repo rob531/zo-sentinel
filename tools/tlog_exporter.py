@@ -35,7 +35,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-SAFE = re.compile(r"[A-Za-z0-9._-]+\Z")   # basenames only -- no path traversal
+SAFE = re.compile(r"[A-Za-z0-9._-]+")   # basenames only -- no path traversal
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -76,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 for n in os.listdir(self.directory):
                     p = os.path.join(self.directory, n)
-                    if os.path.isfile(p) and SAFE.match(n):
+                    if os.path.isfile(p) and SAFE.fullmatch(n):
                         st = os.stat(p)
                         out.append({"name": n, "size": st.st_size,
                                     "mtime": st.st_mtime})
@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, out)
         if path.startswith("/raw/"):
             name = path[len("/raw/"):]
-            if not SAFE.match(name):
+            if not SAFE.fullmatch(name):
                 return self._send(400, {"error": "bad name"})
             base = os.path.realpath(self.directory)
             p = os.path.realpath(os.path.join(base, name))

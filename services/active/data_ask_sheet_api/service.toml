@@ -1,0 +1,11 @@
+[service]
+name = "data_ask_sheet_api"
+import_path = "services.active.data_ask_sheet_api.router"
+prefix = "/api/asks"
+tag = "data_ask_sheet"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by tools/service_decomposer.py. import_path names services.ACTIVE
+# because that is where router.py lives AFTER promotion.

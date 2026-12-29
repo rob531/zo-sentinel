@@ -27,7 +27,9 @@ def contained_dir(directory: str) -> str:
     """Resolve a queue directory and require it to sit inside DIRECTIVES_ROOT."""
     base = os.path.realpath(DIRECTIVES_ROOT)
     full = os.path.realpath(directory)
-    if full == base or full.startswith(base + os.sep):
+    if full == base:
+        return base  # the root itself: a trusted value, not the request's
+    if full.startswith(base + os.sep):
         return full
     raise HTTPException(status_code=400, detail="directory outside the directives root")
 

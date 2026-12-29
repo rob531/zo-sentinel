@@ -43,7 +43,9 @@ historical host-only files through the same path.
 
 Dormant by design: unless `.pr_publisher_enabled` exists (or PR_PUBLISHER_ENABLED
 is truthy) nothing is published -- builds are enqueued and wait, never lost.
-Rate governance (daily cap + PR spacing) is unchanged.
+Rate governance: daily cap + PR spacing, plus (2026-12-29) an hourly cap and an
+Actions-queue check that spread the day's opens -- see rate_guard.py (off switch
+there). A deferred build stays pending; nothing is dropped.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ from typing import Callable, List, Optional
 
 from zo_sentinel.ingestor.contracts import static_safety_scan
 from zo_sentinel.publisher.gitops import GitOps, PublishPlan
+from zo_sentinel.publisher import rate_guard
 
 # Shadow-corpus PR<->build join capture: REPORT-ONLY, flag-gated
 # (SHADOW_CORPUS_CAPTURE, default OFF), fail-graceful. Import is best-effort so a
@@ -204,6 +207,9 @@ class ProducerCommit:
                  clock: Optional[Callable[[], datetime]] = None,
                  sleep: Optional[Callable[[float], None]] = None,
                  dup_file_window_days: Optional[int] = None,
+                 hourly_cap: int = rate_guard.DEFAULT_HOURLY_CAP,
+                 queue_max: int = rate_guard.DEFAULT_QUEUE_MAX,
+                 queue_probe: Optional[Callable[[], Optional[int]]] = None,
                  git: Optional[Callable[..., "subprocess.CompletedProcess"]] = None):
         # gitops=None means "no real clone": entries are ENQUEUED and left pending.
         # There is deliberately no FakeGitOps fallback here -- a fake that reports
@@ -216,6 +222,12 @@ class ProducerCommit:
         self._enabled_override = enabled_override
         self.daily_cap = max(0, int(daily_cap))
         self.pr_spacing_sec = max(0.0, float(pr_spacing_sec))
+        # rate_guard: 0 disables a check; queue_probe=None means no queue check
+        # (the CLI wires the real one). The probe is read at most once per process.
+        self.hourly_cap = max(0, int(hourly_cap))
+        self.queue_max = max(0, int(queue_max))
+        self._queue_probe = queue_probe
+        self._queue_seen: Optional[tuple] = None
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._sleep = sleep or time.sleep
         if dup_file_window_days is None:
@@ -347,7 +359,8 @@ class ProducerCommit:
         for e in pend[:max(0, limit)]:
             r = self._attempt(e["file"])
             results.append(r)
-            if r["action"] in ("transient", "deferred_cap", "dormant", "no_clone"):
+            if r["action"] in ("transient", "deferred_cap", "deferred_hourly",
+                               "deferred_queue", "dormant", "no_clone"):
                 break
             if r["action"] == "published" and self.pr_spacing_sec:
                 self._sleep(self.pr_spacing_sec)
@@ -385,9 +398,44 @@ class ProducerCommit:
         counts: dict = {}
         for e in d["entries"].values():
             counts[e.get("status")] = counts.get(e.get("status"), 0) + 1
+        guard_on = rate_guard.guard_enabled(self.home)
         return {"outbox": str(self.outbox), "enabled": self.is_enabled(),
                 "gitops": type(self.gitops).__name__ if self.gitops else None,
-                "counts": counts, "budget": d.get("budget")}
+                "counts": counts, "budget": d.get("budget"),
+                "rate_guard": {
+                    "enabled": guard_on, "hourly_cap": self.hourly_cap,
+                    "opens_last_hour": len(rate_guard.recent_opens(
+                        d.get("hourly_opens"), self._clock())),
+                    "queue_max": self.queue_max,
+                    "queue_check": self._queue_probe is not None,
+                    "queued_runs_seen": self._queue_seen[0] if self._queue_seen else None}}
+
+    # --- rate_guard: hourly cap + Actions-queue check ------------------------
+    def _queued_runs(self) -> Optional[int]:
+        if self._queue_seen is None:
+            try:
+                n = self._queue_probe() if self._queue_probe else None
+            except Exception:
+                n = None                       # fail open; the hourly cap still holds
+            self._queue_seen = (n,)
+        return self._queue_seen[0]
+
+    def _rate_deferral(self, d: dict, rel: str) -> Optional[dict]:
+        if not rate_guard.guard_enabled(self.home):
+            return None
+        if self.hourly_cap:
+            opens = rate_guard.recent_opens(d.get("hourly_opens"), self._clock())
+            d["hourly_opens"] = opens
+            if len(opens) >= self.hourly_cap:
+                return {"file": rel, "action": "deferred_hourly",
+                        "detail": f"{len(opens)} PR opens in the last hour "
+                                  f"(cap {self.hourly_cap})"}
+        if self.queue_max and self._queue_probe is not None:
+            n = self._queued_runs()
+            if n is not None and n > self.queue_max:
+                return {"file": rel, "action": "deferred_queue",
+                        "detail": f"{n} Actions runs queued (max {self.queue_max})"}
+        return None
 
     # --- one attempt on one entry, under the lock ---------------------------
     def _attempt(self, rel: str) -> dict:
@@ -442,6 +490,9 @@ class ProducerCommit:
         bud = d["budget"] if d["budget"].get("day") == today else {"day": today, "count": 0}
         if bud["count"] >= self.daily_cap:
             return {"file": rel, "action": "deferred_cap"}
+        deferred = self._rate_deferral(d, rel)
+        if deferred:
+            return deferred
         plan = plan_for(rel, content, task=e.get("task", ""), phase=e.get("phase", ""),
                         interface=e.get("interface", ""), built_at=e.get("built_at", ""),
                         tier=e.get("tier", "unknown"))
@@ -452,6 +503,10 @@ class ProducerCommit:
             if not noop:
                 bud["count"] += 1
                 d["budget"] = bud
+                # recorded even when the guard is off, so switching it back on
+                # sees the true last hour
+                d["hourly_opens"] = rate_guard.recent_opens(
+                    d.get("hourly_opens"), self._clock()) + [self._now()]
             # The runtime copy steps aside too. It arrives back through the merged
             # ref (deploy ff), so the tree only ever runs bytes a gate has seen --
             # and an untracked copy left here makes that ff ABORT ("untracked

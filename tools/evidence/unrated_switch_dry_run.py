@@ -225,6 +225,10 @@ def main(argv=None) -> int:
                    "checked": ev.get("checked"), "not_checked": ev.get("missing"),
                    "does_not_apply": ev.get("not_applicable"), "own_checks": ev.get("own_checks"),
                    "has_description": R.has_description(m_desc, m_name),
+                   # Our own tables at the time of the run, over every listing of the server. This
+                   # is what the rule read; it is not a fresh lookup at an advisory database.
+                   "advisory_on_file": "vulnerability" in flags.get(main_id, set()),
+                   "threat_on_file": "threat" in flags.get(main_id, set()),
                    "description": (m_desc or "")[:400],
                    "labels": {k: v for k, v in sorted((labels.get(main_id) or {}).items()) if k != "overall_risk"}}}
         lines.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
@@ -248,6 +252,9 @@ def main(argv=None) -> int:
         "author_models": [m for m in a.authors.split(",") if m],
         "equal_passes": False,
         "changed_total": len(changed), "changed_main_listings": len(mains),
+        "advisory_source": "evidence.advisory_on_file / threat_on_file: our vuln_links and threat_intel_refs tables "
+                           "at the time of the run, over every listing of the server; false means none on file, "
+                           "not that an advisory database was asked again",
         "rows_with_a_protected_flag": flagged, "rows_that_were_high_or_critical": warnings,
         "thin_but_kept_for_a_record_on_file": dict(sorted(collections.Counter(
             w for why in kept.values() for w in why).items())),

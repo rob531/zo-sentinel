@@ -74,3 +74,23 @@ def test_on_but_nothing_to_say_for_hidden_or_unassessed(monkeypatch):
     # broken evidence shapes never raise and never read as an answer
     b = P.axis_basis(_view(axis_evidence="junk", rating_evidence=[1, 2], scored_at=None))
     assert b["capability_breadth"]["basis"] == "NOT_SEEN"
+
+
+def test_a_label_read_from_a_bare_name_is_not_presented_as_a_check(monkeypatch):
+    """The lines say the same as the evidence count, with the Unrated display on or off."""
+    import rating_evidence as R
+    monkeypatch.setenv("LABEL_BASIS", "1")
+    labels = {"overall_risk": "MEDIUM", "auth_strength": "UNKNOWN", "capability_breadth": "BROAD",
+              "data_sensitivity": "SENSITIVE", "maintainer_trust": "UNKNOWN_AUTHOR"}
+    bare = R.assess(labels, "demo", "demo", R.PACKAGE)
+    said = R.assess(labels, "Places trades in a brokerage account.", "demo", R.PACKAGE)
+    assert bare["count"] == 0 and said["count"] == 2
+    for key in ("rating_evidence", "basis_evidence"):
+        b = P.axis_basis(_view(axes=labels, tier="MEDIUM", axis_evidence={}, **{key: bare}))
+        for axis in ("capability_breadth", "data_sensitivity"):
+            assert b[axis]["line"].startswith("Read from the listing's name alone") and "Rests on" not in b[axis]["line"]
+        assert b["maintainer_trust"]["line"].startswith("No answer held:")
+        b = P.axis_basis(_view(axes=labels, tier="MEDIUM", axis_evidence={}, **{key: said}))
+        assert b["capability_breadth"]["line"].startswith("Rests on: read from the public listing text")
+    page = P.render_page(_view(axes=labels, tier="MEDIUM", axis_evidence={}, basis_evidence=bare))
+    assert "Read from the listing&#x27;s name alone" in page or "Read from the listing's name alone" in page

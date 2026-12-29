@@ -39,3 +39,17 @@ A new threat reference reaches the stored tier at the next full pass, not the ho
   version looked only at published rulings and missed the judge's unpublished raises.
 - The dry run now also states how many thin listings kept their rating for a record on file, by
   reason, so a reader can see those checks ran on real rows.
+
+## Added 2026-12-29, after the rating judge refused the Low and Medium switch
+Readers objected to 7 of 50 sampled rows. Three causes, three changes:
+- **The page and the count now say the same thing.** A listing whose description only repeats its
+  name has nothing to read, so its axes count as not checked. The page's basis line used to say
+  "Rests on: read from the public listing text" for those labels while the Unrated display was off.
+  It now says "Read from the listing's name alone: it has no description, so we do not count this as
+  checked", with the Unrated display on or off. We chose to change the page, not the count: a label
+  guessed from a name is not evidence, and counting it would let a bare name pass for a check.
+- **A capped High is still a warning.** When the model's own overall label is High or Critical and
+  the publisher cap shows Medium, the rating is never withheld.
+- **A listing that says of itself that it is built to be vulnerable or to attack keeps its rating**
+  (`rating_evidence.self_declared_risk`; narrow wording match on name and description, on every
+  listing of the server). Its rating may be the only caution a visitor gets.

@@ -58,7 +58,7 @@ def threat_host(url) -> Optional[str]:
     return h if re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", h) else None
 
 
-def known_record(db, server_id: str, url=None, name=None) -> bool:
+def known_record(db, server_id: str, url=None, name=None, description=None) -> bool:
     """Something on file for this server that keeps its rating showing (switch rule S1), looked for on
     EVERY listing of the server, because they all show one rating: a linked advisory of any severity,
     a threat reference to a listing's host, or a listing that never_withheld() names.
@@ -72,11 +72,11 @@ def known_record(db, server_id: str, url=None, name=None) -> bool:
         with db.begin_nested():
             if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:
                 return True
-            listings = [(url, name)] + [tuple(r) for r in db.execute(
-                select(Reg.url, Reg.name).where(Reg.server_id.in_(ids))).all()]
-            if any(never_withheld(u, n) for u, n in listings):
+            listings = [(url, name, description)] + [tuple(r) for r in db.execute(
+                select(Reg.url, Reg.name, Reg.description).where(Reg.server_id.in_(ids))).all()]
+            if any(never_withheld(u, n, d) for u, n, d in listings):
                 return True
-            hosts = sorted({h for h in (threat_host(u) for u, _ in listings) if h})
+            hosts = sorted({h for h in (threat_host(u) for u, _, _ in listings) if h})
             return bool(hosts) and db.execute(select(ThreatIntelRef.id).where(
                 ThreatIntelRef.indicator_type == "domain",
                 ThreatIntelRef.indicator_value.in_(hosts)).limit(1)).first() is not None
@@ -85,10 +85,12 @@ def known_record(db, server_id: str, url=None, name=None) -> bool:
         return False
 
 
-def never_withheld(url, name) -> bool:
+def never_withheld(url, name, description=None) -> bool:
     """Decided without the database: a report, version floor or judge decision sets this listing's
-    tier, or its address imitates a known brand. Its rating is never withheld (switch rule S1)."""
-    return reported(url) is not None or judge_decision(url) is not None or is_masquerade(url, name)
+    tier, its address imitates a known brand, or the listing says of itself that it is built to be
+    vulnerable or to attack. Its rating is never withheld (switch rule S1)."""
+    return (reported(url) is not None or judge_decision(url) is not None or is_masquerade(url, name)
+            or R.self_declared_risk(name, description))
 
 
 def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
@@ -225,9 +227,11 @@ def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None
     ev = evidence_for(db, reg, labels)
-    ev["unrated"] = (ev["too_thin"] and str(tier).upper() in R.WITHHOLDABLE and not never_withheld(reg.url, reg.name)
+    ev["unrated"] = (ev["too_thin"] and str(tier).upper() in R.WITHHOLDABLE
+                     and not R.is_warning((labels or {}).get("overall_risk"))
+                     and not never_withheld(reg.url, reg.name, reg.description)
                      and not confirmed_fault(db, reg.server_id)
-                     and not known_record(db, reg.server_id, reg.url, reg.name))
+                     and not known_record(db, reg.server_id, reg.url, reg.name, reg.description))
     return (R.UNRATED if ev["unrated"] else tier), ev
 
 

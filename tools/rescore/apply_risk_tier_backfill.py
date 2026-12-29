@@ -246,7 +246,7 @@ fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS can
           SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
 mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
-SELECT mem.server_id, mem.member, r.url, r.name FROM mem
+SELECT mem.server_id, mem.member, r.url, r.name, r.description FROM mem
 JOIN mcp_server_registry r ON r.server_id = mem.member
 """
 
@@ -263,8 +263,8 @@ def on_file(cur, ids) -> dict:
         why.setdefault(sid, set()).add("advisory")
     cur.execute(_LISTINGS_SQL, (ids,))
     hosts = {}
-    for sid, _member, url, name in cur.fetchall():
-        if RV.never_withheld(url, name):
+    for sid, _member, url, name, description in cur.fetchall():
+        if RV.never_withheld(url, name, description):
             why.setdefault(sid, set()).add("listing")
         if RV.threat_host(url):
             hosts.setdefault(RV.threat_host(url), set()).add(sid)
@@ -286,7 +286,8 @@ def withheld(cur, rows: Iterable[tuple], detail: Optional[dict] = None, kept: Op
     if not unrated_on():
         return frozenset()
     from app import axis_evidence as AE, rating_view as RV
-    rated = {r[0]: r for r in rows if plan_row(*r)[0] in R.WITHHOLDABLE and not RV.never_withheld(r[3], r[1])}
+    rated = {r[0]: r for r in rows if plan_row(*r)[0] in R.WITHHOLDABLE and not R.is_warning(r[6])
+             and not RV.never_withheld(r[3], r[1], r[2])}
     ids, out, found = sorted(rated), set(), {}
     axes, blanks = list(R.RATED_AXES), ["", *sorted(set(R.NO_ANSWER.values()))]
     for i in range(0, len(ids), _BATCH):

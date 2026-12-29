@@ -248,16 +248,94 @@ def create_tables():
     ''')
     log('Tables ensured')
 
-def get_mcp_servers_for_osv_scan():
-    result = ws_query('''
+# --- OSV scan rotation -------------------------------------------------------
+# The scan used to pick `ORDER BY trust_score ASC NULLS FIRST LIMIT 500` every
+# cycle. Once every server had a trust_score that was the SAME 500 servers each
+# hour: on 2026-12-29 22 cycles in a row "scanned 500 servers, recorded 0
+# vulnerabilities" while 4,854 of 5,354 servers were never looked at.
+#
+# The scan now walks the whole register in server_id order, OSV_SCAN_BATCH at a
+# time, and remembers where it stopped. It pages by key (server_id > cursor),
+# not OFFSET, so new servers and repeated rows for one server (the register is
+# append-only) cannot make it skip or stall. The cursor moves only after a
+# batch has been scanned, and is kept in a small file next to the log so a
+# restart carries on instead of starting over. Losing the file is harmless: the
+# walk restarts from the beginning.
+OSV_SCAN_BATCH = 500
+OSV_CURSOR_FILE = os.path.join(os.path.dirname(LOG_FILE), f'{SERVICE_NAME}.osv_cursor')
+_osv_cursor_mem = None      # last committed cursor, if the file cannot be used
+_osv_cursor_pending = None  # cursor to commit once the current batch is scanned
+
+def _read_osv_cursor():
+    try:
+        with open(OSV_CURSOR_FILE, encoding='utf-8') as f:
+            return f.read().strip()
+    except Exception:
+        return _osv_cursor_mem or ''
+
+def _write_osv_cursor(cursor):
+    global _osv_cursor_mem
+    _osv_cursor_mem = cursor
+    try:
+        tmp = OSV_CURSOR_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(cursor)
+        os.replace(tmp, OSV_CURSOR_FILE)
+    except Exception as e:
+        log(f'OSV cursor not saved to {OSV_CURSOR_FILE} (kept in memory): {e}')
+
+def _osv_scan_page(cursor):
+    where = ''
+    if cursor:
+        escaped = cursor.replace("'", "''")
+        where = f"WHERE server_id > '{escaped}'"
+    result = ws_query(f'''
         SELECT server_id, name, url
         FROM mcp_server_registry
-        ORDER BY trust_score ASC NULLS FIRST
-        LIMIT 500
+        {where}
+        ORDER BY server_id ASC
+        LIMIT {int(OSV_SCAN_BATCH)}
     ''')
-    if result and result.get('rows'):
-        return result['rows']
-    return []
+    if result is None:
+        return None
+    return result.get('rows') or []
+
+def get_mcp_servers_for_osv_scan():
+    """Next batch of servers in the rotation. Does not move the cursor: the
+    caller commits it with commit_osv_scan_cursor() after scanning."""
+    global _osv_cursor_pending
+    _osv_cursor_pending = None
+    cursor = _read_osv_cursor()
+    rows = _osv_scan_page(cursor)
+    if rows is None:
+        return []            # write_service unreachable: keep our place
+    if not rows and cursor:
+        cursor = ''          # walked off the end: start again
+        rows = _osv_scan_page(cursor)
+        if rows is None:
+            return []
+    seen = set()
+    servers = []
+    for row in rows:
+        sid = row.get('server_id')
+        if sid is None or sid in seen:
+            continue
+        seen.add(sid)
+        servers.append(row)
+    if not servers:
+        return []
+    # A short page means the end of the register: wrap on the next cycle.
+    _osv_cursor_pending = str(rows[-1].get('server_id') or '') if len(rows) >= OSV_SCAN_BATCH else ''
+    return servers
+
+def commit_osv_scan_cursor():
+    """Record that the batch handed out by get_mcp_servers_for_osv_scan() was
+    scanned, so the next cycle takes the next batch."""
+    global _osv_cursor_pending
+    if _osv_cursor_pending is None:
+        return
+    _write_osv_cursor(_osv_cursor_pending)
+    _osv_cursor_pending = None
 
 def get_npm_packages_from_facts():
     result = ws_query('''
@@ -411,7 +489,7 @@ def process_world_articles():
 def process_osv_vulns():
     log('Scanning servers for OSV vulnerabilities...')
     servers = get_mcp_servers_for_osv_scan()
-    log(f'Got {len(servers)} servers for OSV scan (ordered by trust_score ASC)')
+    log(f'Got {len(servers)} servers for OSV scan (rotating through the register by server_id)')
     
     if not servers:
         log('No servers found for OSV scan')
@@ -507,8 +585,10 @@ def process_osv_vulns():
                     write_failures += 1
                     log(f'Failed to write OSV vuln for {server_id}: {e}')
         
-        if scanned >= 500:
+        if scanned >= OSV_SCAN_BATCH:
             break
+    
+    commit_osv_scan_cursor()
     
     if write_failures:
         log(f'OSV scan complete: scanned {scanned} servers, recorded {vuln_count} vulnerabilities, '

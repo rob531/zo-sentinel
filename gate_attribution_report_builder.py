@@ -1,4 +1,6 @@
 import csv
+import os
+import re
 from datetime import datetime
 from typing import List, Dict
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,6 +10,29 @@ from app.db import get_session
 from app.models import MCPServerRegistry, MCPLLMAxisScores, AuditLog
 
 router = APIRouter()
+
+GATE_CSV_DIR = "/tmp"
+
+
+def gate_csv_path(server_id: str, stamp: str) -> str:
+    """Path of the export CSV; always a plain file directly inside GATE_CSV_DIR."""
+    # server_id arrives from the URL: keep it to filename-safe characters.
+    safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", server_id)
+    safe_stamp = re.sub(r"[^A-Za-z0-9._-]", "_", stamp)
+    base = os.path.realpath(GATE_CSV_DIR)
+    full = os.path.realpath(os.path.join(base, f"gate_attribution_{safe_id}_{safe_stamp}.csv"))
+    if full.startswith(base + os.sep):
+        return full
+    raise HTTPException(status_code=400, detail="Invalid server id")
+
+
+def read_gate_csv(csv_path: str) -> str:
+    base = os.path.realpath(GATE_CSV_DIR)
+    full = os.path.realpath(csv_path)
+    if not full.startswith(base + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid export path")
+    with open(full, 'r', encoding='utf-8') as csvfile:
+        return csvfile.read()
 
 def query_write_service(query: str, params: Dict = None) -> List[Dict]:
     response = requests.post(
@@ -50,7 +75,7 @@ def generate_gate_attribution_csv(server_id: str) -> str:
             })
 
     # Write CSV
-    csv_path = f"/tmp/gate_attribution_{server_id}_{datetime.utcnow().isoformat()}.csv"
+    csv_path = gate_csv_path(server_id, datetime.utcnow().isoformat())
     with open(csv_path, 'w', newline='', encoding='utf-8') as csvfile:
         fieldnames = ['server_id', 'gate_name', 'attribution_score', 'attribution_reason', 'collected_at']
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
@@ -62,8 +87,7 @@ def generate_gate_attribution_csv(server_id: str) -> str:
 @router.get("/export/gate-attribution/{server_id}", response_class=Response, media_type="text/csv")
 async def export_gate_attribution(server_id: str):
     csv_path = generate_gate_attribution_csv(server_id)
-    with open(csv_path, 'r', encoding='utf-8') as csvfile:
-        csv_content = csvfile.read()
+    csv_content = read_gate_csv(csv_path)
     return Response(content=csv_content, media_type="text/csv")
 
 if __name__ == "__main__":

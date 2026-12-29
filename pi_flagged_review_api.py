@@ -31,7 +31,7 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
-HASH_PATTERN = re.compile(r'^[a-fA-F0-9]{64}$')
+HASH_PATTERN = re.compile(r'[a-fA-F0-9]{64}')
 
 def ws_write(table: str, rows: Dict[str, Any]) -> bool:
     try:
@@ -46,12 +46,31 @@ def heartbeat_loop():
         time.sleep(HEARTBEAT_SECS)
 
 def validate_hash(hash_str: str) -> bool:
-    return bool(HASH_PATTERN.match(hash_str))
+    # fullmatch: a trailing newline must not slip past the anchor.
+    return bool(HASH_PATTERN.fullmatch(hash_str))
+
+def review_path(directory: str, filename: str) -> str:
+    """Resolve directory/filename and require it to stay inside directory.
+
+    Raises ValueError when the resolved path escapes the directory.
+    """
+    base = os.path.realpath(directory)
+    full = os.path.realpath(os.path.join(base, filename))
+    if full.startswith(base + os.sep):
+        return full
+    raise ValueError(f'path escapes {directory}')
 
 def load_json_file(filepath: str) -> Optional[Dict[str, Any]]:
     try:
-        with open(filepath, 'r') as f:
-            return json.load(f)
+        # Only files that resolve inside one of the three review folders are opened.
+        for directory in (FLAGGED_DIR, APPROVED_DIR, REJECTED_DIR):
+            base = os.path.realpath(directory)
+            full = os.path.realpath(filepath)
+            if full.startswith(base + os.sep):
+                with open(full, 'r') as f:
+                    return json.load(f)
+        print(f'[{SERVICE_NAME}] Refused path outside review folders: {filepath}')
+        return None
     except (FileNotFoundError, json.JSONDecodeError) as e:
         print(f'[{SERVICE_NAME}] Error loading {filepath}: {e}')
         return None
@@ -97,7 +116,7 @@ def get_full_flagged_payload(hash_str: str) -> Optional[Dict[str, Any]]:
     if not validate_hash(hash_str):
         return None
     
-    filepath = os.path.join(FLAGGED_DIR, f'{hash_str}.json')
+    filepath = review_path(FLAGGED_DIR, f'{hash_str}.json')
     return load_json_file(filepath)
 
 def get_stats() -> Dict[str, Any]:
@@ -146,7 +165,7 @@ def get_reasoning(hash_str: str) -> Optional[Dict[str, Any]]:
     if not validate_hash(hash_str):
         return None
     
-    filepath = os.path.join(FLAGGED_DIR, f'{hash_str}.json')
+    filepath = review_path(FLAGGED_DIR, f'{hash_str}.json')
     data = load_json_file(filepath)
     if data is None:
         return None
@@ -184,12 +203,12 @@ def perform_override(hash_str: str, decision: str, reason: str, by: str) -> Dict
     if len(reason) < 1 or len(reason) > 500:
         raise HTTPException(status_code=400, detail='Reason must be 1-500 characters.')
     
-    source_file = os.path.join(FLAGGED_DIR, f'{hash_str}.json')
+    source_file = review_path(FLAGGED_DIR, f'{hash_str}.json')
     if not os.path.exists(source_file):
         raise HTTPException(status_code=404, detail=f'Flagged payload {hash_str} not found.')
     
     dest_dir = APPROVED_DIR if decision == 'APPROVE' else REJECTED_DIR
-    dest_file = os.path.join(dest_dir, f'{hash_str}.json')
+    dest_file = review_path(dest_dir, f'{hash_str}.json')
     
     try:
         data = load_json_file(source_file)

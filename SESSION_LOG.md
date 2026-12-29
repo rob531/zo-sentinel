@@ -249,3 +249,7 @@ Routes: /s/{id}, /badge/{id}.svg, /mcp (no change while the switch is off)
 ## 2026-12-28T21:30:00Z
 Per-address limit on server and evidence pages switched from counting to refusing (fly.toml PUBLIC_PAGE_LIMIT_ENFORCE = "1"; 20 a minute, search engines exempt). Undo: delete that line.
 Routes: /s/{id}, /evidence/{id}
+
+## 2026-12-29T16:20:00Z
+Code scanning alerts 31 to 35 (py/full-ssrf): the two GitHub PR checker daemons took an address from the webhook payload and sent a token-bearing request to it. Both now refuse any address that is not a plain https://api.github.com/repos/... URL and do not follow redirects; v2 also rejects an unsigned webhook when a secret is configured. Tests: tests/test_github_pr_checker_ssrf_guard.py. Undo: revert this commit.
+Routes: POST /webhook (github_pr_checker_wiring.py :8785, github_pr_checker_wiring_v2.py :8787)

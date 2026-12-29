@@ -108,7 +108,7 @@ def test_parity_with_the_apps_unrated_line(monkeypatch):
             (thin, full), ("package", "unconfirmed"), ([], ["auth_strength"]), (False, True)):
         state.update(kind=kind, own=own, fault=fault)
         labels = _labels(overall, maint, **axes)
-        reg = types.SimpleNamespace(url=url, server_id="s", name="x")
+        reg = types.SimpleNamespace(url=url, server_id="s", name="x", description="Reads notes.")
         want, _ = RV.published(None, reg, labels, S.published_tier(url, "x", labels))
         facts = dict(URL_FACTS[url], confirmed_critical_advisory=fault, kind=kind, has_description=True,
                      own_checks=own)

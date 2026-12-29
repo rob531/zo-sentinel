@@ -253,3 +253,7 @@ Routes: /s/{id}, /evidence/{id}
 ## 2026-12-29T16:20:00Z
 Code scanning alerts 31 to 35 (py/full-ssrf): the two GitHub PR checker daemons took an address from the webhook payload and sent a token-bearing request to it. Both now refuse any address that is not a plain https://api.github.com/repos/... URL and do not follow redirects; v2 also rejects an unsigned webhook when a secret is configured. Tests: tests/test_github_pr_checker_ssrf_guard.py. Undo: revert this commit.
 Routes: POST /webhook (github_pr_checker_wiring.py :8785, github_pr_checker_wiring_v2.py :8787)
+
+## 2026-12-29T23:10Z
+Unrated (still off): the page's basis lines now agree with the evidence count for listings that have only a name (live as soon as it ships, LABEL_BASIS is on); a High shown as Medium by the publisher cap is never withheld; a listing that calls itself deliberately vulnerable keeps its rating.
+Routes: /s/{id}, /mcp (basis line wording for name-only listings)

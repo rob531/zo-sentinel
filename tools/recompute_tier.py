@@ -18,8 +18,9 @@ the one "unrated" line in app/rating_view.py; nothing here changes them):
   4. Unrated bar (only when that display is switched on): when fewer than 60% of the axes that
      apply could be checked, a LOW or MEDIUM tier is replaced by UNRATED, unless the listing is
      flagged as a possible impersonation, or an advisory or threat record is on file for it. A HIGH
-     or CRITICAL tier is a warning and is never replaced. (The site also keeps the tier of a listing
-     its rating judge has ruled on; state that here as an on-file record.)
+     or CRITICAL tier is a warning and is never replaced, and neither is a tier that step 2 capped
+     down from one. (The site also keeps the tier of a listing its rating judge has ruled on, and of
+     one that says of itself it is built to be vulnerable; state those here as an on-file record.)
 
 What it does not do: it does not re-read a listing or re-run any model. The axis labels are
 taken as given. Whether a publisher is on the verified list, whether a report names the listing
@@ -183,6 +184,7 @@ def recompute(record, unrated_display: bool = False) -> dict:
             steps.append("overall_risk label is missing or is not one of LOW, MEDIUM, HIGH, CRITICAL: no tier")
         else:
             steps.append(f"overall_risk label read as {tier}")
+            first = tier
             # 2. publisher cap
             maint = labels.get("maintainer_trust")
             maint = maint.upper() if isinstance(maint, str) else ""
@@ -206,8 +208,8 @@ def recompute(record, unrated_display: bool = False) -> dict:
                 n, of = axes_checked(labels, facts)
                 if n / of >= MIN_SHARE_CHECKED:
                     steps.append(f"{n} of {of} axes that apply could be checked: tier kept")
-                elif tier not in WITHHOLDABLE:
-                    steps.append(f"{n} of {of} axes could be checked, but a {tier} rating is a warning and is never withheld: tier kept")
+                elif tier not in WITHHOLDABLE or first not in WITHHOLDABLE:
+                    steps.append(f"{n} of {of} axes could be checked, but a {first} estimate is a warning and is never withheld: tier kept")
                 elif report:
                     steps.append(f"{n} of {of} axes could be checked, but a report names the listing: tier kept")
                 elif squat:

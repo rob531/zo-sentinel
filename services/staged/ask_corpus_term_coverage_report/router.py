@@ -1,17 +1,15 @@
-"""ask_corpus_term_coverage_report.py -- corpus term-coverage report (read-only).
+"""ask_corpus_term_coverage_report.py -- ask-corpus term coverage report.
 
-Summarises how well the ask_corpus_index table covers the registry's server
-set and how rich the stored term vectors are. Pure report logic (stdlib only)
-plus a thin read-only FastAPI route over the REAL app data layer
-(app.db / app.models) -- no inline stubs, no duckdb.
+Pure, stdlib-only report logic over the ask-corpus index (summarize_corpus /
+render_report) plus a thin read-only FastAPI route over the REAL app data layer
+(app.db / app.models) -- no inline stubs, no duckdb, no network.
 
 Route: GET /api/ask/corpus/term-coverage-report
 """
 from __future__ import annotations
 
-import json
-import statistics
 from collections import Counter
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
@@ -20,16 +18,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import AskCorpusDoc, McpServerRegistry
+from app.models import AskCorpusDoc
 
 router = APIRouter(prefix="/api", tags=["ask"])
 
-TOP_TERMS_LIMIT = 25
+TOP_TERMS_LIMIT = 50      # terms kept in the summary's term_frequency map
+REPORT_TERMS_LIMIT = 20   # terms rendered in the markdown table
 
 
 # ---------------------------------------------------------------- pure logic
 def _flatten_terms(value: Any) -> List[str]:
-    """Normalise a stored terms value to a flat list of non-empty strings."""
+    """Flatten a stored terms value (list of str, or field-scoped dict) to strings."""
     if value is None:
         return []
     if isinstance(value, bytes):
@@ -38,10 +37,7 @@ def _flatten_terms(value: Any) -> List[str]:
         except UnicodeDecodeError:
             return []
     if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (TypeError, ValueError):
-            return [value.strip()] if value.strip() else []
+        return [value]
     if isinstance(value, dict):
         out: List[str] = []
         for item in value.values():
@@ -52,141 +48,134 @@ def _flatten_terms(value: Any) -> List[str]:
         for item in value:
             out.extend(_flatten_terms(item))
         return out
-    if isinstance(value, str):
-        return [value.strip()] if value.strip() else []
     return []
 
 
-def _doc_terms(row: Dict[str, Any]) -> List[str]:
-    return _flatten_terms(row.get("terms"))
+def _normalize_term(term: Any) -> str:
+    """Lowercased + whitespace-trimmed term; empty terms are dropped."""
+    if not isinstance(term, str):
+        return ""
+    return term.strip().lower()
 
 
-def build_report(registry_rows: List[Dict[str, Any]],
-                 corpus_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Coverage + term-richness report. Pure: no DB, no network."""
-    registry_ids = set()
-    for row in registry_rows or []:
-        if not isinstance(row, dict):
-            continue
-        sid = row.get("server_id")
-        if sid:
-            registry_ids.add(str(sid))
+def summarize_corpus(docs: List[dict]) -> dict:
+    """Summarise an ask-corpus index. Pure: no DB, no network.
 
-    docs_by_server: Dict[str, List[Dict[str, Any]]] = {}
-    for row in corpus_rows or []:
-        if not isinstance(row, dict):
-            continue
-        sid = row.get("server_id")
-        if sid is None:
-            continue
-        docs_by_server.setdefault(str(sid), []).append(row)
-
-    covered = sorted(sid for sid in docs_by_server if sid in registry_ids)
-
-    terms_per_doc: List[int] = []
-    empty_term_docs = 0
+    docs: dicts with server_id (str), snippet (str), terms (list[str]),
+    content_hash (str), indexed_at (ISO 8601 str or datetime).
+    """
+    doc_count = 0
+    servers: Counter = Counter()
     term_counts: Counter = Counter()
-    for sid in covered:
-        for row in docs_by_server[sid]:
-            terms = sorted(set(_doc_terms(row)))
-            terms_per_doc.append(len(terms))
-            if not terms:
-                empty_term_docs += 1
-            term_counts.update(terms)
+    docs_without_terms = 0
+    empty_snippet_docs = 0
+    hash_counts: Counter = Counter()
 
-    servers_total = len(registry_ids)
-    servers_with_docs = len(covered)
-    coverage_pct = (round(servers_with_docs / servers_total * 100.0, 1)
-                    if servers_total else 0.0)
+    for doc in docs or []:
+        if not isinstance(doc, dict):
+            continue
+        doc_count += 1
 
-    top_terms = [
-        {"term": term, "count": count}
-        for term, count in sorted(term_counts.items(),
-                                  key=lambda kv: (-kv[1], kv[0]))[:TOP_TERMS_LIMIT]
-    ]
+        server_id = doc.get("server_id")
+        if server_id:
+            servers[str(server_id)] += 1
+
+        terms = [t for t in (_normalize_term(x) for x in _flatten_terms(doc.get("terms"))) if t]
+        if not terms:
+            docs_without_terms += 1
+        term_counts.update(terms)
+
+        snippet = doc.get("snippet")
+        if not isinstance(snippet, str) or not snippet.strip():
+            empty_snippet_docs += 1
+
+        content_hash = doc.get("content_hash")
+        if isinstance(content_hash, str) and content_hash.strip():
+            hash_counts[content_hash.strip()] += 1
+
+    term_frequency = {
+        term: count
+        for term, count in sorted(term_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    }
+    term_frequency = dict(list(term_frequency.items())[:TOP_TERMS_LIMIT])
+
+    servers_with_multiple_docs = sum(1 for c in servers.values() if c > 1)
+    duplicate_content_hash_docs = sum(c - 1 for c in hash_counts.values() if c > 1)
 
     return {
-        "servers_total": servers_total,
-        "servers_with_docs": servers_with_docs,
-        "coverage_pct": coverage_pct,
-        "mean_terms_per_doc": (float(statistics.mean(terms_per_doc))
-                               if terms_per_doc else 0.0),
-        "median_terms_per_doc": (float(statistics.median(terms_per_doc))
-                                 if terms_per_doc else 0.0),
-        "empty_term_docs": empty_term_docs,
-        "top_terms": top_terms,
+        "doc_count": doc_count,
+        "server_count": len(servers),
+        "term_count": len(term_counts),
+        "term_frequency": term_frequency,
+        "docs_without_terms": docs_without_terms,
+        "empty_snippet_docs": empty_snippet_docs,
+        "servers_with_multiple_docs": servers_with_multiple_docs,
+        "duplicate_content_hash_docs": duplicate_content_hash_docs,
     }
 
 
-def render_markdown(report: Dict[str, Any]) -> str:
-    """Human-readable markdown summary of a report dict."""
-    report = report or {}
+def render_report(summary: dict) -> str:
+    """Deterministic markdown table of the top 20 terms with counts."""
+    summary = summary or {}
+    freq = summary.get("term_frequency") or {}
+    items = list(freq.items())[:REPORT_TERMS_LIMIT]
     lines = [
         "# Ask Corpus Term Coverage",
         "",
-        f"- Registry servers: {report.get('servers_total', 0)}",
-        f"- Servers with corpus docs: {report.get('servers_with_docs', 0)}",
-        f"- Coverage: {report.get('coverage_pct', 0.0)}%",
-        f"- Mean terms per doc: {report.get('mean_terms_per_doc', 0.0)}",
-        f"- Median terms per doc: {report.get('median_terms_per_doc', 0.0)}",
-        f"- Docs with empty terms: {report.get('empty_term_docs', 0)}",
+        f"- Docs: {summary.get('doc_count', 0)}",
+        f"- Servers: {summary.get('server_count', 0)}",
+        f"- Distinct terms: {summary.get('term_count', 0)}",
+        f"- Docs without terms: {summary.get('docs_without_terms', 0)}",
+        f"- Docs with empty snippet: {summary.get('empty_snippet_docs', 0)}",
+        f"- Servers with multiple docs: {summary.get('servers_with_multiple_docs', 0)}",
+        f"- Duplicate content_hash docs: {summary.get('duplicate_content_hash_docs', 0)}",
         "",
         "## Top terms",
         "",
     ]
-    top_terms = report.get("top_terms") or []
-    if not top_terms:
+    if not items:
         lines.append("_none_")
     else:
         lines.append("| term | count |")
         lines.append("| --- | --- |")
-        for item in top_terms:
-            lines.append(f"| {item.get('term', '')} | {item.get('count', 0)} |")
+        for term, count in items:
+            lines.append(f"| {term} | {count} |")
     return "\n".join(lines)
 
 
 # ------------------------------------------------------------- data layer
-def load_rows(db: Session):
-    """Read the registry server set + corpus docs from the app Postgres."""
-    registry_rows = [
-        {"server_id": sid}
-        for sid in db.execute(select(McpServerRegistry.server_id)).scalars().all()
-        if sid
-    ]
-    corpus_rows = [
+def load_corpus_docs(db: Session) -> List[Dict[str, Any]]:
+    """Read the ask-corpus index from the app Postgres."""
+    rows = db.execute(select(AskCorpusDoc)).scalars().all()
+    return [
         {
-            "server_id": doc.server_id,
-            "snippet": doc.snippet,
-            "terms": doc.terms,
-            "content_hash": doc.content_hash,
+            "server_id": r.server_id,
+            "snippet": r.snippet,
+            "terms": r.terms,
+            "content_hash": r.content_hash,
+            "indexed_at": r.indexed_at,
         }
-        for doc in db.execute(select(AskCorpusDoc)).scalars().all()
+        for r in rows
     ]
-    return registry_rows, corpus_rows
-
-
-class TermCount(BaseModel):
-    term: str
-    count: int
 
 
 class TermCoverageReport(BaseModel):
-    servers_total: int
-    servers_with_docs: int
-    coverage_pct: float
-    mean_terms_per_doc: float
-    median_terms_per_doc: float
-    empty_term_docs: int
-    top_terms: List[TermCount] = []
+    doc_count: int
+    server_count: int
+    term_count: int
+    term_frequency: Dict[str, int] = {}
+    docs_without_terms: int
+    empty_snippet_docs: int
+    servers_with_multiple_docs: int
+    duplicate_content_hash_docs: int
     markdown: Optional[str] = None
 
 
 @router.get("/ask/corpus/term-coverage-report", response_model=TermCoverageReport)
 def term_coverage_report(db: Session = Depends(get_session)) -> TermCoverageReport:
-    """Coverage of the registry by the ask corpus + term-vector richness."""
-    registry_rows, corpus_rows = load_rows(db)
-    report = build_report(registry_rows, corpus_rows)
-    return TermCoverageReport(**report, markdown=render_markdown(report))
+    """Retrieval-coverage summary of the ask-corpus index."""
+    summary = summarize_corpus(load_corpus_docs(db))
+    return TermCoverageReport(**summary, markdown=render_report(summary))
 
 
 if __name__ == "__main__":
@@ -197,43 +186,46 @@ if __name__ == "__main__":
     from sqlalchemy.pool import StaticPool
     from app.models import Base
 
-    registry_rows = [{"server_id": f"srv-{i}"} for i in range(1, 6)]
-    corpus_rows = [
-        {"server_id": "srv-1", "snippet": "a",
-         "terms": ["alpha", "beta"], "content_hash": "h1"},
-        {"server_id": "srv-2", "snippet": "b",
-         "terms": {"name": ["alpha", "gamma"]}, "content_hash": "h2"},
-        {"server_id": "srv-3", "snippet": "c",
-         "terms": ["delta"], "content_hash": "h3"},
-        {"server_id": "srv-4", "snippet": "d",
-         "terms": [], "content_hash": "h4"},
+    corpus = [
+        {"server_id": "srv-1", "snippet": "stripe payments api",
+         "terms": ["Alpha", "beta ", " GAMMA"], "content_hash": "h1",
+         "indexed_at": "2026-12-01T00:00:00+00:00"},
+        {"server_id": "srv-2", "snippet": "no terms here",
+         "terms": [], "content_hash": "h1", "indexed_at": "2026-12-01T00:00:00+00:00"},
+        {"server_id": "srv-1", "snippet": "   ",
+         "terms": ["alpha"], "content_hash": "h2", "indexed_at": "2026-12-01T00:00:00+00:00"},
+        {"server_id": "srv-2", "snippet": "gamma beta docs",
+         "terms": ["beta"], "content_hash": "h3", "indexed_at": "2026-12-01T00:00:00+00:00"},
     ]
-    report = build_report(registry_rows, corpus_rows)
-    assert report["servers_total"] == 5, report
-    assert report["servers_with_docs"] == 4, report
-    assert report["coverage_pct"] == 80.0, report
-    assert report["empty_term_docs"] == 1, report
-    assert isinstance(report["median_terms_per_doc"], float), report
-    assert isinstance(report["mean_terms_per_doc"], float), report
-    assert report["top_terms"][0]["term"] == "alpha", report
-    md = render_markdown(report)
-    assert "coverage" in md.lower(), md
+    summary = summarize_corpus(corpus)
+    assert summary["doc_count"] == 4, summary
+    assert summary["server_count"] == 2, summary
+    assert summary["term_count"] == 3, summary
+    assert summary["docs_without_terms"] == 1, summary
+    assert summary["empty_snippet_docs"] == 1, summary
+    assert summary["duplicate_content_hash_docs"] == 1, summary
+    assert summary["servers_with_multiple_docs"] == 2, summary
+    assert summary["term_frequency"]["alpha"] == 2, summary
+    assert summary["term_frequency"]["beta"] == 2, summary
+    assert summary["term_frequency"]["gamma"] == 1, summary
+    md = render_report(summary)
+    assert "| alpha | 2 |" in md, md
+    assert "alpha" in md, md
+
+    empty = summarize_corpus([])
+    assert empty["doc_count"] == 0 and empty["term_count"] == 0, empty
+    assert "_none_" in render_report(empty), empty
 
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
                         poolclass=StaticPool)
     Base.metadata.create_all(eng)
     TS = sessionmaker(bind=eng, autoflush=False, autocommit=False)
     s = TS()
-    for i in range(1, 6):
-        s.add(McpServerRegistry(server_id=f"srv-{i}", name=f"Server {i}",
-                                registry_source="github",
-                                url=f"https://github.com/acme/server-{i}"))
-    for i, (sid, terms) in enumerate((("srv-1", {"name": ["alpha", "beta"]}),
-                                      ("srv-2", ["alpha", "gamma"]),
-                                      ("srv-3", ["delta"]),
-                                      ("srv-4", [])), start=1):
-        s.add(AskCorpusDoc(server_id=sid, snippet=f"snippet {sid}", terms=terms,
-                           content_hash=f"h{i}"))
+    s.add(AskCorpusDoc(server_id="srv-1", snippet="alpha beta gamma",
+                       terms={"name": ["alpha", "beta", "gamma"]}, content_hash="h1",
+                       indexed_at=datetime(2026, 12, 1)))
+    s.add(AskCorpusDoc(server_id="srv-2", snippet="", terms={"name": []},
+                       content_hash="h2", indexed_at=datetime(2026, 12, 1)))
     s.commit()
     s.close()
 
@@ -252,9 +244,10 @@ if __name__ == "__main__":
     r = client.get("/api/ask/corpus/term-coverage-report")
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["servers_total"] == 5, j
-    assert j["servers_with_docs"] == 4, j
-    assert j["coverage_pct"] == 80.0, j
-    assert j["empty_term_docs"] == 1, j
-    assert "coverage" in j["markdown"].lower(), j
+    assert j["doc_count"] == 2, j
+    assert j["server_count"] == 2, j
+    assert j["term_count"] == 3, j
+    assert j["empty_snippet_docs"] == 1, j
+    assert j["docs_without_terms"] == 1, j
+    assert "alpha" in j["markdown"], j
     print("PASS")

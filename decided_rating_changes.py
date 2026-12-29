@@ -140,7 +140,7 @@ DECIDED: dict = {'automatesh/qlik-cloud-mcp': {'date': '2026-12-24',
                                         'pinned': 'e81233e3dc778a796c3359db75244650c603134f',
                                         'server_id': '47eaef774f7287e8',
                                         'url': 'https://github.com/tradingai-pro/trading-agent-skills/blob/e81233e3dc778a796c3359db75244650c603134f/skills/agent-brief/scripts/lib/sync.js#L45'}}
-LEDGER_HEAD = '016563ea737b2ef3000218b80d7052d40fe80dfc6cf41086aa8964011fe749e9'
+LEDGER_HEAD = 'b48b96b2440f37507cefacf9613d6cad2aa464c67297af714a1b443e47ab9b0f'
 DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-12-24',
                                            'decision_id': 'RC-20261224-50de166e83',
                                            'direction': 'raise',
@@ -2485,6 +2485,18 @@ DECIDED_TIERS: dict = {'3-1rat4/sn-tomorrow-ai-dev-assist-mcp': {'date': '2026-1
                     'server_id': '57299047f546c094',
                     'tier': 'HIGH',
                     'url': 'https://github.com/Shodh-Labs/jig/blob/e5c31223f67cce277168c11e6c42557f33614041/crates/jig-cli/src/serve/tools.rs#L93'},
+ 'shriansh16/mcp': {'date': '2026-12-29',
+                    'decision_id': 'RC-20261229-4124636255',
+                    'direction': 'raise',
+                    'finding': 'the run_command MCP tool runs whatever command string it is given in a '
+                               'system shell and returns the output',
+                    'marker': 'result = subprocess.run(command, shell=True, cwd=DEFAULT_WORKSPACE, '
+                              'capture_output=True, text=True)',
+                    'old_tier': 'MEDIUM',
+                    'pinned': 'fd638c4ad9d4cd48a472c41a43fd7460a698acf2',
+                    'server_id': '17ee422f04562516',
+                    'tier': 'HIGH',
+                    'url': 'https://github.com/Shriansh16/MCP/blob/fd638c4ad9d4cd48a472c41a43fd7460a698acf2/mcp_terminal_command_executor/terminal_server.py#L23'},
  'sidematter/things-bear-mcp': {'date': '2026-12-26',
                                 'decision_id': 'RC-20261226-55213f742b',
                                 'direction': 'raise',

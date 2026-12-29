@@ -34,6 +34,7 @@ Off unless UNRATED_DISPLAY=1. Pure functions, no DB, no app import.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Iterable, Mapping, Optional
 
 ENV_SWITCH = "UNRATED_DISPLAY"
@@ -128,6 +129,27 @@ REASONS = {
 
 def enabled() -> bool:
     return os.getenv(ENV_SWITCH, "0").strip() == "1"
+
+
+def is_warning(label: Any) -> bool:
+    """The model's own overall label is High or Critical. A publisher cap may show it as Medium, but
+    the estimate behind it is still a warning, so the rating is never withheld."""
+    return str(label or "").strip().upper() in ("HIGH", "CRITICAL")
+
+
+# A listing that says of itself that it is built to be vulnerable or to attack. Its rating may be
+# the only caution a visitor gets, so it is never replaced by "Unrated". Deliberately narrow: the
+# listing must say so in so many words.
+_SELF_DECLARED = re.compile(
+    r"\b(?:damn[\s_-]*vulnerable|(?:deliberately|intentionally|purposely|purposefully)[\s_-]+"
+    r"(?:vulnerable|insecure|malicious|exploitable)|vulnerable[\s_-]+by[\s_-]+design|"
+    r"(?:vulnerable|malicious|insecure|poisoned|rogue|evil)[\s_-]+mcp|mcp[\s_-]+(?:malware|exploit|attack)|"
+    r"(?:attack|exploit|tool[\s_-]*poisoning|prompt[\s_-]*injection|rug[\s_-]*pull)[\s_-]+(?:demo|poc|lab|playground)|"
+    r"proof[\s_-]+of[\s_-]+concept[\s_-]+(?:attack|exploit|malware))\b", re.I)
+
+
+def self_declared_risk(name: Optional[str], description: Optional[str] = None) -> bool:
+    return bool(_SELF_DECLARED.search(f"{name or ''}\n{description or ''}"))
 
 
 def has_description(description: Optional[str], name: Optional[str] = None) -> bool:

@@ -39,11 +39,12 @@ import served_tier as ST  # noqa: E402
 import decided_rating_changes as DRC  # noqa: E402
 from trust_gating_override import _repo_key, is_masquerade, reported, trust_gate  # noqa: E402
 
-RULE_ID = "unrated-0.60-low-medium"
+RULE_ID = "unrated-0.60-low-medium-2"
 RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
         "(open, refuses strangers, code or package only, not reached) could be checked. A listing named in a "
         "report, version floor or judge decision, flagged as a possible impersonation, or with an advisory or "
-        "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld.")
+        "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld, also when a publisher cap shows it as "
+        "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}
@@ -74,7 +75,7 @@ def shown(targets: dict, canon: dict, sid: str):
     return None if targets.get(sid) is None else targets.get(basis(targets, canon, sid))
 
 
-def listing_flags(url, name) -> set:
+def listing_flags(url, name, description=None) -> set:
     out = set()
     rep = reported(url)
     if rep is not None:
@@ -83,6 +84,8 @@ def listing_flags(url, name) -> set:
         out.add("impersonation")
     if _repo_key(url) in DRC.DECIDED or _repo_key(url) in DRC.DECIDED_TIERS:
         out.add("judge_decision")                    # read from the tables, whatever their switches say
+    if R.self_declared_risk(name, description):
+        out.add("self_declared_risk")                # not one of S1's flags, but the rule keeps these too
     return out
 
 
@@ -100,8 +103,8 @@ def family_flags(cur, ids) -> dict:
         for (sid,) in cur.fetchall():
             flags[sid].add("vulnerability")
         cur.execute(B._LISTINGS_SQL, (part,))
-        for sid, _member, url, name in cur.fetchall():
-            flags[sid] |= listing_flags(url, name)
+        for sid, _member, url, name, description in cur.fetchall():
+            flags[sid] |= listing_flags(url, name, description)
             if RV.threat_host(url):
                 hosts.setdefault(RV.threat_host(url), set()).add(sid)
     cur.execute("SELECT DISTINCT indicator_value FROM threat_intel_refs WHERE indicator_type = 'domain' "
@@ -200,11 +203,11 @@ def main(argv=None) -> int:
         name, url, description, source, meta = reg.get(sid) or (None, None, None, None, None)
         m_name, m_url, m_desc, m_source, m_meta = reg.get(main_id) or (name, url, description, source, meta)
         was, now = shown(old, canon, sid), shown(new, canon, sid)
-        prot = listing_flags(url, name) | flags.get(main_id, set())
+        prot = listing_flags(url, name, description) | flags.get(main_id, set())
         if {sid, main_id} & decided:
             prot.add("judge_decision")
         prot = sorted(prot)
-        warnings += was not in R.WITHHOLDABLE
+        warnings += was not in R.WITHHOLDABLE or R.is_warning((labels.get(main_id) or {}).get("overall_risk"))
         flagged += bool(prot)
         ev = detail.get(main_id) or {}
         own_meta, main_meta = AE._meta(meta), AE._meta(m_meta)

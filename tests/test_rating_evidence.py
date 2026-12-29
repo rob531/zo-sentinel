@@ -129,6 +129,31 @@ def test_a_warning_is_never_withheld_however_thin(db, on, tier):
     assert v["rating_evidence"]["too_thin"] is True and v["rating_evidence"]["unrated"] is False
 
 
+def test_a_capped_high_is_still_a_warning(db, on):
+    """Overall High shown as Medium by the publisher cap: the estimate is a warning, so it stays."""
+    _relabel(db, "thin", "HIGH")
+    row = db.query(McpLlmAxisScore).filter_by(server_id="thin", axis_name="maintainer_trust").one()
+    row.label = "ESTABLISHED"
+    db.commit()
+    v = P.load_public_view(db, "thin")
+    assert v["tier"] == "MEDIUM" and v["status"] == "scored" and v["rating_evidence"]["unrated"] is False
+
+
+@pytest.mark.parametrize("name,desc,kept", [
+    ("Damn Vulnerable MCP Server", "Reads notes.", True),
+    ("thin", "A deliberately vulnerable server for training.", True),
+    ("thin", "Demo of a malicious MCP server with poisoned tool descriptions.", True),
+    ("thin", "Scans your code for vulnerable dependencies.", False),
+    ("thin", "Protects against prompt injection attacks.", False),
+])
+def test_a_listing_that_calls_itself_vulnerable_keeps_its_rating(db, on, name, desc, kept):
+    assert R.self_declared_risk(name, desc) is kept
+    reg = db.query(McpServerRegistry).filter_by(server_id="thin").one()
+    reg.name, reg.description = name, desc
+    db.commit()
+    assert (P.load_public_view(db, "thin")["status"] == "scored") is kept
+
+
 def test_a_listing_the_judge_ruled_on_keeps_its_rating_whatever_the_judges_switches_say(db, on, monkeypatch):
     import decided_rating_changes as DRC
     monkeypatch.setenv(DRC.ENV_SWITCH, "0")

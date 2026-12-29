@@ -399,6 +399,14 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     if not view["held_back"]:
         shown, ev = _rating.published(db, reg, labels, published)
         view["rating_evidence"] = ev
+        if (ev is None and published and label_basis_on()
+                and not _RE.has_description(reg.description, reg.name)):   # the one case the lines differ
+            # The "Rests on" lines must say the same as the evidence count does, whether or not
+            # the Unrated display is on: a label read from a bare name is not a check.
+            try:
+                view["basis_evidence"] = _rating.evidence_for(db, reg, labels)
+            except Exception:  # noqa: BLE001 -- display only; the lines fall back to the weakest basis
+                log.warning("basis evidence failed for %s", server_id, exc_info=True)
         if shown == _RE.UNRATED:
             # index_tier keeps the page's search-engine status as it was; it is never shown.
             view.update(status="unrated", tier=None, evidence=None, trusted_cap=False,
@@ -482,14 +490,22 @@ def label_basis_on() -> bool:
     return os.getenv("LABEL_BASIS", "0").strip() == "1"
 
 
+def _answered(axis: str, shown) -> bool:
+    label = shown.get("label") if isinstance(shown, dict) else shown
+    return (str(label or "").strip().upper() or _RE.NO_ANSWER.get(axis)) != _RE.NO_ANSWER.get(axis)
+
+
 def axis_basis(view: dict) -> dict:
     """{axis: {"basis", "unknown_reason", "line"}} for the axes on the page, or {} when off or unusable.
     Reads only what the view already holds; changes no label."""
     if not label_basis_on() or view.get("held_back") or view.get("status") not in ("scored", "unrated"):
         return {}
     ts = view.get("scored_at")
+    evidence = view.get("rating_evidence") or view.get("basis_evidence")
+    evidence = evidence if isinstance(evidence, dict) else None
     rec = _basis.page_record(view.get("axes") or {}, as_of=(ts.date() if ts else None),
-                             evidence=view.get("rating_evidence"), overlay_evidence=view.get("axis_evidence"))
+                             evidence=evidence, overlay_evidence=view.get("axis_evidence"))
+    missing = (evidence or {}).get("missing") or {}
     out = {}
     for a, r in (rec.get("axes") or {}).items():
         if a not in (view.get("axes") or {}):
@@ -500,6 +516,9 @@ def axis_basis(view: dict) -> dict:
         when = "" if own else (f" Read {ts:%Y-%m-%d}." if ts else " The read date was not recorded.")
         if r.get("state") == _basis.ANSWERED:
             line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}.{when}"
+        elif missing.get(a) == _RE.NO_DESCRIPTION and _answered(a, (view.get("axes") or {}).get(a)):
+            line = ("Read from the listing's name alone: it has no description, so we do not count "
+                    f"this as checked.{when}")
         else:
             line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}.{when}"
         out[a] = {"basis": r.get("basis"), "unknown_reason": r.get("unknown_reason"), "line": line}

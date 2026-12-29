@@ -19,6 +19,7 @@ import os
 import sys
 from pathlib import Path
 
+from zo_sentinel.publisher import rate_guard
 from zo_sentinel.publisher.gitops import CliGitOps
 from zo_sentinel.publisher.publisher import (
     BACKFILL_SENTINEL,
@@ -46,6 +47,11 @@ def make_producer(home: str = DEFAULT_HOME) -> ProducerCommit:
         home=home,
         daily_cap=int(os.environ.get("PR_PUBLISHER_DAILY_CAP", "100")),
         pr_spacing_sec=float(os.environ.get("PR_PUBLISHER_PR_SPACING_SEC", "5")),
+        hourly_cap=rate_guard.env_int("PR_PUBLISHER_HOURLY_CAP",
+                                      rate_guard.DEFAULT_HOURLY_CAP),
+        queue_max=rate_guard.env_int("PR_PUBLISHER_QUEUE_MAX",
+                                     rate_guard.DEFAULT_QUEUE_MAX),
+        queue_probe=rate_guard.queued_actions_runs,
     )
 
 

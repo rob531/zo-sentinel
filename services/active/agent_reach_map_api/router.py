@@ -1,7 +1,7 @@
 """HTTP surface for the agent reach-map service."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -27,8 +27,12 @@ def post_reach_map(
     read_date: str | None = None,
     db: Session = Depends(get_session),
 ) -> dict:
-    return get_agent_reach_map(
-        db,
-        server_ids=payload.selected_server_ids(),
-        read_date=read_date,
-    )
+    # Session fix 2026-12-29: a malformed date is the caller's error (400), not a 500.
+    try:
+        return get_agent_reach_map(
+            db,
+            server_ids=payload.selected_server_ids(),
+            read_date=read_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

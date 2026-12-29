@@ -8,7 +8,7 @@ promotion moves the directory, never rewrites an import.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -23,4 +23,8 @@ def get_protocol_adoption_route(
     date: str | None = None,
     session: Session = Depends(get_session),
 ) -> dict:
-    return get_protocol_adoption(session, date=date)
+    # Session fix 2026-12-29: a malformed date is the caller's error (400), not a 500.
+    try:
+        return get_protocol_adoption(session, date=date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

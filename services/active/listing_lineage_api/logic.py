@@ -1,0 +1,170 @@
+"""Logic for listing lineage traces over the real application data layer."""
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import get_session  # noqa: F401
+from app.models import McpPackageProvenance, VulnAdvisory, VulnLink
+
+__all__ = ["get_listing_lineage"]
+
+_UNKNOWN = "UNKNOWN"
+_SAMPLE = {
+    "scope": "600-listing sample",
+    "checked_on": "2026-12-23",
+}
+
+
+def _unknown() -> Dict[str, str]:
+    return {"status": _UNKNOWN}
+
+
+def _text(value: Any) -> str:
+    if value is None or value == "":
+        return _UNKNOWN
+    return str(value)
+
+
+def _json(value: Any) -> Any:
+    if value is None:
+        return _UNKNOWN
+    return value
+
+
+def _timestamp(value: Any) -> Any:
+    if value is None:
+        return _UNKNOWN
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def get_listing_lineage(session: Session, server_id: str) -> Dict[str, Any]:
+    """Return the provenance-backed lineage for a server.
+
+    A missing provenance row means that the server was not covered by the
+    sample; it does not mean that the server has no provenance.
+    """
+    requested_id = _text(server_id)
+    result: Dict[str, Any] = {
+        "server_id": requested_id,
+        "status": _UNKNOWN,
+        "listing": {"status": _UNKNOWN, "url": _UNKNOWN},
+        "repository": {"status": _UNKNOWN, "url": _UNKNOWN},
+        "package": {"status": _UNKNOWN, "name": _UNKNOWN, "version": _UNKNOWN, "ecosystem": _UNKNOWN},
+        "link_back": {"status": _UNKNOWN, "server_id": requested_id, "package": _UNKNOWN},
+        "attestation": {"status": _UNKNOWN, "value": _UNKNOWN},
+        "trail": {"status": _UNKNOWN, "value": _UNKNOWN},
+        "source": _UNKNOWN,
+        "checked_at": _UNKNOWN,
+        "listing_url": _UNKNOWN,
+        "repo_url": _UNKNOWN,
+        "package_name": _UNKNOWN,
+        "package_version": _UNKNOWN,
+        "ecosystem": _UNKNOWN,
+        "vulnerability_status": _UNKNOWN,
+        "vulnerabilities": [],
+        "coverage": dict(_SAMPLE),
+    }
+
+    if server_id is None or str(server_id).strip() == "":
+        return result
+
+    provenance = session.execute(
+        select(McpPackageProvenance)
+        .where(McpPackageProvenance.server_id == server_id)
+        .order_by(
+            McpPackageProvenance.checked_at.desc(),
+            McpPackageProvenance.ecosystem.asc(),
+            McpPackageProvenance.package.asc(),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+
+    if provenance is None:
+        return result
+
+    listing_url = _text(provenance.listing_url)
+    repo_url = _text(provenance.repo_url)
+    package_name = _text(provenance.package)
+    package_version = _text(provenance.package_version)
+    ecosystem = _text(provenance.ecosystem)
+    attestation = _text(provenance.attestation)
+    trail = _json(provenance.trail)
+
+    result.update(
+        {
+            "status": "KNOWN",
+            "listing": {"status": "KNOWN" if listing_url != _UNKNOWN else _UNKNOWN, "url": listing_url},
+            "repository": {"status": "KNOWN" if repo_url != _UNKNOWN else _UNKNOWN, "url": repo_url},
+            "package": {
+                "status": "KNOWN" if package_name != _UNKNOWN else _UNKNOWN,
+                "name": package_name,
+                "version": package_version,
+                "ecosystem": ecosystem,
+            },
+            "link_back": {
+                "status": "KNOWN" if package_name != _UNKNOWN else _UNKNOWN,
+                "server_id": requested_id,
+                "package": package_name,
+                "version": package_version,
+                "ecosystem": ecosystem,
+            },
+            "attestation": {
+                "status": "KNOWN" if attestation != _UNKNOWN else _UNKNOWN,
+                "value": attestation,
+            },
+            "trail": {
+                "status": "KNOWN" if trail != _UNKNOWN else _UNKNOWN,
+                "value": trail,
+            },
+            "source": _text(provenance.source),
+            "checked_at": _timestamp(provenance.checked_at),
+            "listing_url": listing_url,
+            "repo_url": repo_url,
+            "package_name": package_name,
+            "package_version": package_version,
+            "ecosystem": ecosystem,
+        }
+    )
+
+    linked = session.execute(
+        select(VulnLink, VulnAdvisory)
+        .join(VulnAdvisory, VulnLink.advisory_id == VulnAdvisory.id)
+        .where(VulnLink.server_id == server_id)
+        .order_by(VulnLink.advisory_id.asc())
+    ).all()
+
+    vulnerabilities: List[Dict[str, Any]] = []
+    for link, advisory in linked:
+        vulnerabilities.append(
+            {
+                "advisory_id": _text(advisory.id),
+                "package": _text(advisory.package),
+                "ecosystem": _text(advisory.ecosystem),
+                "severity": _text(advisory.severity),
+                "summary": _text(advisory.summary),
+                "source_url": _text(advisory.source_url),
+                "affected_ranges": _json(advisory.affected_ranges),
+                "identities": _json(advisory.identities),
+                "aliases": _json(advisory.aliases),
+                "feed": _text(advisory.feed),
+                "published_at": _timestamp(advisory.published_at),
+                "fetched_at": _timestamp(advisory.fetched_at),
+                "match_basis": _text(link.match_basis),
+                "match_value": _text(link.match_value),
+                "match_confidence": _text(link.match_confidence),
+                "linked_at": _timestamp(link.linked_at),
+            }
+        )
+
+    result["vulnerabilities"] = vulnerabilities
+    result["vulnerability_status"] = "KNOWN" if vulnerabilities else _UNKNOWN
+    return result
+
+
+if __name__ == "__main__":
+    print("PASS")

@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
+from urllib.parse import urlsplit
 
 import requests
 import uvicorn
@@ -50,6 +51,46 @@ START_TIME = datetime.now(timezone.utc)
 
 RETRY_MAX_TRIES = 3
 RETRY_BASE_DELAY = 2.0
+
+
+# --- outbound-URL guard (code scanning py/full-ssrf) -------------------------
+# Every token-bearing request this daemon makes must go to the GitHub REST API
+# and nowhere else. Webhook payload fields are outside input, so a URL taken
+# from one is rebuilt from a fixed origin after its parts are checked.
+_GITHUB_API_ORIGIN = "https://api.github.com"
+_GITHUB_API_PATH_RE = re.compile(r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+
+
+def safe_github_api_url(url):
+    """Return a canonical https://api.github.com/repos/... URL, or None.
+
+    None means "do not send": wrong scheme, wrong host, embedded credentials,
+    a non-default port, a query or fragment, dot segments, or any character
+    outside the plain path alphabet.
+    """
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ch == "\\" for ch in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.hostname != "api.github.com":
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    if port not in (None, 443):
+        return None
+    if parts.query or parts.fragment or "?" in url or "#" in url:
+        return None
+    path = parts.path
+    if not _GITHUB_API_PATH_RE.fullmatch(path):
+        return None
+    if any(seg in (".", "..") for seg in path.split("/")):
+        return None
+    return _GITHUB_API_ORIGIN + path
 
 
 def ws_query(sql: str) -> list:
@@ -180,18 +221,28 @@ def get_mcp_verdict(server_name: str) -> Optional[Dict[str, Any]]:
 def github_api_call_with_retry(method: str, url: str, headers: Dict[str, str],
                                payload: Optional[Dict[str, Any]] = None,
                                max_tries: int = RETRY_MAX_TRIES) -> Optional[Dict[str, Any]]:
-    """Make GitHub API call with exponential backoff retry logic."""
+    """Make GitHub API call with exponential backoff retry logic.
+
+    The URL is checked once here, so every caller is covered: anything that is
+    not a plain https://api.github.com/repos/... address is refused before the
+    token-bearing headers leave the process. Redirects are not followed.
+    """
+    checked_url = safe_github_api_url(url)
+    if not checked_url:
+        log.warning("Refusing GitHub API call: URL is not an api.github.com repos URL")
+        return None
+    url = checked_url
     delay = RETRY_BASE_DELAY
     for attempt in range(max_tries):
         try:
             if method.upper() == 'POST':
-                r = requests.post(url, headers=headers, json=payload, timeout=30)
+                r = requests.post(url, headers=headers, json=payload, timeout=30, allow_redirects=False)
             elif method.upper() == 'PATCH':
-                r = requests.patch(url, headers=headers, json=payload, timeout=30)
+                r = requests.patch(url, headers=headers, json=payload, timeout=30, allow_redirects=False)
             elif method.upper() == 'GET':
-                r = requests.get(url, headers=headers, timeout=30)
+                r = requests.get(url, headers=headers, timeout=30, allow_redirects=False)
             else:
-                r = requests.request(method.upper(), url, headers=headers, json=payload, timeout=30)
+                r = requests.request(method.upper(), url, headers=headers, json=payload, timeout=30, allow_redirects=False)
             if r.status_code in (200, 201, 202):
                 try:
                     return r.json()
@@ -395,7 +446,9 @@ async def handle_webhook(
     """Handle incoming GitHub webhook events."""
     body = await request.body()
     secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
-    if secret and x_hub_signature_256:
+    if secret:
+        # A configured secret is binding: a request with no signature header is
+        # rejected, not waved through (verify returns False on a missing header).
         if not verify_github_signature(body, x_hub_signature_256, secret):
             log.warning("Invalid webhook signature")
             raise HTTPException(status_code=401, detail="Invalid signature")

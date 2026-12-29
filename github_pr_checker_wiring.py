@@ -8,6 +8,8 @@ import uvicorn
 import hashlib
 import hmac
 import json
+import re
+from urllib.parse import urlsplit
 
 SERVICE_NAME = "github_pr_checker_wiring"
 PORT = 8785
@@ -18,6 +20,46 @@ WRITE_SERVICE_URL = "http://127.0.0.1:8772"
 
 app = FastAPI()
 log = logging.getLogger(SERVICE_NAME)
+
+# --- outbound-URL guard (code scanning py/full-ssrf) -------------------------
+# Every token-bearing request this daemon makes must go to the GitHub REST API
+# and nowhere else. Webhook payload fields are outside input, so a URL taken
+# from one is rebuilt from a fixed origin after its parts are checked.
+_GITHUB_API_ORIGIN = "https://api.github.com"
+_GITHUB_API_PATH_RE = re.compile(r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+
+
+def safe_github_api_url(url):
+    """Return a canonical https://api.github.com/repos/... URL, or None.
+
+    None means "do not send": wrong scheme, wrong host, embedded credentials,
+    a non-default port, a query or fragment, dot segments, or any character
+    outside the plain path alphabet.
+    """
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ch == "\\" for ch in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.hostname != "api.github.com":
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    if port not in (None, 443):
+        return None
+    if parts.query or parts.fragment or "?" in url or "#" in url:
+        return None
+    path = parts.path
+    if not _GITHUB_API_PATH_RE.fullmatch(path):
+        return None
+    if any(seg in (".", "..") for seg in path.split("/")):
+        return None
+    return _GITHUB_API_ORIGIN + path
+
 
 def check_single_instance():
     pid_file = f"/tmp/{SERVICE_NAME}.pid"
@@ -105,13 +147,16 @@ def post_pr_status_check(repo: str, sha: str, state: str, description: str):
             "Authorization": f"token {GITHUB_API_TOKEN}",
             "Accept": "application/vnd.github.v3+json"
         }
-        url = f"https://api.github.com/repos/{repo}/statuses/{sha}"
+        url = safe_github_api_url(f"https://api.github.com/repos/{repo}/statuses/{sha}")
+        if not url:
+            log.warning("Refusing status post: repo/sha do not form a GitHub API URL")
+            return
         payload = {
             "state": state,
             "description": description[:140],
             "context": "zo-sentinel/mcp-check"
         }
-        resp = requests.post(url, json=payload, headers=headers, timeout=10)
+        resp = requests.post(url, json=payload, headers=headers, timeout=10, allow_redirects=False)
         if resp.status_code in (201, 200):
             log.info(f"Posted status check: {state}")
         else:
@@ -140,13 +185,16 @@ async def github_webhook(request: Request):
         pr = payload.get("pull_request", {})
         repo = payload.get("repository", {}).get("full_name", "")
         pr_body = pr.get("body", "")
-        files_url = pr.get("url", "")
+        # The payload is outside input: only a GitHub API URL may receive the token.
+        files_url = safe_github_api_url(pr.get("url", ""))
+        if pr.get("url") and not files_url:
+            log.warning("Refusing PR fetch: pull_request.url is not a GitHub API URL")
         changed_files = []
         if GITHUB_API_TOKEN and files_url:
             try:
                 import requests
                 headers = {"Authorization": f"token {GITHUB_API_TOKEN}"}
-                files_resp = requests.get(files_url, headers=headers, timeout=10)
+                files_resp = requests.get(files_url, headers=headers, timeout=10, allow_redirects=False)
                 if files_resp.status_code == 200:
                     for f in files_resp.json():
                         changed_files.append(f.get('filename', ''))

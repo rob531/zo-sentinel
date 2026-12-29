@@ -10,13 +10,13 @@
     "GR-29": {"kind": "test", "paths": ["tests/test_gr29_fly_bus_plane.py"]},
     "GR-18": {"kind": "measured", "measured_on": "2026-11-28",
               "where": "relander re-measured 2026-11-28: C3 claim (auto-merge-on-arrival unattended) GREEN -- 48/49 recent autonomous-build merges landed <=45m of creation (median 7m, #16274-#16339), pr-relander.yml success run 46126534070. The C3->C4 gap (drain the STALE backlog) is NOT keeping up: open-builder backlog 293->~1688, sampled median age ~213h, mergeStateStatus mostly DIRTY/UNKNOWN -- known emission>drain starvation, LOCO_CHAIRMAN.md s13; grade stays C3"},
-    "GR-24": {"kind": "measured", "measured_on": "2026-11-28",
-              "where": "tower re-measure (events_store.py, zo-fleet-tools): --self-test PASS rc0; ledger baseline tick seen 4170 captured 1994 rc0; idempotent re-tick captured 0 rc0; check --sources ledger rc0 (bus feed unreachable: Tailscale logged out on tower, external dep; store mechanism green)"},
+    "GR-24": {"kind": "measured", "measured_on": "2026-12-29",
+              "where": "tower re-measure 2026-12-29 (events_store.py, zo-fleet-tools main 45e7d0a6c; daily-chairman-review, #20609): --self-test PASS rc0; RED pole check --sources ledger STALE 739.0h rc1 (no tick since 11-28 = the C4 gap, no daily ZoEventsTick); ledger tick seen 5705 captured 1536 rc0; idempotent re-tick captured 0 rc0; check --sources ledger rc0 (--no-bus; DB backed up first). Prior 2026-11-28: baseline tick seen 4170 captured 1994, re-tick 0, check rc0"},
     "GR-14": {"kind": "sibling", "measured_on": "2026-12-28",
               "where": "zo-fleet-tools tests/test_zo_call_tag.py (adopt / rotate / resume-from-registry poles, zo-fleet-tools#702) + the --tag census in the register row; re-measured 2026-12-28 on zo-fleet-tools main b4d56ec: 5 passed (daily-chairman-review, #20609)"},
     "GR-30": {"kind": "sibling", "measured_on": "2026-12-28",
               "where": "zo-fleet-tools fu_twin_parity.py + tests/test_gr_30_acceptance.py in fu-verify-budget.yml (checks out zo-sentinel main; 4 fu_* twins guarded), zo-fleet-tools#713 + #716, zo-sentinel #16262 + #16278; re-measured 2026-12-28 on zo-fleet-tools main b4d56ec: test_gr_30_acceptance + test_gr_30_census 7 passed (daily-chairman-review, #20609)"},
-    "GR-27": {"kind": "sibling", "measured_on": "2026-11-27",
-              "where": "zo-fleet-tools ring_liveness.py in ring-liveness.yml, disarm-hardened by tests/test_gr_27_ring_liveness.py (zo-fleet-tools#683)"}
+    "GR-27": {"kind": "sibling", "measured_on": "2026-12-29",
+              "where": "zo-fleet-tools ring_liveness.py in ring-liveness.yml, disarm-hardened by tests/test_gr_27_ring_liveness.py (zo-fleet-tools#683); re-measured 2026-12-29 on zo-fleet-tools main 45e7d0a6c after the spark removal (#1483/#1484): ring_liveness --roster _state/lane_roster.json (refreshed 10:55Z) GREEN 20 enabled / 20 in ring rc0, --live rc0, test_gr_27_ring_liveness 7 passed; negative control (autopoietic-spiral dropped from the roster) RED R1+R3 (daily-chairman-review, #20609)"}
   }
 }

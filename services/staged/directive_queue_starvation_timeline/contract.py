@@ -18,6 +18,20 @@ class StarvationResponse(BaseModel):
     starvation: dict
     directives: List[Directive]
 
+# Directory arguments arrive from the query string: they must stay inside this root
+# (default: ./directives; override with ZO_DIRECTIVES_ROOT).
+DIRECTIVES_ROOT = os.environ.get("ZO_DIRECTIVES_ROOT", "directives")
+
+
+def contained_dir(directory: str) -> str:
+    """Resolve a queue directory and require it to sit inside DIRECTIVES_ROOT."""
+    base = os.path.realpath(DIRECTIVES_ROOT)
+    full = os.path.realpath(directory)
+    if full == base or full.startswith(base + os.sep):
+        return full
+    raise HTTPException(status_code=400, detail="directory outside the directives root")
+
+
 class DirectiveQueueStarvationTimeline:
     def __init__(self, threshold_seconds: int = 3600):
         self.threshold_seconds = threshold_seconds
@@ -25,6 +39,7 @@ class DirectiveQueueStarvationTimeline:
     def get_directives(self, directory: str) -> List[Directive]:
         directives = []
         now = time.time()
+        directory = contained_dir(directory)
         for filename in os.listdir(directory):
             filepath = os.path.join(directory, filename)
             if os.path.isfile(filepath):
@@ -91,6 +106,7 @@ if __name__ == "__main__":
 
     # Create a temporary directory for testing
     temp_dir = tempfile.mkdtemp()
+    DIRECTIVES_ROOT = temp_dir  # the self-test queue lives in the temp dir
 
     # Create test files with different ages
     now = time.time()

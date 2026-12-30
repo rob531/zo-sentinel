@@ -283,3 +283,27 @@ def test_an_indented_marker_line_is_carried_trimmed():
     decided, _, _, skipped = I.build(table([r]))
     assert not skipped and len(decided) == 1
     assert next(iter(decided.values()))["marker"] == r["evidence"][0]["marker"].strip()
+
+
+def test_a_repository_that_is_no_longer_public_keeps_its_rating_and_says_so(monkeypatch):
+    # Rating judge's ruling of 2026-12-30: both stay Critical and the page gains one fixed line with
+    # the date of the pinned read. Every other decided row is worded exactly as before.
+    monkeypatch.setenv(D.ENV_SWITCH, "1")
+    import datetime as _dt
+    assert D.NOT_PUBLIC == {"crngo/mcp-cli", "tradingai-pro/trading-agent-skills"} and D.NOT_PUBLIC <= set(D.DECIDED)
+    for repo in sorted(D.DECIDED):
+        url = "https://github.com/" + repo
+        for model in ("LOW", "MEDIUM", "HIGH"):
+            g = T.trust_gate(url, "x", {"overall_risk": model})
+            assert g["published_overall_risk"] == "CRITICAL"
+        note = P.report_note({"report": g["report"], "model_tier": "HIGH", "tier": "CRITICAL"})
+        day = _dt.date.fromisoformat(D.DECIDED[repo]["date"])
+        line = (" The repository is no longer public. This rating rests on the code as we read it on "
+                f"{day.day} {day:%B %Y}.")
+        if repo in D.NOT_PUBLIC:
+            assert note.endswith("from the listing alone." + line) and note.count("no longer public") == 1
+            assert g["report"]["not_public"] is True
+        else:
+            assert "no longer public" not in note and "not_public" not in g["report"]
+            assert note.endswith("from the listing alone.")
+        assert not any(w in note.lower() for w in I.BANNED)

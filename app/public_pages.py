@@ -464,7 +464,10 @@ def report_note(view: dict) -> str:
                 f"public file on {day.day} {day:%B %Y} and agreed that {r['finding']}. Critical means the "
                 f"file as written hides what it does or points to, or fetches, runs or collects something "
                 f"the listing leaves out. This rating applies to that version until re-checked after a file "
-                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone.")
+                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone."
+                # Rating judge's ruling of 2026-12-30, word for word; the date is the pinned read's.
+                + (f" The repository is no longer public. This rating rests on the code as we read it "
+                   f"on {day.day} {day:%B %Y}." if r.get("not_public") else ""))
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "

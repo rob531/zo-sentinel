@@ -10,6 +10,8 @@ import sys
 import time
 import hashlib
 import logging
+import logging.handlers
+import threading
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -26,6 +28,21 @@ HEARTBEAT_INTERVAL = 300  # 5 minutes
 CYCLE_INTERVAL = 1800  # 30 minutes
 LOG_DIR = '/home/workspace/zo_sentinel/logs'
 DATA_DIR = '/home/workspace/zo_sentinel/data'
+
+# OFF SWITCH (default OFF = behaviour unchanged). When this file exists, the
+# synthesiser writes NO verdict for a server with MIN_MISSING_TO_SKIP or more
+# of its six inputs missing. Reason (measured 2026-12-30): four of the six
+# signal names it reads have not been written since 2026-06-11, so it stamped
+# INSUFFICIENT ~27.75 over signal_analyser's composite verdicts on ~3,000
+# registry rows. Checked every cycle, so no restart is needed to flip it:
+#   on:  touch  <DATA_DIR>/trust_synthesiser.skip_low_input.on
+#   off: rm     <DATA_DIR>/trust_synthesiser.skip_low_input.on
+SKIP_LOW_INPUT_FLAG = os.path.join(DATA_DIR, 'trust_synthesiser.skip_low_input.on')
+MIN_MISSING_TO_SKIP = 4
+
+
+def skip_low_input_enabled() -> bool:
+    return os.path.exists(SKIP_LOW_INPUT_FLAG)
 
 # Trust score weights
 WEIGHTS = {
@@ -48,16 +65,56 @@ VERDICT_THRESHOLDS = [
 ]
 
 # Logging setup
+# The daemon's stdout/stderr are redirected by its launcher (stdout to a file
+# nothing writes to, stderr to /dev/null), so this file is the ONLY record.
+# Two consequences handled here:
+#   1. Size-based rotation: the file grew to 241 MB unrotated (2026-12-30).
+#   2. Uncaught exceptions are routed into the log (see _log_uncaught below),
+#      because a bare traceback on stderr is lost.
+LOG_FILE = f'{LOG_DIR}/trust_synthesiser.log'
+LOG_MAX_BYTES = 50 * 1024 * 1024  # 50 MB per file
+LOG_BACKUP_COUNT = 5              # trust_synthesiser.log.1 .. .5
+
+
+def _build_log_handlers(log_file: str = None) -> list:
+    """File handler with size-based rotation, plus stderr."""
+    return [
+        logging.handlers.RotatingFileHandler(
+            log_file or LOG_FILE,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding='utf-8',
+        ),
+        logging.StreamHandler(),
+    ]
+
+
 os.makedirs(LOG_DIR, exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(f'{LOG_DIR}/trust_synthesiser.log'),
-        logging.StreamHandler()
-    ]
+    handlers=_build_log_handlers(),
 )
 logger = logging.getLogger(__name__)
+
+
+def _log_uncaught(exc_type, exc_value, exc_tb) -> None:
+    """Write an uncaught exception's traceback to the log before the process dies."""
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+        return
+    logger.critical("Uncaught exception -- daemon exiting",
+                    exc_info=(exc_type, exc_value, exc_tb))
+
+
+def _log_uncaught_thread(args) -> None:
+    logger.critical("Uncaught exception in thread %s",
+                    getattr(args.thread, 'name', '?'),
+                    exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+
+sys.excepthook = _log_uncaught
+threading.excepthook = _log_uncaught_thread
 
 
 def check_single_instance():
@@ -323,6 +380,8 @@ def run_cycle() -> int:
             return 0
         
         assessed_count = 0
+        skipped_low_input = 0
+        skip_low_input = skip_low_input_enabled()
         
         for record in signal_scores:
             try:
@@ -350,6 +409,12 @@ def run_cycle() -> int:
                     score, missing = compute_composite_score(signals)
                     verdict = determine_verdict(score, missing)
                 
+                if skip_low_input and len(missing) >= MIN_MISSING_TO_SKIP:
+                    # Too few inputs to say anything: leave the registry row
+                    # (and whatever verdict another writer put there) alone.
+                    skipped_low_input += 1
+                    continue
+                
                 confidence = compute_confidence(score, missing)
                 reasoning = generate_reasoning(tool_name, score, verdict, signals, missing)
                 
@@ -361,7 +426,14 @@ def run_cycle() -> int:
                 logger.error(f"Failed to assess {tool_name}: {e}")
                 continue
         
-        logger.info(f"Completed cycle: assessed {assessed_count} tools")
+        if skip_low_input:
+            logger.info(
+                f"Completed cycle: assessed {assessed_count} tools, "
+                f"skipped {skipped_low_input} with >= {MIN_MISSING_TO_SKIP} of "
+                f"{len(WEIGHTS)} inputs missing (no verdict written)"
+            )
+        else:
+            logger.info(f"Completed cycle: assessed {assessed_count} tools")
         send_heartbeat('trust_synthesiser')
         return assessed_count
         

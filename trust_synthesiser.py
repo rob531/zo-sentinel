@@ -29,6 +29,21 @@ CYCLE_INTERVAL = 1800  # 30 minutes
 LOG_DIR = '/home/workspace/zo_sentinel/logs'
 DATA_DIR = '/home/workspace/zo_sentinel/data'
 
+# OFF SWITCH (default OFF = behaviour unchanged). When this file exists, the
+# synthesiser writes NO verdict for a server with MIN_MISSING_TO_SKIP or more
+# of its six inputs missing. Reason (measured 2026-12-30): four of the six
+# signal names it reads have not been written since 2026-06-11, so it stamped
+# INSUFFICIENT ~27.75 over signal_analyser's composite verdicts on ~3,000
+# registry rows. Checked every cycle, so no restart is needed to flip it:
+#   on:  touch  <DATA_DIR>/trust_synthesiser.skip_low_input.on
+#   off: rm     <DATA_DIR>/trust_synthesiser.skip_low_input.on
+SKIP_LOW_INPUT_FLAG = os.path.join(DATA_DIR, 'trust_synthesiser.skip_low_input.on')
+MIN_MISSING_TO_SKIP = 4
+
+
+def skip_low_input_enabled() -> bool:
+    return os.path.exists(SKIP_LOW_INPUT_FLAG)
+
 # Trust score weights
 WEIGHTS = {
     'domain_trust': 0.20,
@@ -365,6 +380,8 @@ def run_cycle() -> int:
             return 0
         
         assessed_count = 0
+        skipped_low_input = 0
+        skip_low_input = skip_low_input_enabled()
         
         for record in signal_scores:
             try:
@@ -392,6 +409,12 @@ def run_cycle() -> int:
                     score, missing = compute_composite_score(signals)
                     verdict = determine_verdict(score, missing)
                 
+                if skip_low_input and len(missing) >= MIN_MISSING_TO_SKIP:
+                    # Too few inputs to say anything: leave the registry row
+                    # (and whatever verdict another writer put there) alone.
+                    skipped_low_input += 1
+                    continue
+                
                 confidence = compute_confidence(score, missing)
                 reasoning = generate_reasoning(tool_name, score, verdict, signals, missing)
                 
@@ -403,7 +426,14 @@ def run_cycle() -> int:
                 logger.error(f"Failed to assess {tool_name}: {e}")
                 continue
         
-        logger.info(f"Completed cycle: assessed {assessed_count} tools")
+        if skip_low_input:
+            logger.info(
+                f"Completed cycle: assessed {assessed_count} tools, "
+                f"skipped {skipped_low_input} with >= {MIN_MISSING_TO_SKIP} of "
+                f"{len(WEIGHTS)} inputs missing (no verdict written)"
+            )
+        else:
+            logger.info(f"Completed cycle: assessed {assessed_count} tools")
         send_heartbeat('trust_synthesiser')
         return assessed_count
         

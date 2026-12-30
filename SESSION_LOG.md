@@ -265,3 +265,7 @@ Routes: /s/{id}
 ## 2026-12-30T21:00Z
 Unrated (still off): added a hold list by id for listings the rating judge keeps at their rating (one entry).
 Routes: none while the switch is off
+
+## 2026-12-30T21:15Z
+Observed sign-in rule: a firewall block page no longer counts as a credential check, and answering initialize no longer counts as open when the sweep also asked for the tool list. Older sweep records are classified as before, so nothing shown moves until a newer sweep is loaded.
+Routes: none

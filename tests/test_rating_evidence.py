@@ -154,6 +154,14 @@ def test_a_listing_that_calls_itself_vulnerable_keeps_its_rating(db, on, name, d
     assert (P.load_public_view(db, "thin")["status"] == "scored") is kept
 
 
+def test_a_listing_the_judge_holds_by_id_keeps_its_rating(db, on, monkeypatch):
+    assert P.load_public_view(db, "thin")["status"] == "unrated"
+    monkeypatch.setitem(R.HELD_AT_RATING, "thin", "test")
+    v = P.load_public_view(db, "thin")
+    assert v["status"] == "scored" and v["tier"] == "MEDIUM"
+    assert "4b35cc1c10b0b48d" in R.HELD_AT_RATING
+
+
 def test_a_listing_the_judge_ruled_on_keeps_its_rating_whatever_the_judges_switches_say(db, on, monkeypatch):
     import decided_rating_changes as DRC
     monkeypatch.setenv(DRC.ENV_SWITCH, "0")

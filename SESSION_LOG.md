@@ -261,3 +261,7 @@ Routes: /s/{id}, /mcp (basis line wording for name-only listings)
 ## 2026-12-30T04:40:00Z
 Own-review pages for two repositories that are no longer public (rating judge's ruling of 2026-12-30) gain one fixed line: "The repository is no longer public. This rating rests on the code as we read it on <date>." Hand-kept list decided_rating_changes.NOT_PUBLIC; no rating moves, no switch.
 Routes: /s/{id}
+
+## 2026-12-30T21:00Z
+Unrated (still off): added a hold list by id for listings the rating judge keeps at their rating (one entry).
+Routes: none while the switch is off

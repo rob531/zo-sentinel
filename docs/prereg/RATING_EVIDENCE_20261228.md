@@ -53,3 +53,8 @@ Readers objected to 7 of 50 sampled rows. Three causes, three changes:
 - **A listing that says of itself that it is built to be vulnerable or to attack keeps its rating**
   (`rating_evidence.self_declared_risk`; narrow wording match on name and description, on every
   listing of the server). Its rating may be the only caution a visitor gets.
+
+## Added 2026-12-30: a hold list
+`rating_evidence.HELD_AT_RATING` names listings the rating judge holds at their rating because its
+readers confirmed "Unrated" would be wrong for them and no wording rule catches them. It is checked
+on every listing of the server. One entry today. Entries change only on the judge's say.

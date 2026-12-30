@@ -1,0 +1,14 @@
+# Fixed order in which the served model version is picked, BEST FIRST, one per line.
+# Read by apply_risk_tier_backfill.py when env SERVING_MODEL_VERSION_ORDER is unset. The Fly app
+# reads only its own env (serving_version_order.py). Keep the two in step.
+# EMPTY (every line a comment) = OFF = the served version is the one with the newest scored_at.
+# Rating judge ruling, zo-fleet-tools PR 1560 (2026-12-30): switch on only after a full dry run of
+# apply_risk_tier_backfill.py with the order set shows no shown rating moving; more than 25 moving
+# goes back to the judge as an S1 packet.
+# 2026-12-30 offline dry run of the order below over all 718,852 listings: 25,032 shown ratings would
+# move (mostly listings whose v3.0 score is newer than their v5 score: 125,304 listings). NOT clean, so OFF.
+# Candidate order, not on:
+# v6c_x402_hybrid
+# v5_lifecycle_20261024
+# v3.4_4971edc314ed
+# v3.0_40974559

@@ -139,7 +139,8 @@ async def signal_scores_endpoint(
         if axis:
             query += " AND axis = :axis"
             params["axis"] = axis
-        query += f" ORDER BY created_at DESC LIMIT {limit}"
+        query += " ORDER BY created_at DESC LIMIT :limit"
+        params["limit"] = int(limit)
         
         response = requests.post(
             "http://127.0.0.1:8772/query",
@@ -171,7 +172,8 @@ async def get_score_disputes_endpoint(
     if status:
         query += " AND status = :status"
         params["status"] = status
-    query += f" ORDER BY created_at DESC LIMIT {limit}"
+    query += " ORDER BY created_at DESC LIMIT :limit"
+    params["limit"] = int(limit)
     
     result = session.execute(text(query), params)
     rows = result.fetchall()

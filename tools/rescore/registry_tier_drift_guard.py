@@ -239,8 +239,9 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
         allow = B._allowlist()
         if allow:
             mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow])
-        cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
-                    [canon_ids] + mv_params)
+        rank, rank_params = B._rank_sql()     # same optional version order as the sync (OFF = "")
+        cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter, rank=rank),
+                    [canon_ids] + mv_params + rank_params)
         rows = cur.fetchall()
         held = B.withheld(cur, rows)
         for r in rows:

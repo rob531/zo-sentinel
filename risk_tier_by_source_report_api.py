@@ -76,6 +76,8 @@ def served_versions(db, ids) -> Dict[str, Optional[str]]:
     from serving_model_allowlist import serving_model_allowlist
 
     allowlist = serving_model_allowlist()
+    from serving_version_order import rank_of, serving_version_order
+    order = serving_version_order()     # None = OFF: rank is 0 for every version, pick unchanged
     best: Dict[str, tuple] = {}
     tied: set = set()
     ids = list(ids)
@@ -86,10 +88,10 @@ def served_versions(db, ids) -> Dict[str, Optional[str]]:
         if allowlist is not None:
             q = q.filter(McpLlmAxisScore.model_version.in_(allowlist))
         for sid, mv, at in q.group_by(McpLlmAxisScore.server_id, McpLlmAxisScore.model_version):
-            key = (at is not None, at, mv or "")
+            key = (-rank_of(mv, order), at is not None, at, mv or "")
             if sid not in best or key > best[sid][0]:
                 best[sid] = (key, mv)
-            if (at is not None, at) == tuple(best[sid][0][:2]) and mv != best[sid][1]:
+            if (-rank_of(mv, order), at is not None, at) == tuple(best[sid][0][:3]) and mv != best[sid][1]:
                 tied.add(sid)
     out = {sid: (best[sid][1] if sid in best else None) for sid in ids}
     # Two versions at the same newest scored_at: the reference breaks the tie by model_version

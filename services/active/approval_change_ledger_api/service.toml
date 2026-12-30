@@ -1,0 +1,16 @@
+[service]
+name = "approval_change_ledger_api"
+import_path = "services.active.approval_change_ledger_api.router"
+prefix = "/api/changes"
+tag = "approval_change_ledger"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Emitted by tools/service_decomposer.py. import_path names services.ACTIVE
+# because that is where router.py lives AFTER promotion.
+
+# PROVENANCE 2026-12-30: SESSION-REPAIRED, not builder-built as shipped. The builder's
+# third-round output failed the promotion gate; a guided session patched it (each change is
+# marked 'Session repair' or 'Session-written' in the code). Count this unit as a session
+# repair, not as builder yield.

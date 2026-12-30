@@ -641,12 +641,14 @@ def render_page(view: dict) -> str:
         if ev:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
         if view.get("report"):
-            tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
-                          f'rel="nofollow noopener">'
-                          + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
-                             f'Read the {_esc(view["report"]["source"])} '
-                             f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
-                          + '</a>.'
+            tier_html += (f'<p class="note">{_esc(report_note(view))}'
+                          # No link where the repository is no longer public: the file does not open.
+                          + ('' if view["report"].get("not_public") else
+                             f' <a href="{_esc(view["report"]["url"])}" rel="nofollow noopener">'
+                             + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
+                                f'Read the {_esc(view["report"]["source"])} '
+                                f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
+                             + '</a>.')
                           + (f' <a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">'
                              'Contest this or report a change</a>.'
                              if (view["report"].get("kind") == "decided_tier" or view["report"].get("decision_id"))

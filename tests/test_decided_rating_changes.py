@@ -307,3 +307,21 @@ def test_a_repository_that_is_no_longer_public_keeps_its_rating_and_says_so(monk
             assert "no longer public" not in note and "not_public" not in g["report"]
             assert note.endswith("from the listing alone.")
         assert not any(w in note.lower() for w in I.BANNED)
+
+
+def test_a_page_for_a_repository_that_is_no_longer_public_has_no_link_to_the_file(monkeypatch):
+    # The file no longer opens, so the page does not link it; the dispute link stays. A decided row
+    # whose repository is still public keeps its link.
+    monkeypatch.setenv(D.ENV_SWITCH, "1")
+    from tests.test_public_pages import _view
+    for repo in sorted(D.DECIDED):
+        url = "https://github.com/" + repo
+        g = T.trust_gate(url, "x", {"overall_risk": "HIGH"})
+        h = P.render_page(_view(url=url, tier="CRITICAL", model_tier="HIGH", report=g["report"],
+                                server_id=D.DECIDED[repo]["server_id"]))
+        assert "Contest this or report a change" in h
+        if repo in D.NOT_PUBLIC:
+            assert "The repository is no longer public. This rating rests on the code as we read it on" in h
+            assert "See the file" not in h and D.DECIDED[repo]["pinned"] not in h
+        else:
+            assert "See the file</a>." in h and D.DECIDED[repo]["pinned"] in h and "no longer public" not in h

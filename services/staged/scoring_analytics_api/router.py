@@ -25,14 +25,17 @@ class ScoringAnalyticsResponse(BaseModel):
 
 def compute_analytics(days: int, session: Session) -> ScoringAnalyticsResponse:
     is_sqlite = session.bind.dialect.name == "sqlite"
+    # Constant SQL fragments only; the day count is always a bound parameter.
     if is_sqlite:
-        recent_cutoff = f"datetime('now', '-{days} days')"
-        stale_cutoff = f"datetime('now', '-{days} days')"
+        recent_cutoff = "datetime('now', :days_offset)"
+        stale_cutoff = "datetime('now', :days_offset)"
+        cutoff_params = {"days_offset": "-%d days" % int(days)}
     else:
-        recent_cutoff = f"NOW() - INTERVAL '{days} days'"
-        stale_cutoff = f"NOW() - INTERVAL '{days} days'"
+        recent_cutoff = "NOW() - make_interval(days => :days_n)"
+        stale_cutoff = "NOW() - make_interval(days => :days_n)"
+        cutoff_params = {"days_n": int(days)}
 
-    total_query = text(f"""
+    total_query = text("""
         SELECT COUNT(*) as total_servers
         FROM mcp_server_registry
     """)
@@ -47,7 +50,7 @@ def compute_analytics(days: int, session: Session) -> ScoringAnalyticsResponse:
         WHERE s.scored_at >= {recent_cutoff}
            OR s.scored_at IS NULL
     """)
-    scored_result = session.execute(scored_query).fetchone()
+    scored_result = session.execute(scored_query, cutoff_params).fetchone()
     scored_servers = scored_result[0] if scored_result and scored_result[0] else 0
     unscored_servers = total_servers - scored_servers
 
@@ -60,7 +63,7 @@ def compute_analytics(days: int, session: Session) -> ScoringAnalyticsResponse:
               WHERE scored_at >= {recent_cutoff}
           )
     """)
-    avg_result = session.execute(avg_query).fetchone()
+    avg_result = session.execute(avg_query, cutoff_params).fetchone()
     avg_overall_score = float(avg_result[0]) if avg_result and avg_result[0] is not None else None
 
     coverage_pct = (scored_servers / total_servers * 100) if total_servers > 0 else 0.0
@@ -71,7 +74,7 @@ def compute_analytics(days: int, session: Session) -> ScoringAnalyticsResponse:
         WHERE s.scored_at < {stale_cutoff}
           AND s.scored_at IS NOT NULL
     """)
-    stale_result = session.execute(stale_query).fetchone()
+    stale_result = session.execute(stale_query, cutoff_params).fetchone()
     stale_servers = stale_result[0] if stale_result and stale_result[0] is not None else 0
 
     waves_query = text(f"""
@@ -79,7 +82,7 @@ def compute_analytics(days: int, session: Session) -> ScoringAnalyticsResponse:
         FROM mcp_llm_axis_scores
         WHERE scored_at >= {recent_cutoff}
     """)
-    waves_result = session.execute(waves_query).fetchone()
+    waves_result = session.execute(waves_query, cutoff_params).fetchone()
     recent_waves = waves_result[0] if waves_result and waves_result[0] is not None else 0
 
     return ScoringAnalyticsResponse(

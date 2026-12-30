@@ -91,13 +91,13 @@ def run() -> bool:
 
     response = client.post(
         "/api/standing-orders/evaluate?server_id=srv-known",
-        json={"rules": []},
+        json={"rules": {}},  # session repair 2026-12-30: rules is an object, not a list,
     )
     assert response.status_code == 200, response.text
 
     response = client.post(
         "/api/standing-orders/evaluate?server_id=srv-unknown",
-        json={"rules": []},
+        json={"rules": {}},  # session repair 2026-12-30: rules is an object, not a list,
     )
     assert response.status_code == 200, response.text
     assert "UNKNOWN" in response.text, response.text

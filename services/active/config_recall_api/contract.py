@@ -145,8 +145,7 @@ def run() -> bool:
         )
     )
     session.add(
-        ServerIdentity(
-            id=9301,
+        ServerIdentity(  # session repair 2026-12-30: this model has no id column
             server_id="contract-server",
             base_key="contract-server",
             canonical_server_id="contract-server",

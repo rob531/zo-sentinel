@@ -84,6 +84,12 @@ def _diff_snapshots(
     return added, removed, changed
 
 
+def _capped(snapshot: Dict[str, McpToolListSnapshot]) -> bool:
+    """True when a reading is a detailed one cut off at the 300-tool cap."""
+    rows = list(snapshot.values())
+    return len(rows) >= 300 and all((row.source or "").startswith("mcpsec_") for row in rows)
+
+
 def _truncate_list(lst: List[str], limit: int = 200) -> tuple[List[str], bool]:
     """Return at most ``limit`` items and a flag indicating truncation."""
     if len(lst) > limit:
@@ -203,6 +209,17 @@ def get_approval_change_ledger(
     # ------------------------------------------------------------------
     added, removed, changed = _diff_snapshots(earlier_snapshot, later_snapshot)
 
+    # Session repair 2026-12-30: the detailed ('mcpsec_') readings stop at 300 tools.
+    # A capped baseline cannot prove an addition and a capped later reading cannot
+    # prove a removal, so those sides are reported as not comparable, not as changes.
+    not_comparable: List[str] = []
+    if _capped(earlier_snapshot):
+        added = []
+        not_comparable.append("additions: the earlier reading stops at 300 tools")
+    if _capped(later_snapshot):
+        removed = []
+        not_comparable.append("removals: the later reading stops at 300 tools")
+
     # ------------------------------------------------------------------
     # Apply truncation limits.
     # ------------------------------------------------------------------
@@ -217,6 +234,8 @@ def get_approval_change_ledger(
     # ------------------------------------------------------------------
     if added or removed or changed:
         status = "CHANGED"
+    elif not_comparable:
+        status = "UNKNOWN"
     else:
         status = "UNCHANGED"
 
@@ -234,7 +253,10 @@ def get_approval_change_ledger(
         "removed": removed,
         "changed": changed,
         "receipt": receipt,
+        "compared": {"earlier": earlier_date, "later": later_date},
     }
+    if not_comparable:
+        out["not_comparable"] = not_comparable
     if truncated:
         out["truncated"] = True
     return out

@@ -17,8 +17,7 @@ def get_changes(
     since: str | None = None,
     db: Session = Depends(get_session),
 ) -> dict:
-    if since is None:
-        raise HTTPException(status_code=400, detail="since is required")
+    # Session repair 2026-12-30: since is optional (the logic falls back to the previous reading).
     try:
         return get_approval_change_ledger(db, server_id=server_id, since=since)
     except ValueError as exc:

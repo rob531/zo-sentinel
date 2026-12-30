@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from datetime import datetime  # session repair 2026-12-30: SQLite DateTime needs datetime objects
 
 
 def run() -> bool:
@@ -40,7 +41,7 @@ def run() -> bool:
                 annotations={"hint": "Use query."},
                 tool_sha256=hashlib.sha256(b"alpha-detailed").hexdigest(),
                 source="mcpsec_contract",
-                observed_at="2026-12-22T00:00:00",
+                observed_at=datetime(2026, 12, 22),
             )
         )
         session.add(
@@ -55,7 +56,7 @@ def run() -> bool:
                 annotations=None,
                 tool_sha256=hashlib.sha256(b"alpha").hexdigest(),
                 source="a2ui_contract",
-                observed_at="2026-12-28T00:00:00",
+                observed_at=datetime(2026, 12, 28),
             )
         )
         session.add(
@@ -74,7 +75,7 @@ def run() -> bool:
                 tool_count=1,
                 tools_sha256=hashlib.sha256(b"alpha").hexdigest(),
                 source="a2ui_contract",
-                observed_at="2026-12-28T00:00:00",
+                observed_at=datetime(2026, 12, 28),
             )
         )
         session.commit()

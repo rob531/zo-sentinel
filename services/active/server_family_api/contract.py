@@ -14,6 +14,7 @@ def run() -> bool:
     from app.models import (
         Base,
         McpHandshakeReading,
+        McpRegistryEvent,  # session repair 2026-12-30: the logic reads this table
         McpToolListSnapshot,
         ServerIdentity,
     )
@@ -30,6 +31,7 @@ def run() -> bool:
         tables=[
             McpToolListSnapshot.__table__,
             McpHandshakeReading.__table__,
+            McpRegistryEvent.__table__,
             ServerIdentity.__table__,
         ],
     )
@@ -38,7 +40,6 @@ def run() -> bool:
     session = TestingSession()
     session.add(
         ServerIdentity(
-            id=1,
             server_id="srv1",
             canonical_server_id="srv1",
             identity_class="canonical",
@@ -49,7 +50,6 @@ def run() -> bool:
     )
     session.add(
         ServerIdentity(
-            id=2,
             server_id="srv2",
             canonical_server_id="srv1",
             identity_class="alias",

@@ -82,7 +82,8 @@ def _rule_set(rules: Optional[Mapping[str, Any]], rule_set: Optional[Mapping[str
 
 def _server_candidates(session: Session, requested: Sequence[str], limit: int) -> Tuple[List[str], bool]:
     if requested:
-        return list(requested[:limit], len(requested) > limit)
+        # Session repair 2026-12-30: return the (ids, truncated) pair, not list(a, b).
+        return list(requested[:limit]), len(requested) > limit
 
     registry_ids = session.execute(
         select(McpServerRegistry.server_id)
@@ -160,11 +161,13 @@ def _snapshot_rows(
     session: Session,
     server_dates: Mapping[str, Sequence[str]],
 ) -> List[McpToolListSnapshot]:
-    condition = _date_filter(McpToolListSnapshot, server_dates)
+    # Session repair 2026-12-30: the filter must be built on the aliased model that the
+    # query selects from; built on the base model it produced a cartesian product.
+    ranked_model = aliased(McpToolListSnapshot)
+    condition = _date_filter(ranked_model, server_dates)
     if condition is None:
         return []
 
-    ranked_model = aliased(McpToolListSnapshot)
     rank = func.row_number().over(
         partition_by=(ranked_model.server_id, ranked_model.read_date),
         order_by=ranked_model.tool_name,
@@ -270,6 +273,10 @@ def _names(rows: Iterable[McpToolListSnapshot]) -> set[str]:
 
 
 def _complete_name_set(rows: Sequence[McpToolListSnapshot]) -> bool:
+    # Session repair 2026-12-30: a reading cut by this module's own row cap is not a
+    # complete name set, so it must not produce ADDED or REMOVED findings.
+    if len(rows) >= _MAX_SNAPSHOT_ROWS:
+        return False
     if any(row.source and row.source.startswith("a2ui_") for row in rows):
         return True
     return len(rows) < 300
@@ -520,6 +527,10 @@ def _changes(
     for tool_name in sorted(set(previous_detailed) & set(latest_detailed)):
         old = previous_detailed[tool_name]
         new = latest_detailed[tool_name]
+        # Session repair 2026-12-30: a names-only row carries no details, and its hash
+        # covers the name alone, so it cannot be compared with a detailed row.
+        if not _is_detailed(old) or not _is_detailed(new):
+            continue
         fields = (
             ("description", old.description, new.description),
             ("param_names", old.param_names, new.param_names),

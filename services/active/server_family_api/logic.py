@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import json
 from datetime import date as _date, datetime as _datetime
 from typing import Any
@@ -8,11 +7,11 @@ from typing import Any
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.sql import func as _sql_func
 
-from app.identity import server_identity as _server_identity
 from app.models import (
     McpHandshakeReading as _Handshake,
     McpRegistryEvent as _RegistryEvent,
     McpToolListSnapshot as _Snapshot,
+    ServerIdentity as _ServerIdentity,
 )
 
 __all__ = ["get_server_family"]
@@ -79,7 +78,7 @@ def _aggregate_groups(
         _Snapshot.read_date.label("read_date"),
         kind,
         func.count(_Snapshot.tool_name).label("tool_count"),
-        func.group_concat(_Snapshot.tool_name, _NAME_SEPARATOR).label("tool_names"),
+        func.aggregate_strings(_Snapshot.tool_name, _NAME_SEPARATOR).label("tool_names"),
     ).where(_Snapshot.server_id.in_(server_ids))
 
     if read_date is not None:
@@ -109,7 +108,7 @@ def _target_groups(
         _Snapshot.read_date.label("read_date"),
         kind,
         func.count(_Snapshot.tool_name).label("tool_count"),
-        func.group_concat(_Snapshot.tool_name, _NAME_SEPARATOR).label("tool_names"),
+        func.aggregate_strings(_Snapshot.tool_name, _NAME_SEPARATOR).label("tool_names"),
     ).where(_Snapshot.server_id == server_id)
 
     if read_date is not None:
@@ -172,7 +171,7 @@ def _matching_groups(
             _Snapshot.read_date.label("read_date"),
             kind,
             func.count(_Snapshot.tool_name).label("matched_count"),
-            func.group_concat(
+            func.aggregate_strings(  # session repair 2026-12-30: group_concat is SQLite-only
                 _Snapshot.tool_name,
                 _NAME_SEPARATOR,
             ).label("tool_names"),
@@ -420,24 +419,17 @@ def _json_safe(value: Any) -> tuple[Any, bool]:
 
 
 def _identity_for(session, server_id: str) -> tuple[dict[str, Any], bool]:
-    try:
-        parameters = list(inspect.signature(_server_identity).parameters.values())
-    except (TypeError, ValueError):
-        parameters = []
-
-    names = [parameter.name for parameter in parameters]
-    try:
-        if "session" in names:
-            identity = _server_identity(session, server_id)
-        elif len(names) >= 2 and names[0] == "server_id":
-            identity = _server_identity(server_id, session)
-        else:
-            identity = _server_identity(server_id)
-    except (TypeError, ValueError, KeyError):
-        try:
-            identity = _server_identity(server_id)
-        except Exception:
-            identity = {}
+    # Session repair 2026-12-30: app.identity has no `server_identity`; read the
+    # identity row itself. No row is reported as UNKNOWN, never as a blank.
+    row = session.get(_ServerIdentity, server_id)
+    if row is None:
+        identity = {"status": "UNKNOWN", "reason": "NO_IDENTITY_ROW"}
+    else:
+        identity = {
+            "canonical_server_id": row.canonical_server_id,
+            "identity_class": row.identity_class,
+            "rule": row.rule,
+        }
 
     if not isinstance(identity, dict):
         identity = {"value": identity}

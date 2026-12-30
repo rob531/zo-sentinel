@@ -86,7 +86,7 @@ import textwrap
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Optional
 import rung_quota
@@ -1393,9 +1393,74 @@ def _is_rate_limit(err):
     return "429" in e or "rate" in e or "limit" in e or "quota" in e
 
 
+# ---------------------------------------------------------------------------
+# MiniMax-key model switch (2026-12-30). The flat-plan MINIMAX_API_KEY also
+# serves newer models (MiniMax-M4, DeepSeek-Flash) on the same endpoint. This
+# lets the minimax_direct rungs call one of them WITHOUT renumbering the ladder:
+#   LADDER_MINIMAX_MODEL = "MiniMax-M4"                -> every minimax_direct call
+#   LADDER_MINIMAX_TRIAL = "MiniMax-M4:20,DeepSeek-Flash:20"
+#        -> a fixed share (percent) of DIRECTIVES, chosen by a hash of the
+#           directive id, so one build stays on one model for its whole session
+#           (#73); calls with no directive id stay on the rung's own model.
+# The same two keys may live in a JSON file ({"model": ..., "trial": ...}) at
+# LADDER_MINIMAX_CONFIG (default /home/workspace/zo_mesh/ladder_minimax.json);
+# the file wins over env and is re-read when it changes, so the switch and its
+# undo (delete the file) need no daemon restart. Nothing set -> byte-identical
+# to before. If the substituted model fails (not a rate limit), the rung's own
+# model is called straight after, so the old model stays the fallback.
+_MMX_CFG_CACHE = {"path": None, "mtime": None, "data": {}}
+
+
+def _minimax_switch_cfg() -> dict:
+    path = os.environ.get("LADDER_MINIMAX_CONFIG",
+                          "/home/workspace/zo_mesh/ladder_minimax.json")
+    data = {}
+    try:
+        mtime = os.stat(path).st_mtime
+        if _MMX_CFG_CACHE["path"] == path and _MMX_CFG_CACHE["mtime"] == mtime:
+            data = _MMX_CFG_CACHE["data"]
+        else:
+            with open(path, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            data = loaded if isinstance(loaded, dict) else {}
+            _MMX_CFG_CACHE.update(path=path, mtime=mtime, data=data)
+    except Exception:
+        data = {}   # absent / unreadable file = no file override (fail to baseline)
+    return {
+        "model": str(data.get("model") if "model" in data
+                     else os.environ.get("LADDER_MINIMAX_MODEL", "") or "").strip(),
+        "trial": str(data.get("trial") if "trial" in data
+                     else os.environ.get("LADDER_MINIMAX_TRIAL", "") or "").strip(),
+    }
+
+
+def minimax_model_for(spec, route_key: Optional[str] = None) -> Optional[str]:
+    """Model id to call INSTEAD of spec.model_id on a minimax_direct rung, or None
+    for the rung's own model. Pure apart from reading env / the config file."""
+    if spec.backend != "minimax_direct":
+        return None
+    cfg = _minimax_switch_cfg()
+    if cfg["trial"] and route_key:
+        import hashlib
+        bucket = int(hashlib.sha256(str(route_key).encode("utf-8")).hexdigest()[:8], 16) % 100
+        edge = 0
+        for part in cfg["trial"].split(","):
+            name, _, pct = part.strip().partition(":")
+            try:
+                edge += max(0, int(pct))
+            except ValueError:
+                continue
+            if name.strip() and bucket < edge:
+                return None if name.strip() == spec.model_id else name.strip()
+    if cfg["model"] and cfg["model"] != spec.model_id:
+        return cfg["model"]
+    return None
+
+
 def ask(task_type: str, prompt: str, system: Optional[str] = None,
         max_tokens: int = 4096, temperature: float = 0.5,
-        max_attempts: int = 4, tools: Optional[list] = None) -> EscalationResult:
+        max_attempts: int = 4, tools: Optional[list] = None,
+        route_key: Optional[str] = None) -> EscalationResult:
     start_idx = TASK_START_TIER.get(task_type, TASK_START_TIER["default"])
     if start_idx < 0:
         return EscalationResult("", "", "", 0.0, 0, success=False,
@@ -1441,19 +1506,36 @@ def ask(task_type: str, prompt: str, system: Optional[str] = None,
         if calls_made > 0:
             _backoff(calls_made)  # back off before retrying on a different model
         t0 = time.monotonic()
-        text, error, tool_calls = BACKEND_ADAPTERS[spec.backend](
-            spec, prompt, system, max_tokens, temperature, tools)
+        served = spec.model_id
+        alt = minimax_model_for(spec, route_key)
+        if alt:
+            served = alt
+            text, error, tool_calls = BACKEND_ADAPTERS[spec.backend](
+                replace(spec, model_id=alt), prompt, system, max_tokens,
+                temperature, tools)
+            if not (text or tool_calls) and not _is_rate_limit(error):
+                # substituted model failed -> the rung's own model is the fallback
+                _log_call(spec.backend, alt, task_type, len(prompt), 0,
+                          spec.cost_priority,
+                          int((time.monotonic() - t0) * 1000), False, error)
+                attempts.append((alt, "call_failed", (error or "")[:100]))
+                served = spec.model_id
+                text, error, tool_calls = BACKEND_ADAPTERS[spec.backend](
+                    spec, prompt, system, max_tokens, temperature, tools)
+        else:
+            text, error, tool_calls = BACKEND_ADAPTERS[spec.backend](
+                spec, prompt, system, max_tokens, temperature, tools)
         latency_ms = int((time.monotonic() - t0) * 1000)
         calls_made += 1
         _limiter.record(spec.model_id)
         if text or tool_calls:
             if spec.cost_priority > 0:
                 _budget.record(spec.cost_priority)
-            _log_call(spec.backend, spec.model_id, task_type,
+            _log_call(spec.backend, served, task_type,
                       len(prompt), len(text or ""), spec.cost_priority,
                       latency_ms, True, None)
             return EscalationResult(text=text or "", backend=spec.backend,
-                                    model=spec.model_id, priority=spec.cost_priority,
+                                    model=served, priority=spec.cost_priority,
                                     latency_ms=latency_ms, attempts=attempts,
                                     success=True, tool_calls=tool_calls)
         if _is_rate_limit(error):  # park the rung so we stop hammering it

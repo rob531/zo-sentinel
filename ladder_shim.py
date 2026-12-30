@@ -121,6 +121,7 @@ async def chat_completions(request: ChatCompletionRequest):
             temperature=request.temperature if request.temperature is not None else 0.5,
             max_attempts=FULL_LADDER_ATTEMPTS,
             tools=request.tools,
+            route_key=_directive_id,  # per-directive MiniMax model trial (stable per build)
         )
     except Exception as e:
         raise HTTPException(status_code=500,

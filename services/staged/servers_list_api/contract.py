@@ -35,6 +35,19 @@ class ServersListResponse(BaseModel):
     pages: int
 
 
+_SORT_COLUMNS = {
+    "server_id": "server_id",
+    "name": "name",
+    "registry_source": "registry_source",
+    "trust_score": "trust_score",
+    "verdict": "verdict",
+    "confidence": "confidence",
+    "risk_tier": "risk_tier",
+    "last_scanned": "last_scanned",
+    "scan_count": "scan_count",
+}
+
+
 def list_servers(
     session: Session,
     page: int = 1,
@@ -47,6 +60,10 @@ def list_servers(
     sort_dir: str = "asc"
 ) -> ServersListResponse:
     offset = (page - 1) * page_size
+
+    # ORDER BY identifiers cannot be bound: resolve them through constant allow-lists.
+    order_col = _SORT_COLUMNS.get(sort_by, "name")
+    order_dir = "DESC" if str(sort_dir).lower() == "desc" else "ASC"
 
     name_filter = "AND name ILIKE :name" if name else ""
     source_filter = "AND registry_source = :registry_source" if registry_source else ""
@@ -62,7 +79,7 @@ def list_servers(
         {source_filter}
         {verdict_filter}
         {tier_filter}
-        ORDER BY {sort_by} {sort_dir}
+        ORDER BY {order_col} {order_dir}
         LIMIT :page_size OFFSET :offset
     """)
 

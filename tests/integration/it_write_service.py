@@ -115,9 +115,18 @@ def _startup():
     _refresh_catalog()
 
 
+def _known_table(table: str) -> str:
+    """Return the catalog's own copy of a table name (never the caller's string)."""
+    for t in _tables:
+        if t == table:
+            return t
+    raise ValueError("unknown table")
+
+
 def _next_id(table: str) -> int:
     try:
-        return int(_live_con().execute(f'SELECT COALESCE(MAX(id),0)+1 FROM "{table}"').fetchone()[0])
+        safe = _known_table(table)
+        return int(_live_con().execute(f'SELECT COALESCE(MAX(id),0)+1 FROM "{safe}"').fetchone()[0])
     except Exception:
         return 1
 
@@ -129,6 +138,7 @@ async def write(request: Request):
     rows = body.get("rows") or []
     if table not in _tables:
         return JSONResponse({"ok": False, "error": f"unknown table {table}"}, status_code=400)
+    table = _known_table(table)
     cols = _tcols[table]
     n = 0
     try:

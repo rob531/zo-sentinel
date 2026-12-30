@@ -144,18 +144,44 @@ def norm_endpoint(url: Any) -> Optional[str]:
 
 
 def classify_probe(r: Mapping) -> tuple:
-    """(outcome, pkce_s256) for one sweep record. Pre-registered rule; see module docstring."""
-    if r.get("init_ok") is True:
-        return "open", False
-    if r.get("init_status") in (401, 403):
-        prm, asm = r.get("prm"), r.get("asm")
-        if isinstance(prm, dict) or isinstance(asm, dict):
-            methods = (asm or {}).get("code_challenge_methods_supported") or []
-            # STRONG needs S256 as the ONLY advertised method: with "plain" also offered a client
-            # may fall back to it (Argon review 12-17; 178 hosts list both).
-            ok = isinstance(methods, list) and "S256" in methods and "plain" not in methods
-            return "oauth", ok
+    """(outcome, pkce_s256) for one sweep record. Pre-registered rule; see module docstring.
+
+    Two corrections of 2026-12-30 (docs/prereg/AUTH_OBSERVED_LABELS_20261230.md). Both read fields
+    only a newer sweep writes; a record without them is classified exactly as before.
+      * blocked / www_authenticate: a firewall or CDN block page is not the server asking for a
+        credential. A refusal counts as "static" only when the server itself challenged.
+      * tools_ok / tools_status: answering initialize without sign-in is not the same as being
+        open. When the sweep also asked for the tool list, that answer decides."""
+    prm, asm = r.get("prm"), r.get("asm")
+    has_meta = isinstance(prm, dict) or isinstance(asm, dict)
+
+    def oauth():
+        methods = (asm or {}).get("code_challenge_methods_supported") or []
+        # STRONG needs S256 as the ONLY advertised method: with "plain" also offered a client
+        # may fall back to it (Argon review 12-17; 178 hosts list both).
+        return "oauth", isinstance(methods, list) and "S256" in methods and "plain" not in methods
+
+    def refused(status) -> tuple:
+        if has_meta:
+            return oauth()
+        if r.get("blocked") is True:
+            return "unclear", False
+        if "www_authenticate" in r and status == 403 and not r.get("www_authenticate"):
+            return "unclear", False              # 403 with no challenge: cannot tell a block from a key
         return "static", False
+
+    if r.get("blocked") is True and not has_meta:
+        return "unclear", False
+    if r.get("init_ok") is True:
+        if "tools_ok" not in r and "tools_status" not in r:
+            return "open", False                 # older sweep: initialize was all it asked
+        if r.get("tools_ok") is True:
+            return "open", False
+        if r.get("tools_status") in (401, 403):
+            return refused(r.get("tools_status"))
+        return "unclear", False
+    if r.get("init_status") in (401, 403):
+        return refused(r.get("init_status"))
     return "unclear", False
 
 

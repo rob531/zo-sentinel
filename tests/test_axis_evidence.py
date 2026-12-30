@@ -155,6 +155,26 @@ def test_classify_probe(rec, want):
     assert E.classify_probe(rec) == want
 
 
+@pytest.mark.parametrize("rec,want", [
+    # a block page is not the server asking for a credential
+    ({**STATIC, "init_status": 403, "blocked": True}, ("unclear", False)),
+    ({**STATIC, "init_status": 403, "www_authenticate": None}, ("unclear", False)),
+    ({**STATIC, "init_status": 403, "www_authenticate": "Bearer"}, ("static", False)),
+    ({**STATIC, "init_status": 401, "www_authenticate": None}, ("static", False)),      # 401 is the server's own
+    ({**OAUTH_PKCE, "init_status": 403, "blocked": True}, ("oauth", True)),            # published metadata still counts
+    ({**OPEN, "blocked": True}, ("unclear", False)),
+    # answering initialize is not being open: the tool list decides when it was asked
+    ({**OPEN, "tools_ok": True, "tools_status": 200}, ("open", False)),
+    ({**OPEN, "tools_ok": False, "tools_status": 401}, ("static", False)),
+    ({**OPEN, "tools_ok": False, "tools_status": 401, "asm": {"code_challenge_methods_supported": ["S256"]}}, ("oauth", True)),
+    ({**OPEN, "tools_ok": False, "tools_status": 403, "www_authenticate": None}, ("unclear", False)),
+    ({**OPEN, "tools_ok": False, "tools_status": 500}, ("unclear", False)),
+    ({**OPEN, "tools_ok": False, "tools_status": None}, ("unclear", False)),
+])
+def test_classify_probe_block_pages_and_tool_lists(rec, want):
+    assert E.classify_probe(rec) == want
+
+
 @pytest.mark.parametrize("obs,label", [
     (("open", False), "WEAK"), (("static", False), "WEAK"), (("oauth", True), "STRONG"),
     (("oauth", False), "MODERATE"),

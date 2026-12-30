@@ -424,6 +424,39 @@ def page_decision(summary, mode, sync_last=None, now=None, cadence_hours=1.0, mi
                    f"(last {sync_last.get('at')} rc=0) heals it next tick")
 
 
+def lag_verdict(verdict, rc, mode, paged, sample_ok=False):
+    """PURE (self-tested). The tower task's exit code for a DRIFT it chose not to page.
+
+    Only with --page-on stranded, and only when page_decision has PROVEN the drift transient-only
+    (every drifted row scored after the hourly cure's last run, stranded 0, live and planner
+    mismatch 0, cure last run rc 0 and on time) does DRIFT/2 become LAG/0: lag the next hourly tick
+    heals, which no one should act on (r12-05: rc2 every day at 11:50Z because ScoreService
+    commits ~1,500 rows between the 11:17Z and 12:17Z cures; 12-28 1486 rows, 12-29 1550, both
+    stranded 0, both healed by the next cure). Every other branch is unchanged: mode 'any',
+    a paged drift (stranded, predates cure, cure dead/stale/unknown, mismatch, no basis),
+    UNKNOWN and OK keep their verdict and rc. paged must be exactly False and sample_ok exactly
+    True: main() passes the same live-sample floor that reads UNKNOWN (too small) (fail-safe)."""
+    if (rc == 2 and verdict == "DRIFT" and mode == "stranded" and paged is False
+            and sample_ok is True):
+        return "LAG", 0
+    return verdict, rc
+
+
+def _self_test_lag() -> None:
+    """NEGATIVE CONTROL for lag_verdict: only the unpaged stranded-mode DRIFT flips."""
+    assert lag_verdict("DRIFT", 2, "stranded", False) == ("DRIFT", 2)        # sample_ok defaults False
+    assert lag_verdict("DRIFT", 2, "stranded", False, 1) == ("DRIFT", 2)     # truthy is not True
+    assert lag_verdict("DRIFT", 2, "stranded", False, True) == ("LAG", 0)
+    assert lag_verdict("DRIFT", 2, "stranded", True, True) == ("DRIFT", 2)        # paged -> stays red
+    assert lag_verdict("DRIFT", 2, "any", False, True) == ("DRIFT", 2)            # default mode unchanged
+    assert lag_verdict("DRIFT", 2, "stranded", None, True) == ("DRIFT", 2)        # not a proven False
+    assert lag_verdict("DRIFT", 2, "stranded", 0, True) == ("DRIFT", 2)           # falsy is not False
+    assert lag_verdict("UNKNOWN (measurement failed)", 3, "stranded", False, True) == \
+        ("UNKNOWN (measurement failed)", 3)
+    assert lag_verdict("OK", 0, "stranded", False, True) == ("OK", 0)
+    assert lag_verdict("DRIFT", 3, "stranded", False, True) == ("DRIFT", 3)       # rc must be exactly 2
+
+
 def _self_test_page() -> None:
     """NEGATIVE CONTROL for page_decision: each fail-safe branch must PAGE, and only the one
     fully-proven transient case may stay silent."""
@@ -493,9 +526,11 @@ def _self_test() -> int:
     assert tr5 == 0 and st5 == ["2.5h"], "a 2.5h-old row is NOT guaranteed reachable by a 3h/1h sync"
     assert transient_cutoff(now, 1.0, 2.0) == now                       # cadence >= window: clamp
     _self_test_page()
+    _self_test_lag()
     print("self-test OK: fresh->transient, old/none->stranded, cutoff-shift flips 'old', "
           "aware->UTC, window-minus-cadence margin (control); page-on=stranded pages on every "
-          "fail-safe branch and is silent only for proven transient + live cure")
+          "fail-safe branch and is silent only for proven transient + live cure; only that unpaged "
+          "case reads LAG rc0")
     return 0
 
 
@@ -527,7 +562,8 @@ def main(argv=None) -> int:
     ap.add_argument("--page-on", choices=("any", "stranded"), default="any",
                     help="with --alert: 'any' (default, unchanged) pages on every DRIFT; 'stranded' "
                          "pages only when stranded>0, a live mismatch, no age_split basis, or the "
-                         "hourly cure is not proven alive via --sync-runs. Verdict/rc unchanged.")
+                         "hourly cure is not proven alive via --sync-runs. An unpaged (proven "
+                         "transient-only) DRIFT then reads verdict LAG, rc 0 (r12-68).")
     ap.add_argument("--sync-runs", default=None,
                     help="the hourly sync's runs.jsonl (#17356); --page-on stranded reads its last "
                          "row to prove the cure is alive (missing/unreadable => page)")
@@ -596,6 +632,9 @@ def main(argv=None) -> int:
     if rc == 2 and a.alert:
         page, why = page_decision(summary, a.page_on, sync_last, cadence_hours=a.sync_cadence_hours)
         summary["page"] = {"mode": a.page_on, "paged": page, "reason": why}
+        ls = summary.get("live_sample") or {}
+        sample_ok = (ls.get("checked", 0) - ls.get("pool_checked", 0)) >= max(10, a.sample // 3)
+        summary["verdict"], rc = lag_verdict(summary["verdict"], rc, a.page_on, page, sample_ok)
     if a.status_out:
         Path(a.status_out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.status_out).write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")

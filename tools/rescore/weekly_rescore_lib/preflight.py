@@ -197,6 +197,48 @@ SELECT server_id, scored_at FROM mcp_llm_axis_scores
 WHERE model_version='{MODEL_VERSION}' AND axis_name='overall_risk'
 """
 
+# NEWER-VERSION SKIP GUARD (2026-12-30, rating judge ruling on zo-fleet-tools PR 1560).
+# The site serves, per listing, the allowlisted model version with the newest scored_at. This job
+# stamps every row it imports with the import time, so scoring a listing that already holds a
+# score of a NEWER model moved its shown rating BACK to this job's older model, with no label
+# changed: 7,050 listings on 2026-12-29 (both halves did it: the refresh slice, and the "new" half,
+# where "no score under this version" was read as "never scored" for listings holding v3.4 / v5).
+# The guard drops those listings from the cohort. Versions are ranked newest first; a version
+# missing from the list guards nothing. Off switch: RESCORE_SKIP_NEWER=0. A failed read ABORTS the
+# export (a listing wrongly scored changes a shown rating; a week without a run does not).
+VERSIONS_NEWEST_FIRST = ("v6c_x402_hybrid", "v5_lifecycle_20261024", "v3.4_4971edc314ed", "v3.0_40974559")
+SQL_HOLDS_VERSION = """
+SELECT server_id FROM mcp_llm_axis_scores
+WHERE model_version = %s AND axis_name = 'overall_risk'
+"""
+
+
+def newer_versions(model_version: str = MODEL_VERSION, order=VERSIONS_NEWEST_FIRST) -> list:
+    """The versions that outrank model_version; [] when it is the newest or not in the order."""
+    return list(order[:order.index(model_version)]) if model_version in order else []
+
+
+def skip_newer_on() -> bool:
+    return os.environ.get("RESCORE_SKIP_NEWER", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def holders_of_newer(conn, model_version: str = MODEL_VERSION) -> set:
+    """server_ids that hold an overall_risk score of a version newer than model_version."""
+    out: set = set()
+    for v in newer_versions(model_version):
+        cur = conn.cursor()
+        cur.execute(SQL_HOLDS_VERSION, (v,))
+        out.update(r[0] for r in cur.fetchall())
+        cur.close()
+    return out
+
+
+def drop_newer_holders(rows, holders: set) -> tuple:
+    """(kept_rows, n_dropped): rows whose server_id (r[0]) is not in holders."""
+    kept = [r for r in rows if r[0] not in holders]
+    return kept, len(rows) - len(kept)
+
+
 # Per-cohort trust audit (FU-093 / FU-108, added 2026-07-26). ONE aggregate
 # over the whole moat -- the Fly box is 1-vCPU burstable, so this is
 # deliberately a single GROUP BY returning a few hundred rows, never a query

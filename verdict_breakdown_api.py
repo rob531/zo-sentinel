@@ -251,12 +251,17 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
     )
     if allowlist is not None:
         q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
-    row = db.execute(
+    # FIXED VERSION ORDER (serving_version_order.py, default OFF): when the operator has set an
+    # order, the best-ranked version this listing holds is served, so a fresh timestamp on an
+    # older model's rows can no longer move the shown rating (2026-12-29, 7,050 listings).
+    # OFF -> no extra ordering term and this read is unchanged.
+    from serving_version_order import rank_expr, serving_version_order
+    rank = rank_expr(McpLlmAxisScore.model_version, serving_version_order())
+    order_by = ([rank.asc()] if rank is not None else []) + [
         # Tie-break on model_version so the served pick is deterministic and identical to the
         # registry planner's (tools/rescore/apply_risk_tier_backfill._SELECT). Argon cond. 2.
-        q.order_by(McpLlmAxisScore.scored_at.desc().nulls_last(),
-                   McpLlmAxisScore.model_version.desc()).limit(1)
-    ).first()
+        McpLlmAxisScore.scored_at.desc().nulls_last(), McpLlmAxisScore.model_version.desc()]
+    row = db.execute(q.order_by(*order_by).limit(1)).first()
     return row[0] if row else None
 
 

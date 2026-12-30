@@ -57,6 +57,20 @@ def ph_export(run: Run, args) -> None:
             refresh_rows.append(r)
         elif r[2]:                             # scorable (verdict unreviewed/unknown)
             new_rows.append(r)
+    # Newer-version skip guard (preflight.py): a listing that holds a newer model's score is not
+    # scored under this one, in either half, so this job cannot move a shown rating back.
+    if skip_newer_on():
+        holders = holders_of_newer(conn)       # raises on a failed read: the export aborts
+        new_rows, n_new_skip = drop_newer_holders(new_rows, holders)
+        refresh_rows, n_ref_skip = drop_newer_holders(refresh_rows, holders)
+        run.state["skipped_newer_version"] = {"new": n_new_skip, "refresh": n_ref_skip,
+                                              "newer_versions": newer_versions()}
+        log(f"export: newer-version guard -- skipped {n_new_skip} new + {n_ref_skip} refresh listings "
+            f"that hold a score of {newer_versions() or 'no newer version'}; "
+            f"left new={len(new_rows)} refresh={len(refresh_rows)}")
+    else:
+        run.state["skipped_newer_version"] = "OFF (RESCORE_SKIP_NEWER=0)"
+        log("export: newer-version guard OFF (RESCORE_SKIP_NEWER=0)")
     # FU-093 trust priority (2026-07-26). A garbage score is WORSE than no
     # score: it is served to customers as though it were real. Plain
     # oldest-first is a trap here -- the three random-head waves carry the

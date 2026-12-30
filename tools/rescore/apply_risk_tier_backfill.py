@@ -201,6 +201,34 @@ def _allowlist() -> Optional[list]:
 UNRATED_FILE = Path(__file__).resolve().parent / "unrated_display.txt"
 
 
+ORDER_FILE = Path(__file__).resolve().parent / "serving_version_order.txt"
+
+
+def _version_order() -> Optional[list]:
+    """The fixed version order the planner follows, best first, or None (OFF = newest scored_at).
+
+    Env SERVING_MODEL_VERSION_ORDER when set (same parser as the Fly app), else
+    tools/rescore/serving_version_order.txt (one version per line, # comments). The Fly app never
+    reads that file. Keep the two in step, as with serving_allowlist.txt: the planner must pick
+    what the site picks."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from serving_version_order import parse_order, serving_version_order
+    env = serving_version_order()
+    if env:
+        return env
+    try:
+        lines = [ln.split("#", 1)[0] for ln in ORDER_FILE.read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        return None
+    return parse_order(" ".join(lines))
+
+
+def _rank_sql() -> tuple:
+    from serving_version_order import rank_sql
+    order = _version_order()
+    return rank_sql("s.model_version", order)
+
+
 def unrated_on(path: Path = UNRATED_FILE) -> bool:
     """Whether the live site shows "Unrated". The env var when set (same name as on Fly), else the
     checked-in file, like _allowlist(): the scheduled tasks' environment cannot be edited easily.
@@ -355,7 +383,7 @@ lm AS (
   SELECT DISTINCT ON (s.server_id) s.server_id, s.model_version
   FROM mcp_llm_axis_scores s JOIN reg USING (server_id)
   {mv_filter}
-  ORDER BY s.server_id, s.scored_at DESC NULLS LAST, s.model_version DESC)
+  ORDER BY s.server_id, {rank}s.scored_at DESC NULLS LAST, s.model_version DESC)
 SELECT reg.server_id, reg.name, reg.description, reg.url, reg.risk_tier, lm.model_version,
        o.label, m.label
 FROM reg
@@ -427,6 +455,10 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
 def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     allow = _allowlist()
     mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
+    # Fixed version order (serving_version_order.py; OFF = "" and no params = the old pick). Its
+    # placeholders sit in the ORDER BY, after the allowlist's, so its params go last.
+    rank, rank_params = _rank_sql()
+    mv_params = mv_params + rank_params
     if since_hours is not None:
         since = _dt.datetime.utcnow() - _dt.timedelta(hours=since_hours)
         cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s", (since,))
@@ -436,7 +468,7 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             ids |= _new_evidence_ids(cur, since)
         ids = sorted(ids)
         for i in range(0, len(ids), 5000):
-            cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter),
+            cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter, rank=rank),
                         [ids[i:i + 5000]] + mv_params)
             yield cur.fetchall()
         return
@@ -449,7 +481,7 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             conds.append("server_id >= %s"); params.append(lo)
         if hi is not None:
             conds.append("server_id < %s"); params.append(hi)
-        cur.execute(_SELECT.format(where=" AND ".join(conds) or "TRUE", mv_filter=mv_filter),
+        cur.execute(_SELECT.format(where=" AND ".join(conds) or "TRUE", mv_filter=mv_filter, rank=rank),
                     params + mv_params)
         yield cur.fetchall()
 
@@ -476,7 +508,8 @@ def _run(a, conn) -> dict:
     if not a.apply:
         conn.rollback()
     report = {"mode": "apply" if a.apply else "dry-run", "since_hours": a.since_hours,
-              "allowlist": _allowlist(), "ignored_model_version_arg": a.model_version,
+              "allowlist": _allowlist(), "version_order": _version_order(),
+              "ignored_model_version_arg": a.model_version,
               "rows_seen": stats["changed"] + stats["unchanged"] + stats["held_back_untouched"],
               "changed": stats["changed"], "unchanged": stats["unchanged"],
               "held_back_untouched": stats["held_back_untouched"],

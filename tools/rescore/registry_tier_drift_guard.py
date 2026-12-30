@@ -443,26 +443,24 @@ def lag_verdict(verdict, rc, mode, paged, sample_ok=False):
     return verdict, rc
 
 
-def _int(x):
-    return x if isinstance(x, int) and not isinstance(x, bool) else None
-
-
 def lag_sample_ok(ls, sample_n, pool_n):
     """PURE (self-tested). Is the live sample strong enough to certify LAG? Stricter than
     page_decision's min_live, because LAG turns the task green (Argon R1 QA-20261230T063019Z-22560):
       * every count is an int; no pool_error (pool empty / read failed / every lookup failed);
-      * with pool_n > 0, at least one pool row really compared (the r11-322 stratum is not blind);
+      * with pool_n > 0, at least half the asked pool rows really compared (the r11-322 stratum
+        is neither blind nor collapsed);
       * uniform rows actually compared (checked - pool_checked - hidden_skipped) >= max(10, n//3),
         the floor main() already uses for UNKNOWN (too small), net of hidden rows;
       * uniform lookup errors <= n//10 and pool errors <= pool_n//4 (a degraded /mcp is not lag).
     Anything missing or malformed -> False (stay DRIFT/2)."""
     if not isinstance(ls, dict) or ls.get("pool_error"):
         return False
-    c, pc, hid, err, perr = (_int(ls.get(k)) for k in
+    c, pc, hid, err, perr = (_n(ls.get(k)) for k in
                              ("checked", "pool_checked", "hidden_skipped", "errors", "pool_errors"))
-    if None in (c, pc, hid, err, perr) or not isinstance(sample_n, int) or not isinstance(pool_n, int):
+    sample_n, pool_n = _n(sample_n), _n(pool_n)
+    if None in (c, pc, hid, err, perr, sample_n, pool_n):     # non-negative ints only, no bools
         return False
-    if pool_n > 0 and pc <= 0:
+    if pool_n > 0 and pc < max(1, pool_n // 2):
         return False
     if c - pc - hid < max(10, sample_n // 3):
         return False
@@ -492,6 +490,9 @@ def _self_test_lag() -> None:
         assert lag_sample_ok(bad, 200, 20) is False, (k, v)
     assert lag_sample_ok({k: v for k, v in real.items() if k != "hidden_skipped"}, 200, 20) is False
     assert lag_sample_ok(None, 200, 20) is False
+    assert lag_sample_ok(dict(real, hidden_skipped=-500, errors=-1, pool_errors=-1), 200, 20) is False
+    assert lag_sample_ok(dict(real, pool_checked=9), 200, 20) is False             # pool collapsed
+    assert lag_sample_ok(dict(real, checked=20, pool_checked=0, hidden_skipped=0), True, False) is False
     assert lag_sample_ok(dict(real, pool_checked=0, checked=200), 200, 0) is True   # no pool asked
 
 

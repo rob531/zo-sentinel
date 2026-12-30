@@ -37,12 +37,12 @@ for rung in EXTRA_RUNGS:
 # not pass max_attempts explicitly. Preserves original ask via closure.
 _orig_ask = escalation.ask
 def _patched_ask(task_type, prompt, system=None, max_tokens=4096,
-                 temperature=0.5, max_attempts=None, tools=None):
+                 temperature=0.5, max_attempts=None, tools=None, route_key=None):
     if max_attempts is None:
         max_attempts = TASK_MAX_ATTEMPTS.get(task_type, 4)
     return _orig_ask(task_type, prompt, system=system, max_tokens=max_tokens,
                      temperature=temperature, max_attempts=max_attempts,
-                     tools=tools)
+                     tools=tools, route_key=route_key)
 escalation.ask = _patched_ask
 
 if __name__ == "__main__":

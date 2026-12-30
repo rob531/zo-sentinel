@@ -10,6 +10,8 @@ import sys
 import time
 import hashlib
 import logging
+import logging.handlers
+import threading
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -48,16 +50,56 @@ VERDICT_THRESHOLDS = [
 ]
 
 # Logging setup
+# The daemon's stdout/stderr are redirected by its launcher (stdout to a file
+# nothing writes to, stderr to /dev/null), so this file is the ONLY record.
+# Two consequences handled here:
+#   1. Size-based rotation: the file grew to 241 MB unrotated (2026-12-30).
+#   2. Uncaught exceptions are routed into the log (see _log_uncaught below),
+#      because a bare traceback on stderr is lost.
+LOG_FILE = f'{LOG_DIR}/trust_synthesiser.log'
+LOG_MAX_BYTES = 50 * 1024 * 1024  # 50 MB per file
+LOG_BACKUP_COUNT = 5              # trust_synthesiser.log.1 .. .5
+
+
+def _build_log_handlers(log_file: str = None) -> list:
+    """File handler with size-based rotation, plus stderr."""
+    return [
+        logging.handlers.RotatingFileHandler(
+            log_file or LOG_FILE,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding='utf-8',
+        ),
+        logging.StreamHandler(),
+    ]
+
+
 os.makedirs(LOG_DIR, exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(f'{LOG_DIR}/trust_synthesiser.log'),
-        logging.StreamHandler()
-    ]
+    handlers=_build_log_handlers(),
 )
 logger = logging.getLogger(__name__)
+
+
+def _log_uncaught(exc_type, exc_value, exc_tb) -> None:
+    """Write an uncaught exception's traceback to the log before the process dies."""
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+        return
+    logger.critical("Uncaught exception -- daemon exiting",
+                    exc_info=(exc_type, exc_value, exc_tb))
+
+
+def _log_uncaught_thread(args) -> None:
+    logger.critical("Uncaught exception in thread %s",
+                    getattr(args.thread, 'name', '?'),
+                    exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+
+sys.excepthook = _log_uncaught
+threading.excepthook = _log_uncaught_thread
 
 
 def check_single_instance():

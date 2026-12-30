@@ -376,7 +376,8 @@ def page_decision(summary, mode, sync_last=None, now=None, cadence_hours=1.0, mi
         cadences and not in the future (> 5 min ahead).
     Anything else, including an unknown mode, PAGES. Transient-only drift with a live cure is lag
     the next hourly tick heals: 6 such pages in 9 days (#17086..#17220, #17739), each cured
-    with no human act. Verdict and rc are DRIFT/2 in both modes; only the page is gated.
+    with no human act. This only gates the page; lag_verdict() may then read an unpaged DRIFT
+    as LAG/0 when lag_sample_ok() also holds (r12-68). Mode 'any' stays DRIFT/2.
     Residual (documented, not covered): a cure whose WRITE path broke but still exits rc 0 with
     rows_seen 0 -- those rows strand within 2h and the next daily guard pages them as stranded.
     Returns (page: bool, reason: str)."""
@@ -442,6 +443,32 @@ def lag_verdict(verdict, rc, mode, paged, sample_ok=False):
     return verdict, rc
 
 
+def _int(x):
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
+
+
+def lag_sample_ok(ls, sample_n, pool_n):
+    """PURE (self-tested). Is the live sample strong enough to certify LAG? Stricter than
+    page_decision's min_live, because LAG turns the task green (Argon R1 QA-20261230T063019Z-22560):
+      * every count is an int; no pool_error (pool empty / read failed / every lookup failed);
+      * with pool_n > 0, at least one pool row really compared (the r11-322 stratum is not blind);
+      * uniform rows actually compared (checked - pool_checked - hidden_skipped) >= max(10, n//3),
+        the floor main() already uses for UNKNOWN (too small), net of hidden rows;
+      * uniform lookup errors <= n//10 and pool errors <= pool_n//4 (a degraded /mcp is not lag).
+    Anything missing or malformed -> False (stay DRIFT/2)."""
+    if not isinstance(ls, dict) or ls.get("pool_error"):
+        return False
+    c, pc, hid, err, perr = (_int(ls.get(k)) for k in
+                             ("checked", "pool_checked", "hidden_skipped", "errors", "pool_errors"))
+    if None in (c, pc, hid, err, perr) or not isinstance(sample_n, int) or not isinstance(pool_n, int):
+        return False
+    if pool_n > 0 and pc <= 0:
+        return False
+    if c - pc - hid < max(10, sample_n // 3):
+        return False
+    return err <= sample_n // 10 and perr <= pool_n // 4
+
+
 def _self_test_lag() -> None:
     """NEGATIVE CONTROL for lag_verdict: only the unpaged stranded-mode DRIFT flips."""
     assert lag_verdict("DRIFT", 2, "stranded", False) == ("DRIFT", 2)        # sample_ok defaults False
@@ -455,6 +482,17 @@ def _self_test_lag() -> None:
         ("UNKNOWN (measurement failed)", 3)
     assert lag_verdict("OK", 0, "stranded", False, True) == ("OK", 0)
     assert lag_verdict("DRIFT", 3, "stranded", False, True) == ("DRIFT", 3)       # rc must be exactly 2
+    real = {"checked": 220, "errors": 0, "pool_checked": 20, "pool_errors": 0,
+            "hidden_skipped": 6, "mismatch": 0, "planner_vs_live_mismatch": 0}       # 12-29T11:50Z
+    assert lag_sample_ok(real, 200, 20) is True
+    for k, v in [("pool_error", "every pool lookup failed"), ("pool_checked", 0),
+                 ("hidden_skipped", 150), ("checked", 85), ("errors", 21), ("pool_errors", 6),
+                 ("errors", None), ("hidden_skipped", True), ("checked", "220")]:
+        bad = dict(real); bad[k] = v
+        assert lag_sample_ok(bad, 200, 20) is False, (k, v)
+    assert lag_sample_ok({k: v for k, v in real.items() if k != "hidden_skipped"}, 200, 20) is False
+    assert lag_sample_ok(None, 200, 20) is False
+    assert lag_sample_ok(dict(real, pool_checked=0, checked=200), 200, 0) is True   # no pool asked
 
 
 def _self_test_page() -> None:
@@ -632,8 +670,7 @@ def main(argv=None) -> int:
     if rc == 2 and a.alert:
         page, why = page_decision(summary, a.page_on, sync_last, cadence_hours=a.sync_cadence_hours)
         summary["page"] = {"mode": a.page_on, "paged": page, "reason": why}
-        ls = summary.get("live_sample") or {}
-        sample_ok = (ls.get("checked", 0) - ls.get("pool_checked", 0)) >= max(10, a.sample // 3)
+        sample_ok = lag_sample_ok(summary.get("live_sample"), a.sample, a.pool_sample)
         summary["verdict"], rc = lag_verdict(summary["verdict"], rc, a.page_on, page, sample_ok)
     if a.status_out:
         Path(a.status_out).parent.mkdir(parents=True, exist_ok=True)

@@ -173,8 +173,11 @@ def test_the_sync_keeps_a_listing_the_judge_ruled_on(db, monkeypatch):
     pick = next(r for r in rows if r[0] in held and _repo_key(r[3]))
     monkeypatch.setitem(DRC.DECIDED_TIERS, _repo_key(pick[3]), {"decision_id": "RC-TEST", "server_id": pick[0],
                                                                "tier": "HIGH", "old_tier": "MEDIUM"})
+    other = next(s for s in sorted(held) if s != pick[0])
+    monkeypatch.setitem(R.HELD_AT_RATING, other, "test")
     kept = {}
     again = B.withheld(Cur(db), rows, None, kept)
+    assert other not in again and "listing" in kept[other]
     assert pick[0] not in again and len(again) < len(held)
     assert all(set(why) <= {"advisory", "listing", "threat"} for why in kept.values())
 

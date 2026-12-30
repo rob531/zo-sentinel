@@ -39,12 +39,12 @@ import served_tier as ST  # noqa: E402
 import decided_rating_changes as DRC  # noqa: E402
 from trust_gating_override import _repo_key, is_masquerade, reported, trust_gate  # noqa: E402
 
-RULE_ID = "unrated-0.60-low-medium-2"
+RULE_ID = "unrated-0.60-low-medium-3"
 RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
         "(open, refuses strangers, code or package only, not reached) could be checked. A listing named in a "
         "report, version floor or judge decision, flagged as a possible impersonation, or with an advisory or "
         "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld, also when a publisher cap shows it as "
-        "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating.")
+        "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating, and so does a listing the judge holds by id.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}
@@ -204,7 +204,7 @@ def main(argv=None) -> int:
         m_name, m_url, m_desc, m_source, m_meta = reg.get(main_id) or (name, url, description, source, meta)
         was, now = shown(old, canon, sid), shown(new, canon, sid)
         prot = listing_flags(url, name, description) | flags.get(main_id, set())
-        if {sid, main_id} & decided:
+        if {sid, main_id} & decided or R.held_at_rating([sid, main_id]):
             prot.add("judge_decision")
         prot = sorted(prot)
         warnings += was not in R.WITHHOLDABLE or R.is_warning((labels.get(main_id) or {}).get("overall_risk"))

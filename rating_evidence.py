@@ -148,6 +148,18 @@ _SELF_DECLARED = re.compile(
     r"proof[\s_-]+of[\s_-]+concept[\s_-]+(?:attack|exploit|malware))\b", re.I)
 
 
+# Listings the rating judge holds at their rating: its readers confirmed that "Unrated" would be
+# wrong for them and no wording rule catches them. server_id -> why. Checked on every listing of
+# the server. Remove an entry only on the judge's say.
+HELD_AT_RATING = {
+    "4b35cc1c10b0b48d": "judge hold 2026-12-30: ships a deliberately malicious demo server",
+}
+
+
+def held_at_rating(server_ids: Iterable[str]) -> bool:
+    return any(s in HELD_AT_RATING for s in server_ids)
+
+
 def self_declared_risk(name: Optional[str], description: Optional[str] = None) -> bool:
     return bool(_SELF_DECLARED.search(f"{name or ''}\n{description or ''}"))
 

@@ -68,6 +68,8 @@ def known_record(db, server_id: str, url=None, name=None, description=None) -> b
     from .identity import identity_ids
     from .models import McpServerRegistry as Reg, ThreatIntelRef, VulnLink
     ids = identity_ids(db, server_id)
+    if R.held_at_rating([server_id, *ids]):
+        return True
     try:
         with db.begin_nested():
             if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:

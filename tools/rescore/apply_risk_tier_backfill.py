@@ -292,7 +292,7 @@ def on_file(cur, ids) -> dict:
     cur.execute(_LISTINGS_SQL, (ids,))
     hosts = {}
     for sid, _member, url, name, description in cur.fetchall():
-        if RV.never_withheld(url, name, description):
+        if RV.never_withheld(url, name, description) or R.held_at_rating([sid, _member]):
             why.setdefault(sid, set()).add("listing")
         if RV.threat_host(url):
             hosts.setdefault(RV.threat_host(url), set()).add(sid)

@@ -464,7 +464,10 @@ def report_note(view: dict) -> str:
                 f"public file on {day.day} {day:%B %Y} and agreed that {r['finding']}. Critical means the "
                 f"file as written hides what it does or points to, or fetches, runs or collects something "
                 f"the listing leaves out. This rating applies to that version until re-checked after a file "
-                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone.")
+                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone."
+                # Rating judge's ruling of 2026-12-30, word for word; the date is the pinned read's.
+                + (f" The repository is no longer public. This rating rests on the code as we read it "
+                   f"on {day.day} {day:%B %Y}." if r.get("not_public") else ""))
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
                 f"{r['finding']}. This rating comes from that review. Our model's own "
@@ -638,12 +641,14 @@ def render_page(view: dict) -> str:
         if ev:
             tier_html += f'<p class="note">{_esc(CERTAINTY_NOTE)}</p>'
         if view.get("report"):
-            tier_html += (f'<p class="note">{_esc(report_note(view))} <a href="{_esc(view["report"]["url"])}" '
-                          f'rel="nofollow noopener">'
-                          + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
-                             f'Read the {_esc(view["report"]["source"])} '
-                             f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
-                          + '</a>.'
+            tier_html += (f'<p class="note">{_esc(report_note(view))}'
+                          # No link where the repository is no longer public: the file does not open.
+                          + ('' if view["report"].get("not_public") else
+                             f' <a href="{_esc(view["report"]["url"])}" rel="nofollow noopener">'
+                             + ("See the file" if view["report"].get("kind") in ("own_review", "decided_tier") else
+                                f'Read the {_esc(view["report"]["source"])} '
+                                f'{"record" if view["report"].get("kind") == "version_floor" else "report"}')
+                             + '</a>.')
                           + (f' <a href="/dispute?server_id={_esc(view["server_id"])}" rel="nofollow">'
                              'Contest this or report a change</a>.'
                              if (view["report"].get("kind") == "decided_tier" or view["report"].get("decision_id"))

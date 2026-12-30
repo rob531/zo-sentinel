@@ -257,3 +257,7 @@ Routes: POST /webhook (github_pr_checker_wiring.py :8785, github_pr_checker_wiri
 ## 2026-12-29T23:10Z
 Unrated (still off): the page's basis lines now agree with the evidence count for listings that have only a name (live as soon as it ships, LABEL_BASIS is on); a High shown as Medium by the publisher cap is never withheld; a listing that calls itself deliberately vulnerable keeps its rating.
 Routes: /s/{id}, /mcp (basis line wording for name-only listings)
+
+## 2026-12-30T04:40:00Z
+Own-review pages for two repositories that are no longer public (rating judge's ruling of 2026-12-30) gain one fixed line: "The repository is no longer public. This rating rests on the code as we read it on <date>." Hand-kept list decided_rating_changes.NOT_PUBLIC; no rating moves, no switch.
+Routes: /s/{id}

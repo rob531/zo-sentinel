@@ -88,39 +88,15 @@ def test_mcp_garbage_content_length_is_refused():
 
 
 # --- /auth/* --------------------------------------------------------------------
+# The password and OAuth-stub routes are retired (tests/app/test_legacy_auth_retired.py).
+# A large body to one of those paths is still refused unparsed, by the default cap.
 
-@pytest.mark.parametrize("path", ["/auth/register", "/auth/login", "/auth/refresh"])
-def test_auth_small_body_reaches_validation(path):
-    r = c.post(path, content=_auth_body(100), headers=JSON)
-    assert r.status_code == 422  # parsed and validated by the route
+@pytest.mark.parametrize("path", ["/auth/register", "/auth/login", "/auth/refresh",
+                                  "/auth/oauth/github/callback"])
+def test_retired_auth_paths_refuse_a_large_body(path):
+    r = c.post(path, content=_auth_body(8 * 1024 * 1024), headers=JSON)
+    assert r.status_code in (404, 405, 413)
 
-
-@pytest.mark.parametrize("path", ["/auth/register", "/auth/login", "/auth/refresh"])
-def test_auth_body_at_cap_reaches_validation(path):
-    r = c.post(path, content=_auth_body(_CAPS[path]), headers=JSON)
-    assert r.status_code == 422
-
-
-@pytest.mark.parametrize("path", ["/auth/register", "/auth/login", "/auth/refresh"])
-def test_auth_body_over_cap_is_refused_unparsed(path):
-    r = c.post(path, content=_auth_body(_CAPS[path] + 1), headers=JSON)
-    assert r.status_code == 413
-
-
-@pytest.mark.parametrize("path", ["/auth/register", "/auth/login", "/auth/refresh"])
-def test_auth_chunked_over_cap_is_refused(path):
-    r = c.post(path, content=_chunks(_auth_body(4 * _CAPS[path])), headers=JSON)
-    assert r.status_code == 413
-
-
-def test_oauth_callback_over_cap_is_refused():
-    r = c.post("/auth/oauth/github/callback", content=_auth_body(_OAUTH_CAP + 1), headers=JSON)
-    assert r.status_code == 413
-
-
-def test_oauth_callback_small_body_reaches_validation():
-    r = c.post("/auth/oauth/github/callback", content=_auth_body(100), headers=JSON)
-    assert r.status_code == 422
 
 
 def test_declared_length_over_cap_is_refused_before_reading():

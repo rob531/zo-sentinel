@@ -308,3 +308,7 @@ Routes: /auth/register, /auth/oauth/{provider}/callback
 ## 2026-12-31T20:40:00Z
 Verdict router is read-only: the unused update route is removed (no caller in pages, services or tools; rating changes go through the decided-changes path). Added app.rbac.require_current_role (role and organisation as stored now) for admin routes. Tests in tests/test_server_verdict_read_only.py.
 Routes: PUT /servers/{id}/verdict (removed)
+
+## 2026-12-31T21:10:00Z
+Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
+Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)

@@ -284,3 +284,6 @@ tools/evidence/advisory_reader.py: report-only daily reader of the public OSV ex
 ## 2026-12-31T15:20:00Z
 Versions data: added @lemili9804/mcp-weather-server and n8n, proposed by the advisory reader's first run over the whole register. 33 packages. No listing rating changes.
 Routes: /s/{id}, /versions/{id}
+
+## 2026-12-31T15:29:05.079542Z
+Advisory reader: an id asked for by id that sits in a package export but names no register package is now listed (report key asked_ids_in_a_package_export_naming_no_register_package, and a section in the judge's note). Before, such an id was in no list at all. Report-only as before.

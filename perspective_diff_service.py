@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import Perspective, PerspectiveEvent, PerspectiveSnapshot
 from facet_enum_service import latest_global_model_version
+from perspective_model import get_perspective
 from perspective_query_api import (_LATEST, HiddenPoolUnknown, hidden_pool_ids,
                                    query_membership)
 from verdict_breakdown_api import Principal, get_principal, require_admin
@@ -64,7 +65,7 @@ def _uses_axis(perspective: Perspective) -> bool:
 
 def snapshot_perspective(db: Session, perspective_id: str,
                          hidden: Optional[frozenset] = None) -> PerspectiveSnapshot:
-    p = db.get(Perspective, perspective_id)
+    p = get_perspective(db, perspective_id)
     if p is None:
         raise ValueError("perspective not found")
     if hidden is None:
@@ -103,7 +104,7 @@ def diff_perspective(db: Session, perspective_id: str,
     an event. The prior snapshot's tier for them is masked too (snapshots before this fix
     stored the stale label), and a hidden listing absent from live did not leave the view:
     a label view leaves it out because its label is withheld (r11-315)."""
-    p = db.get(Perspective, perspective_id)
+    p = get_perspective(db, perspective_id)
     if p is None:
         raise ValueError("perspective not found")
     if hidden is None:

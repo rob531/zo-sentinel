@@ -522,6 +522,11 @@ def axis_basis(view: dict) -> dict:
         elif missing.get(a) == _RE.NO_DESCRIPTION and _answered(a, (view.get("axes") or {}).get(a)):
             line = ("Read from the listing's name alone: it has no description, so we do not count "
                     f"this as checked.{when}")
+        elif a == "maintainer_trust" and view.get("cap_basis") == "publisher":
+            # rating_view.evidence_from counts this axis as checked for a publisher on our list,
+            # so the line must not say that no answer is held (the page and the count agree).
+            line = ("Counted as checked: the publisher is on our list of recognised publishers. "
+                    f"The listing text itself gave no answer.{when}")
         else:
             line = f"No answer held: {_basis.REASON_WORDS[r['unknown_reason']]}.{when}"
         out[a] = {"basis": r.get("basis"), "unknown_reason": r.get("unknown_reason"), "line": line}

@@ -287,3 +287,6 @@ Routes: /s/{id}, /versions/{id}
 
 ## 2026-12-31T15:29:05.079542Z
 Advisory reader: an id asked for by id that sits in a package export but names no register package is now listed (report key asked_ids_in_a_package_export_naming_no_register_package, and a section in the judge's note). Before, such an id was in no list at all. Report-only as before.
+
+## 2026-12-31T16:30:00Z
+New tools/evidence/repo_advisory_reader.py (report-only, same switch as advisory_reader): reads advisories published on a register repository itself (GitHub repository advisories) a budgeted part of the register per run, and reads package names from root manifests, kept only when the registry's record names the repository; kept names become extra crosswalk rows for the package-name pass. Changes no rating, page or checkout file.

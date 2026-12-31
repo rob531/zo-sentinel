@@ -83,10 +83,13 @@ def test_writes_are_refused_even_for_a_real_admin(env, method):
 
 
 def test_mounted_app_has_no_verdict_write():
+    # The assembled app nests included routers, so read the paths it actually serves.
     from app.main import app
-    for r in app.routes:
-        if getattr(r, "path", "").endswith("/verdict") and getattr(r, "path", "").startswith("/servers/"):
-            assert set(r.methods or ()) <= {"GET", "HEAD"}, (r.path, r.methods)
+    paths = app.openapi()["paths"]
+    hits = {p: sorted(v) for p, v in paths.items() if p.startswith("/servers/") and p.endswith("/verdict")}
+    assert hits, "the read route should be mounted"
+    for p, methods in hits.items():
+        assert set(methods) <= {"get", "head"}, (p, methods)
 
 
 def test_current_role_admits_a_current_admin(env):

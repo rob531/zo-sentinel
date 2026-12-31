@@ -9,7 +9,7 @@ single-file feature modules into a runnable FastAPI service.
 - `app/models.py` - ORM: `orgs`, `users`, `api_keys` (multi-tenant core).
 - `app/security.py` - password hashing (pbkdf2_sha256) + our-own JWT + `get_principal`.
 - `app/rbac.py` - `require_role(min_role)` / `require_org` server-side dependencies.
-- `app/auth.py` - `/auth/register|login|refresh|me|oauth/{provider}/callback`.
+- `app/auth.py` - `/auth/me` only. Sign-in is Clerk; the password and OAuth-stub routes are retired.
 - `app/main.py` - the app: health + auth + RBAC demo routes; best-effort mounts of factory routers.
 - `migrations/` - Alembic (baseline `0001_initial`); `alembic upgrade head` on deploy.
 

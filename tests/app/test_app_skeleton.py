@@ -19,38 +19,29 @@ def test_auth_and_rbac_end_to_end():
     with TestClient(app) as c:  # context manager fires lifespan -> init_db()
         assert c.get("/health").json()["status"] == "ok"
 
-        # The first admin of an organisation is seeded on the server side; sign-up
-        # never hands that role out by request.
-        # Unique names: the engine (and so the database) is shared with other test modules.
+        # Users are seeded on the server side and tokens minted directly: the app has
+        # no password sign-in route (sign-in is Clerk). Unique names: the engine (and
+        # so the database) is shared with other test modules.
         tag = uuid.uuid4().hex[:8]
-        org, admin, member = f"org-{tag}", f"admin-{tag}@x.io", f"member-{tag}@x.io"
+        org = f"org-{tag}"
         from app.db import SessionLocal
         from app.models import Org, User
-        from app.security import hash_password
+        from app.security import create_access_token, create_refresh_token
+        ids = {"admin": str(uuid.uuid4()), "member": str(uuid.uuid4())}
         with SessionLocal() as s:
             s.add(Org(id=org, name=org))
-            s.add(User(id=str(uuid.uuid4()), email=admin, org_id=org, role="admin",
-                       password_hash=hash_password("pw")))
+            for role, uid in ids.items():
+                s.add(User(id=uid, email=f"{role}-{tag}@x.io", org_id=org, role=role, password_hash="!none"))
             s.commit()
-        seeded = c.post("/auth/login", json={"email": admin, "password": "pw"}).json()["access_token"]
-        assert c.post("/auth/register", json={"email": member, "password": "pw",
-                      "org_id": org, "role": "member"},
-                      headers={"Authorization": f"Bearer {seeded}"}).status_code == 201
-        # duplicate email -> 409
-        assert c.post("/auth/register", json={"email": member, "password": "pw",
-                      "org_id": org}).status_code == 409
 
-        mtok = c.post("/auth/login", json={"email": member, "password": "pw"}).json()["access_token"]
-        mh = {"Authorization": f"Bearer {mtok}"}
+        mh = {"Authorization": f"Bearer {create_access_token(ids['member'], org, 'member')}"}
         me = c.get("/auth/me", headers=mh)
         assert me.status_code == 200 and me.json()["role"] == "member" and me.json()["org_id"] == org
 
         assert c.get("/auth/me").status_code == 401                 # no token
+        refresh = create_refresh_token(ids["member"], org, "member")
+        assert c.get("/auth/me", headers={"Authorization": f"Bearer {refresh}"}).status_code == 401
         assert c.get("/rbac/admin/ping", headers=mh).status_code == 403   # member -> admin route
 
-        atok = c.post("/auth/login", json={"email": admin, "password": "pw"}).json()["access_token"]
-        ah = {"Authorization": f"Bearer {atok}"}
+        ah = {"Authorization": f"Bearer {create_access_token(ids['admin'], org, 'admin')}"}
         assert c.get("/rbac/admin/ping", headers=ah).status_code == 200   # admin ok
-
-        assert c.post("/auth/login", json={"email": member, "password": "wrong"}).status_code == 401
-

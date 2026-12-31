@@ -105,8 +105,8 @@ def test_get_is_untouched():
 
 def test_explicit_rows_still_win_over_default():
     assert _m._body_cap_for("/mcp") == 65536
-    assert _m._body_cap_for("/auth/login") == 16384
-    assert _m._body_cap_for("/auth/oauth/github/callback") == 16384
+    assert _m._body_cap_for("/auth/login") == CAP                    # retired route: default cap
+    assert _m._body_cap_for("/auth/oauth/github/callback") == CAP
     assert _m._body_cap_for("/webhooks/clerk") == 1048576
     assert _m._body_cap_for("/api/scan") == CAP
     assert _m._body_cap_for("/api/funnel") is None

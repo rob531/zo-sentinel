@@ -46,7 +46,9 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools", "canonical"))
+sys.path.append(ROOT)
 from identity_rules import assign, base_key, parse_listing  # noqa: E402
+from trust_gating_override import VERIFIED_GITHUB_ORGS, _namespace_differs, github_org, trust_gate  # noqa: E402
 
 BASE = "https://registry.modelcontextprotocol.io"
 OFFICIAL = "io.modelcontextprotocol.registry/official"
@@ -140,6 +142,15 @@ def to_row(entry):
 
 def listing(row):
     return parse_listing(row["server_id"], SOURCE, row["url"], row["name"], row["meta"])
+
+
+def owner_standing(rows):
+    """Entries whose namespace is not that of the verified organisation their repository is in, and how
+    many of those the trust gate still gives that organisation's standing. The second must be 0."""
+    differs = [r for r in rows if github_org(r["url"]) in VERIFIED_GITHUB_ORGS
+               and _namespace_differs(github_org(r["url"]), r["name"])]
+    return {"namespace_differs": len(differs),
+            "still_with_standing": sum(trust_gate(r["url"], r["name"], {})["trusted"] for r in differs)}
 
 
 # --------------------------------------------------------------------------- decide
@@ -304,6 +315,7 @@ def main(argv=None):
         out["active_entries"] = len(rows)
         if len(rows) < MIN_LIST:
             raise ShortList(f"only {len(rows)} usable entries: has the list format changed?")
+        out["owner_standing"] = owner_standing(rows)
         from identity_sync import pg_conn
         con = pg_conn(a.dsn_file)
         con.cursor().execute("SET statement_timeout = '300s'")

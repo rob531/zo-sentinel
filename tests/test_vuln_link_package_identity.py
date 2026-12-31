@@ -102,3 +102,82 @@ def test_the_dry_run_lists_only_what_the_switch_adds_and_leaves_the_switch_as_it
                    "--out", str(tmp_path / "out")]) == 0
     # a link today's rules already make is not counted as gained, even where it has not been made yet
     assert len((tmp_path / "out" / "gained.jsonl").read_text().splitlines()) == 2
+
+
+# --- an advisory is attached to its OWN repository only (same switch) ---------------------------
+
+def _kube():
+    return {"id": "GHSA-gjv4", "affected": [{"package": {"ecosystem": "npm", "name": "mcp-server-kubernetes"}}],
+            "references": [
+                {"type": "WEB", "url": "https://github.com/Flux159/mcp-server-kubernetes/security/advisories/GHSA-gjv4"},
+                {"type": "WEB", "url": "https://github.com/cyanheads/git-mcp-server/commit/0dbd69"},
+                {"type": "PACKAGE", "url": "https://github.com/Flux159/mcp-server-kubernetes"}]}
+
+
+def test_a_repository_an_advisory_only_mentions_is_not_its_identity(monkeypatch):
+    import vuln_identity as V
+    from vuln_osv_ingestor import normalize
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    assert "repo:github.com/cyanheads/git-mcp-server" in normalize(_kube())["_identities"]   # as before
+    monkeypatch.setenv(V.SWITCH, "1")
+    ids = normalize(_kube())["_identities"]
+    assert "repo:github.com/cyanheads/git-mcp-server" not in ids
+    assert {"repo:github.com/flux159/mcp-server-kubernetes", "pkg:npm/mcp-server-kubernetes", V.OWN_REPO_RULE} == set(ids)
+
+
+def test_own_repository_rules_in_order():
+    import vuln_identity as V
+    filed = [{"type": "WEB", "url": "https://github.com/o/r/security/advisories/GHSA-x"},
+             {"type": "WEB", "url": "https://github.com/other/pkg/issues/1"}]
+    assert V.own_repositories("pkg", filed) == {"repo:github.com/o/r"}            # filed-in beats a name
+    named = [{"type": "WEB", "url": "https://github.com/other/pkg/issues/1"},
+             {"type": "WEB", "url": "https://github.com/x/unrelated/pull/2"}]
+    assert V.own_repositories("@scope/pkg", named) == {"repo:github.com/other/pkg"}
+    assert V.own_repositories("@theia/messages", [{"type": "WEB", "url": "https://github.com/eclipse-theia/theia/pull/7289"}]) == set()
+    assert V.own_repositories("p", None) == set() and V.own_repositories("p", ["x", {"url": 3}]) == set()
+
+
+def test_records_stored_before_the_rule_link_by_package_only(monkeypatch):
+    import vuln_identity as V
+    old = ["pkg:npm/foo", "repo:github.com/a/b"]
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    assert V.linkable(old) == set(old)
+    monkeypatch.setenv(V.SWITCH, "1")
+    assert V.linkable(old) == {"pkg:npm/foo"}
+    assert V.linkable(old + [V.OWN_REPO_RULE]) == set(old)
+
+
+def test_a_sibling_package_in_a_repository_is_marked():
+    import vuln_identity as V
+    key = "repo:github.com/n8n-io/n8n"
+    assert V.repo_basis(key, "n8n") == "repo_exact"
+    assert V.repo_basis(key, "n8n-nodes-base") == "repo_other_package"
+    assert V.repo_basis(key, "@n8n/n8n-nodes-langchain") == "repo_other_package"
+    assert V.repo_basis("repo:github.com/samanhappy/mcphub", "@samanhappy/mcphub") == "repo_exact"
+    assert V.repo_basis(key, None) == "repo_exact"
+
+
+def test_relink_dry_run_from_osv_records(tmp_path, monkeypatch):
+    import json, zipfile, sys, importlib
+    from pathlib import Path
+    import vuln_identity as V
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "evidence"))
+    D = importlib.import_module("vuln_link_dry_run")
+    sib = {"id": "GHSA-sib", "affected": [{"package": {"ecosystem": "npm", "name": "n8n-nodes-base"}}],
+           "references": [{"type": "PACKAGE", "url": "https://github.com/n8n-io/n8n"}]}
+    z = tmp_path / "all.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("a.json", json.dumps(_kube())); zf.writestr("b.json", json.dumps(sib)); zf.writestr("c.json", "{")
+    servers = [{"server_id": "kube", "url": "https://github.com/Flux159/mcp-server-kubernetes"},
+               {"server_id": "git", "url": "https://github.com/cyanheads/git-mcp-server"},
+               {"server_id": "n8n", "url": "https://github.com/n8n-io/n8n"},
+               {"server_id": "page", "url": "https://www.npmjs.com/package/mcp-server-kubernetes"}]
+    links = [{"advisory_id": "GHSA-gjv4", "server_id": "git", "match_basis": "repo_exact", "match_value": "x"}]
+    add, gone, summary = D.relink_dry_run(servers, D.as_ingested(D.osv_records([z])), links)
+    assert {(r["advisory_id"], r["server_id"], r["match_basis"]) for r in add} == {
+        ("GHSA-gjv4", "kube", "repo_exact"), ("GHSA-gjv4", "page", "package_exact"),
+        ("GHSA-sib", "n8n", "repo_other_package")}
+    assert [(r["advisory_id"], r["server_id"]) for r in gone] == [("GHSA-gjv4", "git")]
+    assert summary["would_add"] == 3 and summary["links_today_not_remade"] == 1
+    assert V.SWITCH not in __import__("os").environ

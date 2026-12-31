@@ -80,7 +80,8 @@ def normalize(record: dict) -> Optional[dict]:
                            "events": r.get("events", [])})
     repo_refs = [r.get("url") for r in record.get("references", []) or []
                  if r.get("url")]
-    idents = advisory_identities(ecosystem, pkg_name, None, repo_refs)
+    idents = advisory_identities(ecosystem, pkg_name, None, repo_refs,
+                                 record.get("references", []) or [])
     if not idents:
         return None                          # cannot link deterministically -> skip
     feed = "ghsa" if str(adv_id).startswith("GHSA") else \

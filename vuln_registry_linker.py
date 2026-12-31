@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, VulnAdvisory, VulnLink
-from vuln_identity import advisory_identities, canonical, repo_key, server_identities
+from vuln_identity import advisory_identities, linkable, repo_basis, repo_key, server_identities, wide
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["vuln"])
@@ -35,8 +35,8 @@ def _advisory_ids(adv: VulnAdvisory) -> Set[str]:
     # Prefer the identities persisted at ingest (includes repo refs from
     # OSV references); fall back to package identity for older rows.
     if adv.identities:
-        return {canonical(k) for k in adv.identities}
-    refs = [adv.source_url] if adv.source_url else []
+        return linkable(adv.identities)
+    refs = [adv.source_url] if adv.source_url and not wide() else []
     return advisory_identities(adv.ecosystem, adv.package, None, refs)
 
 
@@ -74,7 +74,9 @@ def relink(db: Session, limit_advisories: int = 0) -> dict:
                 if (adv.id, sid) in existing:
                     stats["links_existing"] += 1
                     continue
-                basis = "repo_exact" if key.startswith("repo:") else "package_exact"
+                basis = "package_exact"
+                if key.startswith("repo:"):
+                    basis = repo_basis(key, adv.package) if wide() else "repo_exact"
                 db.add(VulnLink(advisory_id=adv.id, server_id=sid,
                                 match_basis=basis, match_value=key,
                                 match_confidence=1.0, linked_at=_now()))

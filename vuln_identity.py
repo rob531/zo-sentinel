@@ -17,6 +17,11 @@ this changes no link until the switch is decided):
   * a PyPI name is compared the way PyPI compares it (PEP 503: runs of - _ . are one -), so
     p_kg.mcp and p-kg-mcp are one project.
 Both are still exact matches: no name is guessed, only spelled the registry's way.
+
+Under the same switch an advisory is attached to a repository only when that repository is the
+advisory's OWN (own_repositories), never because the advisory merely mentions it (a fix commit in
+another project, a researcher's write-up, an issue elsewhere). Records ingested under that rule
+carry OWN_REPO_RULE among their identities; the linker trusts repository keys only on those.
 """
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ import re
 from typing import List, Optional, Set
 
 SWITCH = "VULN_LINK_PACKAGE_IDENTITY"
+OWN_REPO_RULE = "rule:own-repo/1"
+_FILED = re.compile(r"github\.com/[^/]+/[^/]+/security/advisories/", re.IGNORECASE)
 _NPM_PAGE = re.compile(
     r"^(?:https?://)?(?:www\.)?npmjs\.com/package/((?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+)"
     r"(?:/v/[^/?#]+)?/?(?:[?#].*)?$", re.IGNORECASE)
@@ -113,20 +120,77 @@ def server_identities(url: Optional[str], name: Optional[str],
     return ids
 
 
+def bare_name(package: Optional[str]) -> str:
+    """A package name without its npm scope, lower case: @scope/name -> name."""
+    text = (package or "").strip().lower()
+    return text.split("/", 1)[1] if text.startswith("@") and "/" in text else text
+
+
+def own_repositories(package: Optional[str], references: Optional[list]) -> Set[str]:
+    """The repositories an advisory is ABOUT, from its typed references ({"type","url"} as OSV
+    writes them). First rule that names any wins:
+      1. references of type PACKAGE (the record's own statement of where the package lives);
+      2. the repository the advisory is filed in (.../security/advisories/...);
+      3. a referenced repository named exactly as the package.
+    A repository that is only mentioned is never returned."""
+    refs = [r for r in (references or []) if isinstance(r, dict) and isinstance(r.get("url"), str)]
+    stated = {repo_key(r["url"]) for r in refs if str(r.get("type") or "").upper() == "PACKAGE"}
+    stated.discard(None)
+    if stated:
+        return stated
+    filed = {repo_key(r["url"]) for r in refs if _FILED.search(r["url"])}
+    filed.discard(None)
+    if filed:
+        return filed
+    name = bare_name(package)
+    named = {repo_key(r["url"]) for r in refs}
+    named.discard(None)
+    return {k for k in named if name and k.rsplit("/", 1)[1] == name}
+
+
+def repo_basis(key: str, package: Optional[str]) -> str:
+    """How a repository link reads: repo_exact when the advisory's package carries the
+    repository's own name (or @owner/name), repo_other_package when the advisory names a
+    differently named package kept in that repository (a monorepo's sibling, for one)."""
+    owner_name = key.split("/", 1)[1] if "/" in key else ""
+    text = (package or "").strip().lower()
+    if not text or bare_name(text) == owner_name.rsplit("/", 1)[-1] or text.lstrip("@") == owner_name:
+        return "repo_exact"
+    return "repo_other_package"
+
+
 def advisory_identities(ecosystem: Optional[str], package: Optional[str],
                         source_url: Optional[str],
-                        repo_refs: Optional[List[str]] = None) -> Set[str]:
-    """Every canonical identity an advisory can be matched on: its package
-    coordinate + any repo references (from OSV 'related'/'references')."""
+                        repo_refs: Optional[List[str]] = None,
+                        references: Optional[list] = None) -> Set[str]:
+    """Every canonical identity an advisory can be matched on: its package coordinate + its
+    repositories. With the switch set and typed `references` given, only its own repositories
+    (own_repositories) and the OWN_REPO_RULE mark; otherwise any referenced repository, as before."""
     ids: Set[str] = set()
     pk = pkg_key(ecosystem, package)
     if pk:
         ids.add(pk)
+    if wide() and references is not None:
+        ids |= own_repositories(package, references)
+        if ids:
+            ids.add(OWN_REPO_RULE)
+        return ids
     for ref in (repo_refs or []):
         rk = repo_key(ref)
         if rk:
             ids.add(rk)
     return ids
+
+
+def linkable(identities) -> Set[str]:
+    """The stored identities of one advisory that may make a link under today's rules. With the
+    switch set, repository keys count only on records ingested under OWN_REPO_RULE; older records
+    keep their package keys and wait for the next ingest."""
+    keys = {canonical(k) for k in identities or [] if isinstance(k, str)}
+    if wide() and OWN_REPO_RULE not in keys:
+        keys = {k for k in keys if not k.startswith("repo:")}
+    keys.discard(OWN_REPO_RULE)
+    return keys
 
 
 if __name__ == "__main__":

@@ -45,6 +45,13 @@ def fixed_in(affected_ranges) -> List[str]:
     return out[:5]
 
 
+def about(match_basis, package) -> str:
+    """One plain line when the advisory names a package other than the repository's namesake."""
+    if match_basis == "repo_other_package" and package:
+        return f"Concerns the package {package}, which is kept in this repository."
+    return ""
+
+
 SCOPE_NOTE = ("These advisories are about this package or repository as a whole. An advisory may "
               "concern earlier releases only: compare the fixed release, where one is named, with the one you use.")
 
@@ -81,6 +88,8 @@ def server_vulns(db: Session, server_id: str) -> dict:
             "match_basis": link.match_basis, "match_value": link.match_value,
             "match_confidence": link.match_confidence,
             "fixed_in": fixed_in(adv.affected_ranges),
+            "package": adv.package, "ecosystem": adv.ecosystem,
+            "about": about(link.match_basis, adv.package),
         })
     vulns.sort(key=lambda v: (_SEV_ORDER.get(v["severity"], 4), v["id"]))
     out = {"status": "ok", "server_id": server_id, "count": len(vulns),
@@ -124,6 +133,8 @@ if __name__ == "__main__":
     assert fixed_in([{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.2.3"}]},
                      {"type": "GIT", "events": [{"fixed": "abc"}]},
                      {"type": "ECOSYSTEM", "events": [{"fixed": "1.2.3"}, {"fixed": "2.0.1"}]}]) == ["1.2.3", "2.0.1"]
+    assert about("repo_other_package", "n8n-nodes-base").startswith("Concerns the package n8n-nodes-base")
+    assert about("repo_exact", "n8n") == "" and r["vulns"][0]["about"] == ""
     assert fixed_in(None) == [] and fixed_in("x") == []
     assert all(v["source_url"].startswith("https://") for v in r["vulns"])  # provenance
     # kill-switch off -> disabled, no claims

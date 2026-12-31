@@ -319,3 +319,7 @@ Routes: none changed while the switch is off
 ## 2026-12-31T22:40:00Z
 Known vulnerabilities panel: each advisory row now says which releases the advisory names as fixed (or that none is named), and the panel opens with a line saying an advisory is about the package or repository and may concern earlier releases only. /api/servers/{id}/vulns gains fixed_in per advisory and scope_note. Wording waits for the rating judge.
 Routes: /api/servers/{id}/vulns
+
+## 2026-12-31T23:10:00Z
+Advisory links, same switch (VULN_LINK_PACKAGE_IDENTITY, off unless set): an advisory is attached to a repository only when the repository is its own (the record's PACKAGE reference, else the repository it is filed in, else a referenced repository named as the package), never because it mentions it. Records ingested under the rule carry a mark; older records link by package only until re-ingested. A repository link whose advisory names a differently named package is stored as repo_other_package and the panel says "Concerns the package X, which is kept in this repository." tools/evidence/vuln_link_dry_run.py --osv reads OSV zips and lists what a relink would add and which of today's links the rule would not make again.
+Routes: /api/servers/{id}/vulns (adds package, ecosystem, about)

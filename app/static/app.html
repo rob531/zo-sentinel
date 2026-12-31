@@ -406,7 +406,7 @@ async function loadVulns(id){const el=E('vulnpanel');if(!el)return;
       var idh=x.source_url?('<a href="'+esc(x.source_url)+'" target="_blank" rel="noopener">'+esc(x.id)+'</a>'):esc(x.id);
       var conf=(x.match_confidence!=null)?Math.round(x.match_confidence*100)+'%':'—';
       return '<div class="row" style="cursor:default"><div class="nm"><b>'+idh+'</b><span>'+esc((x.summary||'').slice(0,160))+'</span>'
-        +'<span class="note" style="display:block">'+esc(x.feed||'')+' · matched '+esc(x.match_basis||'')+' = '+esc(x.match_value||'')+' (confidence '+conf+')'+(x.published_at?(' · published '+esc(x.published_at.slice(0,10))):'')+fx+'</span></div>'
+        +'<span class="note" style="display:block">'+esc(x.feed||'')+' · matched '+esc(x.match_basis||'')+' = '+esc(x.match_value||'')+' (confidence '+conf+')'+(x.published_at?(' · published '+esc(x.published_at.slice(0,10))):'')+fx+'</span>'+(x.about?('<span class="note" style="display:block">'+esc(x.about)+'</span>'):'')+'</div>'
         +'<span class="badge" style="color:'+(sc[x.severity]||'var(--mut)')+'">'+esc(x.severity||'UNKNOWN')+'</span></div>';}).join('');
   }catch(e){el.innerHTML='<h2>Known vulnerabilities</h2><p class="muted">⚠ '+esc(e.message)+'</p>';}}
 

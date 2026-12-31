@@ -1,0 +1,2 @@
+{"at": "2026-12-31T16:31:51Z", "since_hours": 3.0, "rc": 0, "report": {"mode": "skipped", "since_hours": 3.0, "reason": "tier lock 7270019 is held by another tier sync, backfill or guard"}}
+{"at": "2026-12-31T16:31:51Z", "since_hours": null, "rc": 4, "report": {"mode": "not-run", "since_hours": null, "reason": "tier lock 7270019 is held by another tier sync, backfill or guard"}}

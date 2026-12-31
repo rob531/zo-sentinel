@@ -58,3 +58,32 @@ Readers objected to 7 of 50 sampled rows. Three causes, three changes:
 `rating_evidence.HELD_AT_RATING` names listings the rating judge holds at their rating because its
 readers confirmed "Unrated" would be wrong for them and no wording rule catches them. It is checked
 on every listing of the server. One entry today. Entries change only on the judge's say.
+
+## Addition, 2026-12-31: public advisories about the listing itself
+
+The rating judge's readers found listings with public advisories that our stored advisory links
+did not hold. The exception "an advisory on file keeps the rating" now also reads
+`rating_advisories.json` (module `rating_advisories.py`), built on the tower from three public
+sources: the OSV export by package, the OSV export by the package name in the repository's root
+manifest, and GitHub repository advisories.
+
+Ruled by the rating judge on 2026-12-31:
+
+- Keeps its rating, fixed or not: an advisory about the listing's own package or its own
+  repository. Each record carries whether the current release is fixed (true, false, or unknown).
+- Keeps its rating until identity has been looked at: a listing with the name of a package its
+  registry removed. Where the public record cannot tie the listing to the package, it is then
+  treated as a name clash (the builder's `SETTLED_AS_NAME_CLASH`).
+- Does not keep it: an advisory about another package from the same repository, or a name clash
+  with a package that points elsewhere. These stay in the file as "related" so a reader can see
+  they were considered.
+
+The file feeds only this exception (page rule, registry sync, dry run). It does not feed any
+advisory answer shown to visitors, because those have no notion of "fixed". A listing absent from
+the file was not necessarily looked up; the dry run says per row whether advisories were found,
+none were found, or could not be looked up. Known limits: "none found" can rest on the package
+alone when the repository could not be read, and monorepo subfolders are not read.
+
+Refresh: re-run the tower's advisory join over the rows of a fresh dry run, then
+`tools/evidence/build_rating_advisories.py --hits ... --status ... --made-at ...`, before each
+dry run sent to the judge. Rule id `unrated-0.60-low-medium-4`. Undo: revert the commit.

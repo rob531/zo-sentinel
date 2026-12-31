@@ -48,6 +48,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+import rating_advisories as RA  # noqa: E402
 import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
 from trust_gating_override import reported_server_ids  # noqa: E402
@@ -294,6 +295,8 @@ def on_file(cur, ids) -> dict:
     for sid, _member, url, name, description in cur.fetchall():
         if RV.never_withheld(url, name, description) or R.held_at_rating([sid, _member]):
             why.setdefault(sid, set()).add("listing")
+        if RA.keeps_rating([sid, _member]):
+            why.setdefault(sid, set()).add("public_advisory")
         if RV.threat_host(url):
             hosts.setdefault(RV.threat_host(url), set()).add(sid)
     cur.execute("SELECT DISTINCT indicator_value FROM threat_intel_refs WHERE indicator_type = 'domain' "

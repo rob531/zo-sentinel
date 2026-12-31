@@ -198,7 +198,7 @@ _BODY_CAP_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Every other write path (r11-84). FastAPI reads and parses a pydantic body
 # BEFORE it runs the route's dependencies, so get_principal / require_admin
 # routes (/api/scan, /api/ask, /api/disputes, /api/submit, /api/watchlist,
-# /api/perspectives, /api/admin/*, PUT /servers/{id}/verdict ...) parsed an
+# /api/perspectives, /api/admin/* ...) parsed an
 # unauthenticated body of any size and only then answered 401. The largest real
 # body on any of them is an /api/scan config of at most 50 entries (tens of KB),
 # so 1 MiB never refuses a real request. A new route that needs more must add

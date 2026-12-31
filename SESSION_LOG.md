@@ -304,3 +304,7 @@ Routes: /versions/{id}
 ## 2026-12-31T20:05:00Z
 Sign-up rules: self-service sign-up makes a member (or viewer) of a new organisation; adding someone to an existing organisation or giving a higher role takes an admin of that organisation; the OAuth test stub is dev/CI only. Tests in tests/app/test_signup_rules.py; deploy smoke updated to match.
 Routes: /auth/register, /auth/oauth/{provider}/callback
+
+## 2026-12-31T20:40:00Z
+Verdict router is read-only: the unused update route is removed (no caller in pages, services or tools; rating changes go through the decided-changes path). Added app.rbac.require_current_role (role and organisation as stored now) for admin routes. Tests in tests/test_server_verdict_read_only.py.
+Routes: PUT /servers/{id}/verdict (removed)

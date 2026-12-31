@@ -33,7 +33,6 @@ AUTHED = [
     ("POST", "/api/admin/api-keys"),
     ("POST", "/api/admin/users"),
     ("POST", "/api/admin/disputes/1"),
-    ("PUT", "/servers/zz-test/verdict"),
 ]
 
 

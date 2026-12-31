@@ -294,16 +294,47 @@ def _url_candidates(q: str, limit: int) -> list:
         return []
 
 
+def _named_candidates(q: str, limit: int) -> list:
+    """Listings whose whole name is q (any case), assessed ones first. The other two name reads
+    stop at their LIMIT, so on their own they can miss this row when many names contain q."""
+    from sqlalchemy import text
+    try:
+        with P._session() as db:
+            P._arm_timeout(db, 1500)
+            return [tuple(r) for r in db.execute(text(
+                "SELECT server_id, name, registry_source, url, risk_tier "
+                "FROM mcp_server_registry "
+                "WHERE name ILIKE :l ESCAPE '\\' "
+                "ORDER BY CASE WHEN upper(risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+                "THEN 0 ELSE 1 END LIMIT :n"),
+                {"l": _like_literal(q), "n": limit}).all()]
+    except Exception:  # noqa: BLE001 -- timeout or DB hiccup: the other name reads stand alone
+        log.info("search by whole name fell back", exc_info=True)
+        return []
+
+
+def _like_literal(q: str) -> str:
+    """q as a LIKE pattern that matches only itself."""
+    return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_named(row, q: str) -> bool:
+    return str(row[1] or "").strip().lower() == q.strip().lower()
+
+
 def _has_tier(risk_tier) -> bool:
     return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unrated", "unknown", "")
 
 
-def rank_search_rows(cands, q: str, at_address=frozenset()) -> list:
+def rank_search_rows(cands, q: str, at_address=frozenset(), named=frozenset()) -> list:
     """(server_id, name, source, url, risk_tier) rows -> (server_id, name, source, url),
-    exact-URL match first, then listings at the searched address, then assessed, keeping
-    scan order within each group."""
+    exact-URL match first, then listings at the searched address, then listings whose whole
+    name is the query (or whose id is in `named`), then assessed, keeping scan order within
+    each group."""
     ranked = sorted(enumerate(cands),
-                    key=lambda ir: (ir[1][3] != q, ir[1][0] not in at_address, not _has_tier(ir[1][4]), ir[0]))
+                    key=lambda ir: (ir[1][3] != q, ir[1][0] not in at_address,
+                                    not (ir[1][0] in named or _is_named(ir[1], q)),
+                                    not _has_tier(ir[1][4]), ir[0]))
     out, seen = [], set()
     for _, r in ranked:
         if r[0] not in seen:
@@ -391,19 +422,22 @@ def call_tool(name: str, args: dict) -> dict:
             if not _SEARCH_SLOTS.acquire(timeout=0.5):
                 return _tool_text("Search is busy; please retry in a few seconds.", is_error=True)
             try:
-                like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                like = "%" + _like_literal(q) + "%"
                 at_url = _url_candidates(q, SEARCH_CANDIDATES)
+                named = _named_candidates(q, SEARCH_CANDIDATES)
                 scored = _scored_candidates(like, limit)
                 with P._session() as db:
                     P._arm_timeout(db, 3000)
-                    cands = at_url + scored + [tuple(r) for r in db.execute(text(
+                    cands = at_url + named + scored + [tuple(r) for r in db.execute(text(
                         "SELECT server_id, name, registry_source, url, risk_tier "
                         "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
                         {"u": q, "l": like, "n": SEARCH_CANDIDATES}).all()]
+                    at_name = [i for i, c in enumerate(cands) if _is_named(c, q)]
                     cands = collapse_to_identity(db, cands, q)
                 # collapse_to_identity returns one row per candidate, in order.
-                rows = rank_search_rows(cands, q, {c[0] for c in cands[:len(at_url)]})[:limit]
+                rows = rank_search_rows(cands, q, {c[0] for c in cands[:len(at_url)]},
+                                        {cands[i][0] for i in at_name})[:limit]
             finally:
                 _SEARCH_SLOTS.release()
             _SEARCH_CACHE.put(key, rows)

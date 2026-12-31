@@ -41,6 +41,11 @@ primary_region = "ewr" # Or your preferred region
   # "Automatic from now on" on the decision card, 2026-12-23. Undo: remove this line and set
   # tools/rescore/version_aware_rating.txt to 0, then one full backfill.
   VERSION_AWARE_RATING = "1"
+  # "Unrated" display: a Low or Medium rating with fewer than 60% of its applicable axes checked
+  # shows as Unrated with the reasons (rating_evidence.py, docs/prereg/RATING_EVIDENCE_20261228.md).
+  # Rule chosen by Robin 2026-12-22; switch decided by the rating judge under its switch rule.
+  # Undo: remove this line, set tools/rescore/unrated_display.txt to 0, then one full backfill.
+  UNRATED_DISPLAY = "1"
   # Versions table on listing pages, GET /versions/{id} and the `version` argument of the lookup
   # tool (version_ratings.py). ON: Robin chose "Yes, switch it on" on the decision card,
   # 2026-12-25. Off again: set this to "0" and remove the `version` property from get_assessment

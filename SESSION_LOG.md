@@ -294,3 +294,5 @@ New tools/evidence/repo_advisory_reader.py (report-only, same switch as advisory
 ## 2026-12-31T16:45:00Z
 Unrated display (still off): public advisories about a listing's own package or repository keep its rating (rating_advisories.py + rating_advisories.json, built by tools/evidence/build_rating_advisories.py; read by app/rating_view.known_record, the registry tier sync and the switch dry run). Classes ruled by the rating judge. Page line for a recognised publisher now matches the evidence count (PR 22046).
 Routes: none changed while UNRATED_DISPLAY is off
+## 2026-12-31T17:40:00Z
+repo_advisory_reader after its first tower run: stops by itself at a call-allowance floor (the gh login is shared; the first run used the hour up), saves state every 100 repositories and carries unreported finds over a stopped run, reads in rank order, reads a priority name out of turn only once, accepts non-hex listing ids, writes repo_report.json. advisory_reader gains --first-seen: every record naming a package the register has just learned is reported once, old ones too.

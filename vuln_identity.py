@@ -28,7 +28,10 @@ Two more limits under the switch, both about WHICH LISTING an advisory lands on 
     repository link (an advisory for one package of a shared repository does not land on the
     folders of the others);
   * a package a listing merely declares in its metadata (a fork keeps its parent's package name,
-    a project lists a dependency) links only when the advisory's own repository is the listing's.
+    a project lists a dependency) links only when the advisory's own repository is the listing's
+    AND the listing is named as that package; otherwise the repository rule decides;
+  * a repository root that several differently named listings give as their link is none of
+    them, so none takes a repository link from it.
 """
 from __future__ import annotations
 
@@ -123,18 +126,42 @@ def server_identity_sources(url: Optional[str], name: Optional[str], meta: Optio
     return out
 
 
+def _plain(text: Optional[str]) -> str:
+    return re.sub(r"[-_.]+", "-", (text or "").strip().lower())
+
+
+def names_package(listing_name: Optional[str], package: Optional[str]) -> bool:
+    """True when the listing is NAMED as the package (whole name, or the name without its npm scope)."""
+    mine, theirs = _plain(listing_name), _plain(package)
+    return bool(mine) and bool(theirs) and mine in (theirs, _plain(bare_name(package)))
+
+
+def shared_roots(entries) -> Set[str]:
+    """Repository keys that several differently named listings give as their link. `entries` are
+    (repo key, listing name, listing url); a folder listing does not give the root. A repository
+    that holds several servers is not any one of them, so none takes a repository link from it."""
+    names: dict = {}
+    for key, name, url in entries:
+        if key and not is_repo_folder(url):
+            names.setdefault(key, set()).add(re.sub(r"[^a-z0-9]+", "", (name or "").lower().rsplit("/", 1)[-1]))
+    return {key for key, got in names.items() if len(got) > 1}
+
+
 def link_basis(advisory_keys: Set[str], package: Optional[str], key: str, source: str,
-               listing_repo: Optional[str], listing_url: Optional[str]) -> Optional[str]:
+               listing_repo: Optional[str], listing_url: Optional[str],
+               listing_name: Optional[str] = None, shared: bool = False) -> Optional[str]:
     """The basis a link on `key` is stored with, or None when today's rules make no link.
-    `advisory_keys` is linkable(stored identities). With the switch unset this is the old answer."""
+    `advisory_keys` is linkable(stored identities); `shared` says the repository root is given by
+    several differently named listings. With the switch unset this is the old answer."""
     if key not in advisory_keys:
         return None
     if not wide():
         return "repo_exact" if key.startswith("repo:") else "package_exact"
     if key.startswith("repo:"):
-        return None if is_repo_folder(listing_url) else repo_basis(key, package)
-    if source == "declared" and not (listing_repo and listing_repo in advisory_keys):
-        return None
+        return None if shared or is_repo_folder(listing_url) else repo_basis(key, package)
+    if source == "declared" and not (listing_repo and listing_repo in advisory_keys
+                                     and names_package(listing_name, package)):
+        return None          # a declared package is the listing's own only when the listing is named as it
     return "package_exact"
 
 

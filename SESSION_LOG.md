@@ -330,3 +330,7 @@ Routes: /api/servers/{id}/vulns (adds package, ecosystem, about)
 ## 2026-12-31T23:40:00Z
 Advisory links, same switch (still unset): which listing an advisory lands on. A listing that is a folder inside a repository takes no repository link; a package a listing only declares in its metadata links only when the advisory's own repository is that listing's; withdrawn records are not ingested. A link stored as repo_other_package (another package kept in the same repository) is shown on the panel but does not keep a rating showing and is not a confirmed fault (app/rating_view, tier backfill record query; no such link exists yet, so nothing changes). The panel shows one row per vulnerability when feeds repeat each other.
 Routes: /api/servers/{id}/vulns
+
+## 2026-12-31T23:59:00Z
+Advisory links, the rating judge's tightenings (same switch, still unset): a package a listing declares is its own only when the listing is named as that package and the advisory's repository is the listing's; a repository root given by several differently named listings links none of them; one relink stamps every link it writes with one instant (returned as run_at), so a run can be undone by that instant.
+Routes: POST /api/vuln/relink (response gains run_at)

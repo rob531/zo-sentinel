@@ -59,7 +59,7 @@ def test_the_linker_links_both_cases_and_only_them(on):
     s.add_all([
         McpServerRegistry(server_id="s8a", name="p8-mcp", url="https://www.npmjs.com/package/p8-mcp"),
         McpServerRegistry(server_id="s8b", name="p8py-mcp", url="https://pypi.org/project/p8py-mcp"),
-        McpServerRegistry(server_id="s11", name="s11", url="https://github.com/o/s11",
+        McpServerRegistry(server_id="s11", name="p11.pkg-mcp", url="https://github.com/o/s11",
                           meta='{"ecosystem": "PyPI", "package": "p11_pkg.mcp"}'),
         McpServerRegistry(server_id="other", name="p8-mcp-extra", url="https://www.npmjs.com/package/p8-mcp-extra"),
         VulnAdvisory(id="GHSA-8888-8888-888a", feed="osv", severity="CRITICAL", ecosystem="npm", package="p8-mcp",
@@ -211,7 +211,12 @@ def test_a_declared_package_links_only_with_the_advisory_s_own_repository(monkey
     assert V.link_basis(keys, "open-webui", "pkg:pypi/open-webui", "declared",
                         "repo:github.com/ahmad-act/leave-manager", None) is None
     assert V.link_basis(keys, "open-webui", "pkg:pypi/open-webui", "declared",
-                        "repo:github.com/open-webui/open-webui", None) == "package_exact"
+                        "repo:github.com/open-webui/open-webui", None, "Open_WebUI") == "package_exact"
+    # the right repository, but the listing is not named as the package: the repository rule decides
+    assert V.link_basis(keys, "open-webui", "pkg:pypi/open-webui", "declared",
+                        "repo:github.com/open-webui/open-webui", None, "Some Tool") is None
+    assert V.names_package("sdk", "@modelcontextprotocol/sdk") and V.names_package("@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk")
+    assert not V.names_package("mcp-run-python", "pydantic-ai") and not V.names_package(None, "x")
     assert V.link_basis({"pkg:npm/boilerplate"}, "boilerplate", "pkg:npm/boilerplate", "declared",
                         "repo:github.com/x/boilerplate", None) is None       # a record naming no repository
     page = V.server_identity_sources("https://www.npmjs.com/package/n8n", "n8n", {"ecosystem": "npm", "package": "n8n"})
@@ -248,3 +253,40 @@ def test_a_sibling_package_link_does_not_keep_a_rating(monkeypatch):
     db.commit()
     assert RV.known_record(db, "own") and RV.confirmed_fault(db, "own")
     assert not RV.known_record(db, "sib") and not RV.confirmed_fault(db, "sib")
+
+
+def test_a_repository_root_shared_by_differently_named_listings_links_none_of_them(monkeypatch):
+    import vuln_identity as V
+    key = "repo:github.com/modelcontextprotocol/servers"
+    root = "https://github.com/modelcontextprotocol/servers"
+    shared = V.shared_roots([(key, "Fetch MCP Server", root), (key, "Git MCP Server", root),
+                             ("repo:github.com/n8n-io/n8n", "n8n", "https://github.com/n8n-io/n8n"),
+                             ("repo:github.com/n8n-io/n8n", "n8n-io/N8N", "https://github.com/n8n-io/n8n/"),
+                             ("repo:github.com/a/b", "one", "https://github.com/a/b"),
+                             ("repo:github.com/a/b", "two", "https://github.com/a/b/tree/main/src/two")])
+    assert shared == {key}
+    keys = {key, "pkg:pypi/mcp-server-git"}
+    monkeypatch.setenv(V.SWITCH, "1")
+    assert V.link_basis(keys, "mcp-server-git", key, "repo", key, root, "Fetch MCP Server", True) is None
+    assert V.link_basis(keys, "mcp-server-git", key, "repo", key, root, "Fetch MCP Server", False) == "repo_other_package"
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    assert V.link_basis(keys, "mcp-server-git", key, "repo", key, root, "Fetch MCP Server", True) == "repo_exact"
+
+
+def test_one_relink_writes_one_run_instant(on):
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+    from app.models import McpServerRegistry, VulnAdvisory, VulnLink
+    import vuln_registry_linker as L
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    s = sessionmaker(bind=eng)()
+    s.add_all([McpServerRegistry(server_id="a", name="pa", url="https://www.npmjs.com/package/pa"),
+               McpServerRegistry(server_id="b", name="pb", url="https://www.npmjs.com/package/pb"),
+               VulnAdvisory(id="GHSA-a", feed="osv", severity="LOW", source_url="https://osv.dev/a", identities=["pkg:npm/pa"]),
+               VulnAdvisory(id="GHSA-b", feed="osv", severity="LOW", source_url="https://osv.dev/b", identities=["pkg:npm/pb"])])
+    s.commit()
+    st = L.relink(s)
+    stamps = {l.linked_at for l in s.execute(select(VulnLink)).scalars()}
+    assert st["links_created"] == 2 and len(stamps) == 1 and st["run_at"]

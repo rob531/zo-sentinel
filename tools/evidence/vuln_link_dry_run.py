@@ -154,13 +154,17 @@ def relink_dry_run(servers: list, fresh: list, links: list) -> tuple:
         index: dict = {}
         for s in servers:
             for key, source in V.server_identity_sources(s.get("url"), s.get("name"), _meta(s.get("meta"))).items():
-                index.setdefault(key, []).append((s["server_id"], source, V.repo_key(s.get("url")), s.get("url")))
+                index.setdefault(key, []).append((s["server_id"], source, V.repo_key(s.get("url")), s.get("url"),
+                                                  s.get("name")))
+        shared = V.shared_roots((key, e[4], e[3]) for key, rows in index.items()
+                                if key.startswith("repo:") for e in rows if e[1] == "repo")
         made: dict = {}
         for a in fresh:
             keys = V.linkable(a["identities"])
             for key in sorted(keys):
-                for sid, source, listing_repo, listing_url in index.get(key, []):
-                    basis = V.link_basis(keys, a.get("package"), key, source, listing_repo, listing_url)
+                for sid, source, listing_repo, listing_url, listing_name in index.get(key, []):
+                    basis = V.link_basis(keys, a.get("package"), key, source, listing_repo, listing_url,
+                                         listing_name, key in shared)
                     if basis:
                         made.setdefault((a["id"], sid), (key, basis, a))
     finally:

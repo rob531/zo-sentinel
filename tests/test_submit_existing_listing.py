@@ -65,7 +65,7 @@ def test_registered_listing_is_preferred_to_an_earlier_submission(ctx):
     client, factory = ctx
     with factory() as s:
         import hashlib
-        s.add(McpServerRegistry(server_id=hashlib.md5(REPO.encode()).hexdigest(), name=REPO, url=REPO,
+        s.add(McpServerRegistry(server_id=hashlib.md5(REPO.encode(), usedforsecurity=False).hexdigest(), name=REPO, url=REPO,
                                 registry_source="user_submission", verdict="unreviewed"))
         s.commit()
     assert _submit(client, REPO) == {"status": "exists", "server_id": "plain"}

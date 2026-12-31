@@ -59,7 +59,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 | `User` | `users` | 9 |
 | `ApiKey` | `api_keys` | 5 |
 | `McpServerRegistry` | `mcp_server_registry` | 16 |
-| `McpLlmAxisScore` | `mcp_llm_axis_scores` | 15 |
+| `McpLlmAxisScore` | `mcp_llm_axis_scores` | 16 |
 | `McpScoreDispute` | `mcp_score_disputes` | 12 |
 | `Perspective` | `perspectives` | 8 |
 | `PerspectiveSnapshot` | `perspective_snapshots` | 4 |
@@ -84,7 +84,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 - `User` (`users`): `id`, `email`, `password_hash`, `org_id`, `role`, `created_at`, `clerk_id`, `clerk_synced_via`, `clerk_created_at`
 - `ApiKey` (`api_keys`): `id`, `org_id`, `key_hash`, `label`, `created_at`
 - `McpServerRegistry` (`mcp_server_registry`): `server_id`, `name`, `registry_source`, `url`, `description`, `trust_score`, `verdict`, `verdict_reasoning`, `confidence`, `last_assessed`, `first_seen`, `last_seen`, `last_scanned`, `scan_count`, `risk_tier`, `meta`
-- `McpLlmAxisScore` (`mcp_llm_axis_scores`): `id`, `server_id`, `axis_name`, `label`, `label_index`, `probs`, `p_top`, `p_critical`, `p_danger`, `escalated`, `escalated_to`, `decision_rule_version`, `model_version`, `adapter_sha256`, `scored_at`
+- `McpLlmAxisScore` (`mcp_llm_axis_scores`): `id`, `server_id`, `axis_name`, `label`, `label_index`, `probs`, `p_top`, `p_critical`, `p_danger`, `escalated`, `escalated_to`, `decision_rule_version`, `model_version`, `adapter_sha256`, `scored_at`, `listing_sha256`
 - `McpScoreDispute` (`mcp_score_disputes`): `id`, `server_id`, `submitted_by`, `proposed_overall_risk`, `proposed_axes`, `reason_category`, `explanation`, `status`, `admin_note`, `public_reason`, `created_at`, `resolved_at`
 - `Perspective` (`perspectives`): `id`, `org_id`, `name`, `description`, `facet_filters`, `created_by`, `created_at`, `updated_at`
 - `PerspectiveSnapshot` (`perspective_snapshots`): `id`, `perspective_id`, `taken_at`, `membership`

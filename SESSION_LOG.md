@@ -296,3 +296,7 @@ Unrated display (still off): public advisories about a listing's own package or 
 Routes: none changed while UNRATED_DISPLAY is off
 ## 2026-12-31T17:40:00Z
 repo_advisory_reader after its first tower run: stops by itself at a call-allowance floor (the gh login is shared; the first run used the hour up), saves state every 100 repositories and carries unreported finds over a stopped run, reads in rank order, reads a priority name out of turn only once, accepts non-hex listing ids, writes repo_report.json. advisory_reader gains --first-seen: every record naming a package the register has just learned is reported once, old ones too.
+
+## 2026-12-31T18:20:00Z
+Versions data: added npm:@antv/mcp-server-antv (MAL-2026-4068), pypi:mcp-pinot-server (GHSA-73cv-556c-w3g6) and pypi:arize-phoenix (GHSA-gfv3-m769-5xm3), first seen by the advisory reader's repository pass; @antv/mcp-server-chart was already held. Version floor refresh (dry run): both @antv packages PAST_ONLY, no floor starts. No rating changes.
+Routes: /versions/{id}

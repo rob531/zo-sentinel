@@ -36,7 +36,8 @@ from collections.abc import Mapping
 import re
 import sys
 import unicodedata
-from urllib.parse import urlsplit
+from posixpath import normpath
+from urllib.parse import unquote, urlsplit
 
 RISK_ORDER = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
 CAP_TIER = "MEDIUM"   # trusted publishers are never published above this
@@ -669,15 +670,21 @@ def _parse_http_url(url: str | None, *, allow_schemeless_github: bool = False) -
     return host_norm, parsed.path
 
 
+def _has_dot_segment(path: str) -> bool:
+    """True when a part of the path is '.' or '..', plain or percent-encoded: a browser resolves those,
+    so the page that opens is not the one the path's first parts name."""
+    return any(part in (".", "..") for part in unquote(path).replace("\\", "/").split("/"))
+
+
 def github_org(url: str | None) -> str | None:
     """Return the GitHub org/owner ONLY when the URL authority is strictly
     github.com or www.github.com (never prefix-domains, subdomains, userinfo,
-    or path/query/fragment injections)."""
+    or path/query/fragment injections) and its path has no dot segment."""
     parsed = _parse_http_url(url, allow_schemeless_github=True)
     if parsed is None:
         return None
     host, path = parsed
-    if host not in _CANONICAL_GITHUB_HOSTS:
+    if host not in _CANONICAL_GITHUB_HOSTS or _has_dot_segment(path):
         return None
     stripped = path.lstrip("/")
     if not stripped:
@@ -686,6 +693,15 @@ def github_org(url: str | None) -> str | None:
     if not org or org in (".", ".."):
         return None
     return org.lower()
+
+
+def _opened_owner(url: str | None) -> str | None:
+    """The owner whose page a github.com link opens once its dot segments are resolved. For the
+    look-alike check only: it never gives standing."""
+    host, path = _parse_http_url(url, allow_schemeless_github=True) or (None, "")
+    if host not in _CANONICAL_GITHUB_HOSTS:
+        return None
+    return normpath("/" + unquote(path).replace("\\", "/").lstrip("/")).split("/")[1].lower() or None
 
 
 def reported_repo(url: str | None) -> dict | None:
@@ -767,8 +783,9 @@ def is_masquerade(url: str | None, name: str | None) -> bool:
         return False
     # Only the IDENTITY tokens matter (github org + host labels), not the freeform name.
     cands = []
-    if org:
-        cands.append(org)
+    owner = org or _opened_owner(url)
+    if owner:
+        cands.append(owner)
     h = host_of(url)
     if h:
         cands += [lbl for lbl in h.split(".") if lbl not in ("com", "io", "ai", "net", "org", "co", "dev", "app", "www")]
@@ -923,6 +940,8 @@ def _self_test() -> int:
         ("backslash_host_spoof", "https://evil.com\\@api.stripe.com/mcp"),
         ("schemeless_path_host", "evil.com/https://api.stripe.com/mcp"),
         ("invalid_port_host", "https://api.stripe.com:99999/mcp"),
+        ("dot_segment", "https://github.com/microsoft/../madeup-owner/tool"),
+        ("dot_segment_encoded", "https://github.com/microsoft/%2e%2e/madeup-owner/tool"),
     ]
     for sname, surl in spoofs:
         sr = trust_gate(surl, "evil", {"overall_risk": "CRITICAL"})

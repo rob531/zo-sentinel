@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, VulnAdvisory, VulnLink
-from vuln_identity import advisory_identities, canonical, repo_key, server_identities
+from vuln_identity import (advisory_identities, link_basis, linkable, repo_key,
+                           server_identity_sources, shared_roots, wide)
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["vuln"])
@@ -35,14 +36,15 @@ def _advisory_ids(adv: VulnAdvisory) -> Set[str]:
     # Prefer the identities persisted at ingest (includes repo refs from
     # OSV references); fall back to package identity for older rows.
     if adv.identities:
-        return {canonical(k) for k in adv.identities}
-    refs = [adv.source_url] if adv.source_url else []
+        return linkable(adv.identities)
+    refs = [adv.source_url] if adv.source_url and not wide() else []
     return advisory_identities(adv.ecosystem, adv.package, None, refs)
 
 
-def build_server_index(db: Session) -> Dict[str, List[str]]:
-    """identity_key -> [server_id]. One pass over the registry."""
-    index: Dict[str, List[str]] = {}
+def build_server_index(db: Session) -> Dict[str, List[tuple]]:
+    """identity_key -> [(server_id, where the listing gets the key, its repository key, its url, its name)].
+    One pass over the registry."""
+    index: Dict[str, List[tuple]] = {}
     for sid, url, name, meta in db.execute(
             select(McpServerRegistry.server_id, McpServerRegistry.url,
                    McpServerRegistry.name, McpServerRegistry.meta)):
@@ -52,16 +54,21 @@ def build_server_index(db: Session) -> Dict[str, List[str]]:
                 m = json.loads(meta)
             except Exception:
                 m = None
-        for key in server_identities(url, name, m):
-            index.setdefault(key, []).append(sid)
+        for key, source in server_identity_sources(url, name, m).items():
+            index.setdefault(key, []).append((sid, source, repo_key(url), url, name))
     return index
 
 
 def relink(db: Session, limit_advisories: int = 0) -> dict:
     """Rebuild links for all advisories against the current registry index.
-    Idempotent: existing (advisory,server) pairs are skipped."""
-    stats = {"advisories": 0, "links_created": 0, "links_existing": 0}
+    Idempotent: existing (advisory,server) pairs are skipped. Every link one call writes carries
+    the same linked_at, returned as run_at: that instant names the run, and deleting the links
+    with that linked_at undoes it."""
+    run_at = _now()
+    stats = {"advisories": 0, "links_created": 0, "links_existing": 0, "run_at": run_at.isoformat()}
     index = build_server_index(db)
+    shared = shared_roots((key, e[4], e[3]) for key, rows in index.items()
+                          if key.startswith("repo:") for e in rows if e[1] == "repo")
     existing = {(l.advisory_id, l.server_id) for l in
                 db.execute(select(VulnLink)).scalars()}
     q = select(VulnAdvisory)
@@ -69,15 +76,19 @@ def relink(db: Session, limit_advisories: int = 0) -> dict:
         q = q.limit(limit_advisories)
     for adv in db.execute(q).scalars():
         stats["advisories"] += 1
-        for key in _advisory_ids(adv):
-            for sid in index.get(key, []):
+        keys = _advisory_ids(adv)
+        for key in sorted(keys):
+            for sid, source, listing_repo, listing_url, listing_name in index.get(key, []):
                 if (adv.id, sid) in existing:
                     stats["links_existing"] += 1
                     continue
-                basis = "repo_exact" if key.startswith("repo:") else "package_exact"
+                basis = link_basis(keys, adv.package, key, source, listing_repo, listing_url,
+                                   listing_name, key in shared)
+                if basis is None:
+                    continue
                 db.add(VulnLink(advisory_id=adv.id, server_id=sid,
                                 match_basis=basis, match_value=key,
-                                match_confidence=1.0, linked_at=_now()))
+                                match_confidence=1.0, linked_at=run_at))
                 existing.add((adv.id, sid))
                 stats["links_created"] += 1
     db.commit()

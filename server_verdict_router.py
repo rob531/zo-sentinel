@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry
-from app.rbac import require_role
 from app.security import Principal, get_principal
 
 router = APIRouter(prefix="/servers", tags=["verdicts"])
@@ -33,14 +32,6 @@ class ServerVerdictResponse(BaseModel):
     # canonical, and whether the labels are withheld (held-back pool, as on the public page).
     requested_server_id: Optional[str] = None
     tier_withheld: bool = False
-
-class UpdateVerdictRequest(BaseModel):
-    """Request model for updating a server's verdict"""
-    verdict: str
-    verdict_reasoning: str
-    confidence: float
-    risk_tier: str
-    trust_score: Optional[float]
 
 def _verdict(server, withheld: bool, requested_id: Optional[str] = None) -> ServerVerdictResponse:
     """A held-back (agent-payments) listing whose tier the public page hides keeps its row but
@@ -131,41 +122,10 @@ def list_server_verdicts(
     hidden = _hidden_ids(sess, [s.server_id for s in servers])
     return [_verdict(server, server.server_id in hidden) for server in servers]
 
-@router.put("/{server_id}/verdict", response_model=ServerVerdictResponse)
-def update_server_verdict(
-    server_id: str,
-    request: UpdateVerdictRequest,
-    sess: Session = Depends(get_session),
-    principal: Principal = Depends(require_role("admin"))
-):
-    """Update a server's verdict (admin-only)"""
-    server = sess.execute(
-        select(McpServerRegistry).where(McpServerRegistry.server_id == server_id)
-    ).scalar_one_or_none()
+# There is deliberately no write route here. Rating changes are decided and recorded
+# elsewhere (the decided-changes table and the tier sync); this router only reads.
+# tests/test_server_verdict_read_only.py pins that.
 
-    if not server:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
-
-    server.verdict = request.verdict
-    server.verdict_reasoning = request.verdict_reasoning
-    server.confidence = request.confidence
-    server.risk_tier = request.risk_tier
-    if request.trust_score is not None:
-        server.trust_score = request.trust_score
-
-    sess.commit()
-
-    return ServerVerdictResponse(
-        server_id=server.server_id,
-        name=server.name,
-        url=server.url,
-        verdict=server.verdict,
-        verdict_reasoning=server.verdict_reasoning,
-        confidence=server.confidence,
-        risk_tier=server.risk_tier,
-        last_assessed=str(server.last_assessed) if server.last_assessed else None,
-        trust_score=server.trust_score
-    )
 
 if __name__ == "__main__":
     from fastapi.testclient import TestClient
@@ -209,35 +169,5 @@ if __name__ == "__main__":
     resp = client.get("/servers/verdicts")
     assert resp.status_code == 200
     assert len(resp.json()) == 1
-
-    # Test update verdict (requires admin role)
-    with patch("app.security.get_principal") as mock_principal:
-        mock_principal.return_value = Principal(
-            user_id="test-admin",
-            org_id="test-org",
-            role="admin",
-            email="admin@example.com"
-        )
-        update_data = {
-            "verdict": "HIGH",
-            "verdict_reasoning": "Updated reasoning",
-            "confidence": 0.9,
-            "risk_tier": "HIGH",
-            "trust_score": 0.7
-        }
-        resp = client.put("/servers/test-server-1/verdict", json=update_data)
-        assert resp.status_code == 200
-        assert resp.json()["verdict"] == "HIGH"
-
-    # Test unauthorized update
-    with patch("app.security.get_principal") as mock_principal:
-        mock_principal.return_value = Principal(
-            user_id="test-user",
-            org_id="test-org",
-            role="member",
-            email="user@example.com"
-        )
-        resp = client.put("/servers/test-server-1/verdict", json=update_data)
-        assert resp.status_code == 403
 
     print("PASS")

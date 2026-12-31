@@ -18,7 +18,7 @@ COPY serving_model_allowlist.py /srv/
 # serving_version_order.py: fixed order for the served-version pick (default OFF). Imported by
 # verdict_breakdown_api._latest_model_version and risk_tier_by_source_report_api.served_versions.
 COPY serving_version_order.py /srv/
-COPY clerk_m2m_auth.py verdict_breakdown_api.py server_compare_api.py trust_gating_override.py version_status.py version_floors.py version_ratings.py decided_rating_changes.py served_tier.py rating_evidence.py score_dispute_api.py /srv/
+COPY clerk_m2m_auth.py verdict_breakdown_api.py server_compare_api.py trust_gating_override.py version_status.py version_floors.py version_ratings.py decided_rating_changes.py served_tier.py rating_evidence.py rating_advisories.py rating_advisories.json score_dispute_api.py /srv/
 # v1.1 Perspectives + v2 Ask slice (feature routers + root-served views)
 COPY facet_enum_service.py perspective_model.py perspective_query_api.py perspective_admin_api.py perspective_diff_service.py ask_corpus_indexer.py ask_retrieval_service.py ask_answer_api.py dashboard_summary_api.py vuln_identity.py vuln_osv_ingestor.py vuln_registry_linker.py vuln_exposure_api.py config_scan_api.py otx_threat_refs.py vuln_pkg_enricher.py \
      freshness_metadata_api.py vuln_facet_extension.py vuln_coverage_sla_api.py \

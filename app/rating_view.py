@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+import rating_advisories as RA
 import rating_evidence as R
 from trust_gating_override import is_masquerade, judge_decision, reported, trust_gate
 
@@ -68,7 +69,7 @@ def known_record(db, server_id: str, url=None, name=None, description=None) -> b
     from .identity import identity_ids
     from .models import McpServerRegistry as Reg, ThreatIntelRef, VulnLink
     ids = identity_ids(db, server_id)
-    if R.held_at_rating([server_id, *ids]):
+    if R.held_at_rating([server_id, *ids]) or RA.keeps_rating([server_id, *ids]):
         return True
     try:
         with db.begin_nested():

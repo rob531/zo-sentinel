@@ -34,17 +34,21 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools" / "rescore")]
 
 import apply_risk_tier_backfill as B  # noqa: E402
+import rating_advisories as RA  # noqa: E402
 import rating_evidence as R  # noqa: E402
 import served_tier as ST  # noqa: E402
 import decided_rating_changes as DRC  # noqa: E402
 from trust_gating_override import _repo_key, is_masquerade, reported, trust_gate  # noqa: E402
 
-RULE_ID = "unrated-0.60-low-medium-3"
+RULE_ID = "unrated-0.60-low-medium-4"
 RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
         "(open, refuses strangers, code or package only, not reached) could be checked. A listing named in a "
         "report, version floor or judge decision, flagged as a possible impersonation, or with an advisory or "
         "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld, also when a publisher cap shows it as "
-        "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating, and so does a listing the judge holds by id.")
+        "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating, and so does a listing the judge holds by id. "
+        "A public advisory about the listing's own package or its own repository keeps its rating, fixed or not, and "
+        "so does a listing with the name of a package its registry removed until someone settles whether it is that "
+        "package; an advisory about another package from the same repository, or a name clash, does not.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}
@@ -91,6 +95,19 @@ def listing_flags(url, name, description=None) -> set:
 
 def _decided_ids() -> frozenset:
     return frozenset(e["server_id"] for t in (DRC.DECIDED, DRC.DECIDED_TIERS) for e in t.values())
+
+
+_LOOKUP_WORDS = {"hit": "advisories found, none about this listing itself (see related)",
+                 "none_found": "none found",
+                 "could_not_look_up": "advisories could not be looked up",
+                 "not_asked": "not looked up"}
+
+
+def advisories_made_at():
+    try:
+        return json.loads(RA.DATA.read_text(encoding="utf-8")).get("made_at")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def family_flags(cur, ids) -> dict:
@@ -196,6 +213,7 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     buckets, kinds, flagged, warnings = collections.Counter(), collections.Counter(), 0, 0
+    lookup_counts = collections.Counter()
     decided = _decided_ids()
     lines = []
     for sid in changed:
@@ -206,6 +224,8 @@ def main(argv=None) -> int:
         prot = listing_flags(url, name, description) | flags.get(main_id, set())
         if {sid, main_id} & decided or R.held_at_rating([sid, main_id]):
             prot.add("judge_decision")
+        if RA.keeps_rating([sid, main_id]):
+            prot.add("public_advisory")
         prot = sorted(prot)
         warnings += was not in R.WITHHOLDABLE or R.is_warning((labels.get(main_id) or {}).get("overall_risk"))
         flagged += bool(prot)
@@ -229,9 +249,17 @@ def main(argv=None) -> int:
                    # is what the rule read; it is not a fresh lookup at an advisory database.
                    "advisory_on_file": "vulnerability" in flags.get(main_id, set()),
                    "threat_on_file": "threat" in flags.get(main_id, set()),
+                   # Public sources read on the tower (rating_advisories.py). A row here has none
+                   # that keeps a rating, or it would not be in this file; "related" ones were
+                   # considered and are not about this listing.
+                   "public_advisory_lookup": _LOOKUP_WORDS[RA.lookup_status([sid, main_id])],
+                   "public_advisories_related_not_its_own": [
+                       {k: r.get(k) for k in ("id", "package", "fixed_in_current", "whose")}
+                       for r in RA.related([sid, main_id])],
                    "description": (m_desc or "")[:400],
                    "labels": {k: v for k, v in sorted((labels.get(main_id) or {}).items()) if k != "overall_risk"}}}
         lines.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
+        lookup_counts[row["evidence"]["public_advisory_lookup"]] += 1
         buckets[f"{was}->{now}"] += 1
         kinds[ev.get("kind")] += 1
     body = "\n".join(lines) + ("\n" if lines else "")
@@ -254,7 +282,15 @@ def main(argv=None) -> int:
         "changed_total": len(changed), "changed_main_listings": len(mains),
         "advisory_source": "evidence.advisory_on_file / threat_on_file: our vuln_links and threat_intel_refs tables "
                            "at the time of the run, over every listing of the server; false means none on file, "
-                           "not that an advisory database was asked again",
+                           "not that an advisory database was asked again. evidence.public_advisory_lookup: "
+                           "rating_advisories.json made " + str(advisories_made_at()) + " from three public sources "
+                           "(OSV export by package; OSV export by the package name in the repository's root "
+                           "manifest; GitHub repository advisories). Classes that keep a rating: own_package, "
+                           "own_repository, name_only_unproven. Classes that do not: other_package_same_repository, "
+                           "name_coincidence. 'none found' can rest on the package alone when the repository could "
+                           "not be read, and monorepo subfolders were not read",
+        "kept_for_a_public_advisory": sum(1 for why in kept.values() if "public_advisory" in why),
+        "public_advisory_lookup": dict(sorted(lookup_counts.items())),
         "rows_with_a_protected_flag": flagged, "rows_that_were_high_or_critical": warnings,
         "thin_but_kept_for_a_record_on_file": dict(sorted(collections.Counter(
             w for why in kept.values() for w in why).items())),

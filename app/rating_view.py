@@ -138,43 +138,52 @@ def _served_labels(db, server_id: str) -> dict:
         Score.server_id == server_id, Score.model_version == mv)).all() if lab}
 
 
+# One statement for a whole batch: first each asked listing with its server's main listing, then every
+# other listing of those servers. A main listing counts only while its registry row exists (app/identity.py).
+_LISTINGS_SQL = """
+SELECT a.server_id AS asked, m.server_id AS main, m.server_id AS listing, m.url, m.name
+  FROM server_identity a JOIN mcp_server_registry m ON m.server_id = a.canonical_server_id
+ WHERE a.server_id IN :ids
+UNION ALL
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name
+  FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
+ WHERE s.canonical_server_id IN :ids AND s.server_id <> s.canonical_server_id
+UNION ALL
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name
+  FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
+ WHERE s.canonical_server_id IN (SELECT a.canonical_server_id FROM server_identity a WHERE a.server_id IN :ids)
+   AND s.server_id <> s.canonical_server_id"""
+
+
 def other_records(db, ids) -> dict:
     """{server_id: [(url, name, labels)]}: the OTHER listings of each server that a public report, a
     version floor or a decided rating names, for served_tier.gate. A server without one is left out.
     Fails open to {} (each listing then answers from its own records), like app/identity.py."""
-    from sqlalchemy import select
+    from sqlalchemy import bindparam, text
 
-    from .identity import canonical_map
     from .identity import enabled as identity_on
-    from .models import McpServerRegistry as Reg
-    from .models import ServerIdentity as Ident
     ids = sorted({i for i in ids if i})
     if not ids or not identity_on():
         return {}
     out, labels = {}, {}
     try:
         with db.begin_nested():
-            main = canonical_map(db, ids)
-            canons = sorted(set(main.values()))
-            named: dict = {}
-            for i in range(0, len(canons), 1000):
-                part = canons[i:i + 1000]
-                mains = db.execute(select(Reg.server_id, Reg.server_id, Reg.url, Reg.name)
-                                   .where(Reg.server_id.in_(part))).all()
-                aliases = db.execute(
-                    select(Ident.canonical_server_id, Reg.server_id, Reg.url, Reg.name)
-                    .join(Reg, Reg.server_id == Ident.server_id)
-                    .where(Ident.canonical_server_id.in_(part), Ident.server_id != Ident.canonical_server_id)
-                    .order_by(Reg.server_id)).all()
-                for canon, sid, url, name in [*mains, *aliases]:
+            sql = text(_LISTINGS_SQL).bindparams(bindparam("ids", expanding=True))
+            main, named = {}, {}
+            for i in range(0, len(ids), 1000):
+                for asked, canon, sid, url, name in db.execute(sql, {"ids": ids[i:i + 1000]}).all():
+                    if asked:
+                        main[asked] = canon
                     if reported(url) or judge_decision(url):
-                        named.setdefault(canon, []).append((sid, url, name))
+                        named.setdefault(canon, {})[sid] = (url, name)
             for sid in ids:
-                for other, url, name in named.get(main[sid], ()):
+                canon = main.get(sid, sid)
+                found = named.get(canon, {})
+                for other in sorted(found, key=lambda o: (o != canon, o)):
                     if other != sid:
                         if other not in labels:
                             labels[other] = _served_labels(db, other)
-                        out.setdefault(sid, []).append((url, name, labels[other]))
+                        out.setdefault(sid, []).append((*found[other], labels[other]))
     except Exception:  # noqa: BLE001 -- an overlay, never a reason to fail a read
         log.warning("records on other listings could not be read", exc_info=True)
         return {}

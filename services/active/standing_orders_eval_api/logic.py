@@ -175,6 +175,21 @@ def _read_dates(
     dates: Dict[str, List[str]] = {}
     for row in rows:
         dates.setdefault(str(row["server_id"]), []).append(str(row["read_date"]))
+
+    # A handshake newer than the newest tool list is the newest reading: judge that one.
+    newest_handshakes = (
+        select(McpHandshakeReading.server_id, func.max(McpHandshakeReading.read_date))
+        .where(McpHandshakeReading.server_id.in_(server_ids))
+        .group_by(McpHandshakeReading.server_id)
+    )
+    if cutoff is not None:
+        newest_handshakes = newest_handshakes.where(
+            McpHandshakeReading.read_date <= cutoff.isoformat()
+        )
+    for server_id, newest in session.execute(newest_handshakes).all():
+        listed = dates.get(str(server_id), [])
+        if not listed or str(newest) > listed[0]:
+            dates[str(server_id)] = [str(newest), *listed[:1]]
     return dates
 
 
@@ -312,7 +327,8 @@ def _names(rows: Iterable[McpToolListSnapshot]) -> set[str]:
 def _complete_name_set(rows: Sequence[McpToolListSnapshot]) -> bool:
     # Session repair 2026-12-30: a reading cut by this module's own row cap is not a
     # complete name set, so it must not produce ADDED or REMOVED findings.
-    if len(rows) >= _MAX_SNAPSHOT_ROWS:
+    # No rows means no list was recorded for the reading, not an empty list.
+    if not rows or len(rows) >= _MAX_SNAPSHOT_ROWS:
         return False
     if any(row.source and row.source.startswith("a2ui_") for row in rows):
         return True
@@ -387,7 +403,7 @@ def _apply_rules(
         elif complete_names:
             _check(checks, "FAIL", "required_tools", "required tool is absent", tool_name=tool_name)
         else:
-            _check(checks, "UNKNOWN", "required_tools", "tool list is truncated", tool_name=tool_name)
+            _check(checks, "UNKNOWN", "required_tools", "tool list is truncated or was not recorded", tool_name=tool_name)
 
     for tool_name in forbidden:
         if tool_name in available:
@@ -395,7 +411,7 @@ def _apply_rules(
         elif complete_names:
             _check(checks, "PASS", "forbidden_tools", "forbidden tool is absent", tool_name=tool_name)
         else:
-            _check(checks, "UNKNOWN", "forbidden_tools", "tool list is truncated", tool_name=tool_name)
+            _check(checks, "UNKNOWN", "forbidden_tools", "tool list is truncated or was not recorded", tool_name=tool_name)
 
     param_rules = _mapping_rules(
         rules,
@@ -607,7 +623,7 @@ def _evaluate_server(
     complete_names = _complete_name_set(latest_rows)
     _apply_rules(rules, latest_rows, latest_handshake, complete_names, checks)
 
-    if not latest_rows:
+    if not latest_rows and not checks:
         status = "UNKNOWN"
     elif any(item["status"] in {"ADDED", "REMOVED", "CHANGED"} for item in findings):
         status = "CHANGED"

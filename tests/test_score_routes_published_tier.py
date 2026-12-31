@@ -56,7 +56,7 @@ PUBLISHED = {"reported": ("CRITICAL", "LOW"), "decided": ("HIGH", "MEDIUM"), "ca
 def eng(tmp_path, monkeypatch):
     for k in ("SERVING_FULL_MODEL_ALLOWLIST", "SERVING_MODEL_VERSION_ORDER", "IDENTITY_RESOLVE"):
         monkeypatch.delenv(k, raising=False)
-    for k in ("UNRATED_DISPLAY", DRC.ENV_SWITCH, DRC.ENV_TIERS):
+    for k in ("UNRATED_DISPLAY", "VERSION_AWARE_RATING", DRC.ENV_SWITCH, DRC.ENV_TIERS):
         monkeypatch.setenv(k, "1")
     monkeypatch.setitem(DRC.DECIDED_TIERS, "example-owner/example-decided-mcp", {
         "date": "2026-12-31", "url": DECIDED, "finding": "f", "decision_id": "RC-TEST", "pinned": "0" * 40,
@@ -180,6 +180,46 @@ def test_detail_without_a_critical_axis(client, sid):
     assert j["derived"]["any_axis_critical"] is False and j["derived"]["critical_axes"] == []
 
 
+def _floor_url():
+    import version_floors as VF
+    name = next(n for (eco, n), v in VF.FLOORS.items() if eco == "npm" and v["state"] in VF.FINDINGS)
+    return "https://www.npmjs.com/package/" + name
+
+
+RECORDS = {"public_report": REPORTED, "version_floor": _floor_url(),
+           "own_review": "https://github.com/" + next(iter(DRC.DECIDED))}
+
+
+def _all_five(j) -> set:
+    return {*_tiers(j), j["axes"]["overall_risk"]["label"]}
+
+
+@pytest.mark.parametrize("kind", RECORDS)
+@pytest.mark.parametrize("model,stored", [("LOW", "LOW"), ("MEDIUM", None), ("CRITICAL", "CRITICAL")])
+def test_a_critical_record_is_critical_in_every_tier_field(client, db, monkeypatch, kind, model, stored):
+    monkeypatch.setenv("VERSION_AWARE_RATING", "1")
+    reg = db.get(McpServerRegistry, "plain")
+    reg.url, reg.risk_tier = RECORDS[kind], stored
+    db.query(McpLlmAxisScore).filter_by(server_id="plain", axis_name="overall_risk").update({"label": model})
+    db.commit()
+    page = public_pages.load_public_view(db, "plain")
+    assert page["tier"] == "CRITICAL" and (page["report"].get("kind") or "public_report") == kind
+    assert _all_five(_get(client, "/verdict/plain/detail").json()) == {"CRITICAL"}
+
+
+def test_the_api_description_says_what_the_tier_is(client):
+    api = client.get("/openapi.json").json()
+    route = api["paths"]["/verdict/{server_id}/detail"]["get"]["description"]
+    fields = api["components"]["schemas"]
+    said = [route] + [fields["VerdictAxisDetailResponse"]["properties"][k]["description"]
+                      for k in ("risk_tier", "verdict")]
+    said.append(fields["DerivedFields"]["properties"]["published_overall_risk"]["description"])
+    for text in said:
+        assert "published overall rating" in text and "public page" in text, text
+    for k in ("any_axis_critical", "critical_axes"):
+        assert "not a rating" in fields["DerivedFields"]["properties"][k]["description"]
+
+
 def test_detail_has_no_tier_when_the_page_has_none(client, db):
     db.query(McpLlmAxisScore).filter_by(server_id="plain", axis_name="overall_risk").delete()
     db.commit()
@@ -278,6 +318,10 @@ def test_dry_run_lists_exactly_the_listings_that_change(eng, db, client, tmp_pat
     line = detail["axis-critical", "detail.risk_tier"]
     assert (line["answer_before"], line["answer_after"]) == ("CRITICAL", "HIGH")
     assert (line["rule"], line["tier_rule"]) == ("detail_fields_disagreed", "page_tier")
+    assert {r["server_id"]: r["page_tier"] for r in rows} == {
+        "reported": "CRITICAL", "reported-alias": "CRITICAL", "decided": "HIGH", "capped": "MEDIUM",
+        "axis-critical": "HIGH"}
+    assert totals["off_page"] == 0 and totals["critical_records"] == {"checked": 1, "not_scored": 0, "flagged": []}
     assert line["critical_axes"] == ["data_sensitivity"] and ("axis-critical", "detail.verdict") not in detail
     assert detail["capped", "detail.risk_tier"]["rule"] == "detail_fields_disagreed"
     assert score["reported-alias"]["answers_as"] == "reported"
@@ -292,6 +336,39 @@ def test_dry_run_lists_exactly_the_listings_that_change(eng, db, client, tmp_pat
     assert totals["listings_read"] == len(SERVERS) + 1
     for sid, r in score.items():                  # "after" is what the routes serve
         assert {a[0]["label"] for a in answers(client, sid).values()} == {r["answer_after"]}
+
+
+def _totals(tool, tmp_path, monkeypatch, capsys) -> tuple:
+    for k in tool.SWITCHES:
+        monkeypatch.setenv(k, os.environ.get(k, ""))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
+    code = tool.main(["--out", str(tmp_path / "o.jsonl")])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_dry_run_fails_when_an_answer_is_not_the_pages(eng, tmp_path, monkeypatch, capsys):
+    tool, real = _tool(), public_pages.load_public_view
+
+    def other(db, sid):
+        view = real(db, sid)
+        return {**view, "tier": "LOW"} if sid == "axis-critical" else view
+    monkeypatch.setattr(public_pages, "load_public_view", other)
+    code, totals = _totals(tool, tmp_path, monkeypatch, capsys)
+    assert code == 1 and totals["off_page"] > 0 and totals["off_record"] == 0
+    rows = [json.loads(x) for x in (tmp_path / "o.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {r["server_id"] for r in rows if r.get("off_page")} == {"axis-critical"}
+
+
+def test_dry_run_flags_a_critical_record_that_is_not_shown(eng, db, tmp_path, monkeypatch, capsys):
+    """A second listing with a record of its own, behind a main listing without one; and a held-back one."""
+    db.add(McpServerRegistry(server_id="rec-dup", name="d", url=REPORTED, risk_tier="LOW"))
+    db.add(ServerIdentity(server_id="rec-dup", base_key="b", identity_key="k", identity_class="repo", rule="t",
+                          canonical_server_id="plain"))
+    db.get(McpServerRegistry, "x402-pay").url = REPORTED
+    db.commit()
+    code, totals = _totals(_tool(), tmp_path, monkeypatch, capsys)
+    flagged = {r["server_id"]: r["reason"] for r in totals["critical_records"]["flagged"]}
+    assert code == 1 and flagged == {"rec-dup": "main_listing_answers", "x402-pay": "held_back"}
 
 
 def test_dry_run_session_refuses_writes(eng, tmp_path):

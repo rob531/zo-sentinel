@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -70,22 +70,31 @@ def _num(x) -> bool:
     return True
 
 
+_TIER_DOC = ("The published overall rating, the one the server's public page shows: LOW, MEDIUM, HIGH, CRITICAL "
+             "or UNRATED. Null when the page shows no rating.")
+
+
 class DerivedFields(BaseModel):
-    published_overall_risk: Optional[str] = None
+    published_overall_risk: Optional[str] = Field(None, description=_TIER_DOC + " Same value as risk_tier.")
     trusted: bool = False
-    model_overall_risk: Optional[str] = None  # the model's own label, before any record or cap
-    # Whether any axis other than overall_risk reads CRITICAL, and which. Not a tier. None = withheld.
-    any_axis_critical: Optional[bool] = None
-    critical_axes: Optional[List[str]] = None
+    model_overall_risk: Optional[str] = Field(None, description=(
+        "The scoring model's own overall label, before any public record, review or publisher cap. It is "
+        "not the published rating. Null when the rating is withheld."))
+    any_axis_critical: Optional[bool] = Field(None, description=(
+        "Whether any single axis other than overall_risk reads CRITICAL. This describes an axis, it is "
+        "not a rating, and it does not change risk_tier. Null when the axes are withheld."))
+    critical_axes: Optional[List[str]] = Field(None, description=(
+        "The axes, other than overall_risk, that read CRITICAL. They are not a rating. Null when the axes "
+        "are withheld."))
 
 
 class VerdictAxisDetailResponse(BaseModel):
     server_id: str
     name: Optional[str] = None
-    verdict: Optional[str] = None
+    verdict: Optional[str] = Field(None, description=_TIER_DOC + " Same value as risk_tier.")
     axes: Dict[str, AxisDetail]
     derived: DerivedFields
-    risk_tier: Optional[str] = None  # None = no tier shown (held-back pool)
+    risk_tier: Optional[str] = Field(None, description=_TIER_DOC)
     scored_at: Optional[datetime] = None
     # Additive (r11-306), the GET /api/verdict/{id} rule (r11-259): an alias listing is answered
     # by its canonical; requested_server_id is the id asked for when it differs.
@@ -101,7 +110,13 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
     return served(db, server_id)
 
 
-@router.get("/verdict/{server_id}/detail", response_model=VerdictAxisDetailResponse)
+@router.get("/verdict/{server_id}/detail", response_model=VerdictAxisDetailResponse,
+            description=("One server's rating and the label of each axis. `risk_tier` is the published overall "
+                         "rating, the one the server's public page shows; `verdict` and "
+                         "`derived.published_overall_risk` are the same value. An axis that reads CRITICAL is "
+                         "named in `derived.critical_axes` and does not change `risk_tier`. A second listing of "
+                         "a server answers with its main listing, and `requested_server_id` is then the id "
+                         "asked for."))
 def get_verdict_axis_detail(
     server_id: str,
     db: Session = Depends(get_session),

@@ -8,6 +8,7 @@ Surfaces compared, before and after:
   detail.risk_tier          GET /verdict/{id}/detail
   detail.verdict            the same route's `verdict` field
   detail.axes.overall_risk  the same route's overall axis label
+  detail.derived            the same route's derived.published_overall_risk
 
 "After" is what the served code answers: app.rating_view.published_scores and the detail route itself.
 "Before" is the earlier rule, kept in this file. An alias listing answers as its canonical, so it is
@@ -20,6 +21,16 @@ verdict and risk_tier gave two answers before; critical_axes names the axes that
 tier_rule is always what the new tier itself rests on. The totals per rule go to stdout, with off_record: lines
 whose new answer is not the tier their record states, and detail_fields_disagree: listings where verdict
 and risk_tier differ, before and after. off_record and the "after" count must be 0.
+
+Every line also carries page_tier: what the listing's public page shows today, read through the page's own
+code (app.public_pages.load_public_view), never taken from the new answer. UNRATED is the page's word; the
+score routes and the overall axis answer null for it. A line whose new answer is not page_tier has
+off_page: true and is counted in off_page (must be 0).
+
+critical_records: every scored listing with a public report, version floor or judge Critical decision is
+checked, changed or not. One that does not answer CRITICAL on every surface is in `flagged`, with the reason.
+
+The exit code is 1 when off_record, off_page, the "after" disagreements or the flagged records are not 0.
 
 The rating switches are read from the environment, and when unset from fly.toml, so the answers are the
 site's. A SERVING_* setting that lives only on the site must be given in the environment. The totals
@@ -46,6 +57,7 @@ SWITCHES = ("RATING_CHANGE_GATE", "RATING_CHANGE_GATE_TIERS", "VERSION_AWARE_RAT
             "SERVING_MODEL_VERSION_ORDER")
 RECORD_KEYS = ("kind", "source", "date", "url", "decision_id", "advisory", "state", "old_tier", "tier")
 SCORE, TIER, VERDICT, AXIS = "score_routes", "detail.risk_tier", "detail.verdict", "detail.axes.overall_risk"
+DERIVED = "detail.derived"
 DISAGREED = "detail_fields_disagreed"
 
 
@@ -117,12 +129,13 @@ def old_detail(db, reg, rows) -> dict:
     from app import rating_view as RV
     mv = _old_model_version(db, reg.server_id)
     if mv is None or S.is_hidden(reg.name, reg.description, reg.url, mv):
-        return {TIER: None, VERDICT: None, AXIS: None}
+        return dict.fromkeys((TIER, VERDICT, AXIS, DERIVED))
     labels = {r.axis_name: r.label for r in rows if r.model_version == mv and r.label}
     tier = _old_risk_tier(labels)
     if RV.published(db, reg, labels, tier)[0] == RV.R.UNRATED:
-        return {TIER: RV.R.UNRATED, VERDICT: RV.R.UNRATED, AXIS: None}
-    return {TIER: tier, VERDICT: reg.risk_tier, AXIS: labels.get("overall_risk")}
+        return {TIER: RV.R.UNRATED, VERDICT: RV.R.UNRATED, AXIS: None, DERIVED: RV.R.UNRATED}
+    return {TIER: tier, VERDICT: reg.risk_tier, AXIS: labels.get("overall_risk"),
+            DERIVED: S.gate(reg.url, reg.name, labels).get("published_overall_risk")}
 
 
 def new_detail(db, sid) -> dict:
@@ -132,14 +145,55 @@ def new_detail(db, sid) -> dict:
     try:
         d = get_verdict_axis_detail(sid, db)
     except HTTPException:
-        return {TIER: None, VERDICT: None, AXIS: None}
+        return dict.fromkeys((TIER, VERDICT, AXIS, DERIVED))
     axis = d.axes.get("overall_risk")
-    return {TIER: d.risk_tier, VERDICT: d.verdict, AXIS: axis.label if axis else None}
+    return {TIER: d.risk_tier, VERDICT: d.verdict, AXIS: axis.label if axis else None,
+            DERIVED: d.derived.published_overall_risk}
+
+
+def page_tier(db, sid):
+    """What the listing's public page shows now: its main listing's tier, UNRATED, or None."""
+    from app import public_pages
+    from app.identity import canonical_of
+    view = public_pages.load_public_view(db, canonical_of(db, sid))
+    if view is None or view["held_back"]:
+        return None
+    return "UNRATED" if view["status"] == "unrated" else view["tier"]
+
+
+def is_page_answer(surface, answer, page) -> bool:
+    """The score routes and the overall axis have no row at all for an Unrated server."""
+    return answer == (None if page == "UNRATED" and surface in (SCORE, AXIS) else page)
+
+
+def critical_record(db, reg):
+    """None when this listing has no record that sets CRITICAL, else (answers, reason). answers is None
+    when the listing that answers was never scored; reason is None when every surface says CRITICAL."""
+    from sqlalchemy import select
+
+    from app import rating_view as RV
+    from app.models import McpLlmAxisScore as Score
+    from trust_gating_override import REPORTED_TIER, reported
+    if reported(reg.url) is None:
+        return None
+    main = RV.pool_safe_canonical(db, reg.server_id)
+    rows = db.execute(select(Score).where(Score.server_id == main)).scalars().all()
+    if not rows:
+        return None, None
+    answers = {SCORE: _overall(RV.published_scores(db, main, newest_per_axis(rows))[0]), **new_detail(db, main)}
+    if set(answers.values()) == {REPORTED_TIER}:
+        return answers, None
+    if main != reg.server_id:
+        return answers, "main_listing_answers"
+    if RV.tier_hidden(db, main):
+        return answers, "held_back"
+    return answers, "no_overall_label" if _overall(newest_per_axis(rows)) is None else "not_critical"
 
 
 def surely_same(reg, rows) -> bool:
     """True only when no surface can change, decided without a query: one label everywhere, no record,
-    no CRITICAL axis beside a lower tier, and enough answered axes that the Unrated rule cannot apply whatever our own checks found."""
+    no CRITICAL axis beside a lower tier, and enough answered axes that the Unrated rule cannot apply
+    whatever our own checks found."""
     import rating_evidence as R
     import served_tier as S
     from serving_version_order import serving_version_order
@@ -198,19 +252,24 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
     seen, scored, off, last, changed = 0, 0, 0, "", {}
     listings, per_rule, moves = set(), collections.Counter(), collections.Counter()
     disagree = collections.Counter(before=0, after=0)
+    off_page, records = 0, {"checked": 0, "not_scored": 0, "flagged": []}
 
     def emit(reg, found, two, answers_as=None):
-        nonlocal off
+        nonlocal off, off_page
         disagree.update(when for when, differs in zip(("before", "after"), two) if differs)
         if found:
             listings.add(reg.server_id)
+            page = page_tier(db, reg.server_id)
         for surface, before, after, rule, record, extra in found:
             shown_rule = "duplicate_of_main" if answers_as else rule
             per_rule[f"{surface}|{shown_rule}"] += 1
             moves[f"{surface}|{before}->{after}"] += 1
             off += off_record(after, extra["tier_rule"], record)
+            wrong = not is_page_answer(surface, after, page)
+            off_page += wrong
             write({"server_id": reg.server_id, "name": reg.name, "url": reg.url, "surface": surface,
-                   "answer_before": before, "answer_after": after, "rule": shown_rule, "record": record, **extra,
+                   "answer_before": before, "answer_after": after, "page_tier": page, "rule": shown_rule,
+                   "record": record, **extra, **({"off_page": True} if wrong else {}),
                    **({"answers_as": answers_as, "main_rule": rule} if answers_as else {})})
 
     while True:
@@ -224,6 +283,14 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
             scores[r.server_id].append(r)
         for reg in regs:
             seen += 1
+            held_to = critical_record(db, reg)
+            if held_to is not None:
+                answers, reason = held_to
+                records["not_scored" if answers is None else "checked"] += 1
+                if reason:
+                    records["flagged"].append({"server_id": reg.server_id, "name": reg.name, "url": reg.url,
+                                               "reason": reason, "answers": answers,
+                                               "page_tier": page_tier(db, reg.server_id)})
             rows = scores.get(reg.server_id)
             if not rows:
                 continue
@@ -256,7 +323,8 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
         db.expunge_all()
     return {"listings_read": seen, "listings_scored": scored, "listings_changed": len(listings),
             "changes_per_surface_and_rule": dict(sorted(per_rule.items())),
-            "moves": dict(sorted(moves.items())), "off_record": off,
+            "moves": dict(sorted(moves.items())), "off_record": off, "off_page": off_page,
+            "critical_records": records,
             "detail_fields_disagree": dict(disagree),
             "switches": {k: os.environ.get(k) for k in SWITCHES}}
 
@@ -278,7 +346,8 @@ def main(argv=None) -> int:
     finally:
         db.close()
     print(json.dumps(totals, indent=2))
-    return 1 if totals["off_record"] or totals["detail_fields_disagree"]["after"] else 0
+    return 1 if (totals["off_record"] or totals["off_page"] or totals["detail_fields_disagree"]["after"]
+                 or totals["critical_records"]["flagged"]) else 0
 
 
 if __name__ == "__main__":

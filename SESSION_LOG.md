@@ -315,3 +315,7 @@ Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callb
 ## 2026-12-31T21:55:00Z
 Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
 Routes: none changed while the switch is off
+
+## 2026-12-31T22:40:00Z
+Known vulnerabilities panel: each advisory row now says which releases the advisory names as fixed (or that none is named), and the panel opens with a line saying an advisory is about the package or repository and may concern earlier releases only. /api/servers/{id}/vulns gains fixed_in per advisory and scope_note. Wording waits for the rating judge.
+Routes: /api/servers/{id}/vulns

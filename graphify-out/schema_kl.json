@@ -1,6 +1,6 @@
 {
-  "built_at": "2026-12-24T16:41:32+00:00",
-  "built_at_commit": "d956f372",
+  "built_at": "2026-12-31T19:56:55+00:00",
+  "built_at_commit": "800e7cf0d",
   "models": {
     "ApiKey": {
       "column_meta": {
@@ -919,6 +919,60 @@
       "relationships": [],
       "required_construct": [],
       "table": "mcp_unauth_access"
+    },
+    "McpVerdictEditLog": {
+      "column_meta": {
+        "edited_at": {
+          "has_default": true,
+          "nullable": false,
+          "primary_key": false
+        },
+        "id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": true
+        },
+        "new_values": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "old_values": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "org_id": {
+          "has_default": false,
+          "nullable": true,
+          "primary_key": false
+        },
+        "server_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        },
+        "user_id": {
+          "has_default": false,
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "columns": [
+        "edited_at",
+        "id",
+        "new_values",
+        "old_values",
+        "org_id",
+        "server_id",
+        "user_id"
+      ],
+      "relationships": [],
+      "required_construct": [
+        "server_id",
+        "user_id"
+      ],
+      "table": "mcp_verdict_edit_log"
     },
     "Org": {
       "column_meta": {

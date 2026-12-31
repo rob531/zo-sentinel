@@ -12,8 +12,8 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import McpServerRegistry
-from app.rbac import require_role
+from app.models import McpServerRegistry, McpVerdictEditLog
+from app.rbac import require_current_role, require_role
 from app.security import Principal, get_principal
 
 router = APIRouter(prefix="/servers", tags=["verdicts"])
@@ -33,6 +33,9 @@ class ServerVerdictResponse(BaseModel):
     # canonical, and whether the labels are withheld (held-back pool, as on the public page).
     requested_server_id: Optional[str] = None
     tier_withheld: bool = False
+
+_EDITABLE = ("verdict", "verdict_reasoning", "confidence", "risk_tier", "trust_score")
+
 
 class UpdateVerdictRequest(BaseModel):
     """Request model for updating a server's verdict"""
@@ -136,15 +139,18 @@ def update_server_verdict(
     server_id: str,
     request: UpdateVerdictRequest,
     sess: Session = Depends(get_session),
-    principal: Principal = Depends(require_role("admin"))
+    principal: Principal = Depends(require_current_role("admin"))
 ):
-    """Update a server's verdict (admin-only)"""
+    """Update a server's verdict (admin-only, by the user's current role). Each change is
+    recorded in mcp_verdict_edit_log in the same transaction: no record, no change."""
     server = sess.execute(
         select(McpServerRegistry).where(McpServerRegistry.server_id == server_id)
     ).scalar_one_or_none()
 
     if not server:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+
+    old = {f: getattr(server, f) for f in _EDITABLE}
 
     server.verdict = request.verdict
     server.verdict_reasoning = request.verdict_reasoning
@@ -153,6 +159,10 @@ def update_server_verdict(
     if request.trust_score is not None:
         server.trust_score = request.trust_score
 
+    sess.add(McpVerdictEditLog(
+        server_id=server.server_id, user_id=principal.user_id, org_id=principal.org_id,
+        old_values=old, new_values={f: getattr(server, f) for f in _EDITABLE},
+    ))
     sess.commit()
 
     return ServerVerdictResponse(

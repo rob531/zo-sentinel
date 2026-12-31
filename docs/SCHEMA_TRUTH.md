@@ -11,7 +11,7 @@ This file is DESCRIPTIVE. It reports what exists; it does not propose what shoul
 
 ```python
 from app.db import get_session                  # the one session dependency
-from app.models import <Model>                  # <Model> MUST be one of the 22 below
+from app.models import <Model>                  # <Model> MUST be one of the 23 below
 ```
 
 Test-time dependency override -- the only correct spelling:
@@ -51,7 +51,7 @@ case/plural variants of classes that DO exist:
 Python matches class names character for character: `MCP...` is never right, and no class
 is plural. Copy the spelling out of the table below rather than reconstructing it.
 
-## `app.models` -- all 22 classes, exhaustive
+## `app.models` -- all 23 classes, exhaustive
 
 | class | `__tablename__` | columns |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 | `FreshnessStat` | `freshness_stats` | 4 |
 | `McpUnauthAccess` | `mcp_unauth_access` | 5 |
 | `McpListingHistory` | `mcp_listing_history` | 10 |
+| `McpVerdictEditLog` | `mcp_verdict_edit_log` | 7 |
 | `McpToolListSnapshot` | `mcp_tool_list_snapshots` | 11 |
 | `McpHandshakeReading` | `mcp_handshake_readings` | 15 |
 | `McpRegistryEvent` | `mcp_registry_events` | 12 |
@@ -97,6 +98,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 - `FreshnessStat` (`freshness_stats`): `surface`, `payload`, `computed_at`, `compute_seconds`
 - `McpUnauthAccess` (`mcp_unauth_access`): `server_id`, `url`, `unauth_access`, `source`, `updated_at`
 - `McpListingHistory` (`mcp_listing_history`): `id`, `server_id`, `listing_sha256`, `name`, `registry_source`, `url`, `description`, `changed_fields`, `lane`, `observed_at`
+- `McpVerdictEditLog` (`mcp_verdict_edit_log`): `id`, `server_id`, `user_id`, `org_id`, `old_values`, `new_values`, `edited_at`
 - `McpToolListSnapshot` (`mcp_tool_list_snapshots`): `id`, `server_id`, `read_date`, `tool_name`, `title`, `description`, `param_names`, `annotations`, `tool_sha256`, `source`, `observed_at`
 - `McpHandshakeReading` (`mcp_handshake_readings`): `id`, `server_id`, `read_date`, `init_status`, `tools_status`, `protocol_version`, `server_name`, `server_version`, `instructions`, `capabilities`, `www_auth`, `tool_count`, `tools_sha256`, `source`, `observed_at`
 - `McpRegistryEvent` (`mcp_registry_events`): `id`, `registry_name`, `version`, `server_id`, `published_at`, `remote_host`, `remote_path`, `registry_type`, `ecosystem`, `package`, `source`, `observed_at`
@@ -105,7 +107,7 @@ is plural. Copy the spelling out of the table below rather than reconstructing i
 
 ## `app.models` -- all public top-level names, exhaustive
 
-`ApiKey`, `AskCorpusDoc`, `Base`, `BigInteger`, `Boolean`, `CadenceJobRun`, `DateTime`, `Float`, `ForeignKey`, `FreshnessStat`, `Integer`, `JSON`, `Mapped`, `McpHandshakeReading`, `McpListingHistory`, `McpLlmAxisScore`, `McpPackageProvenance`, `McpRegistryEvent`, `McpScoreDispute`, `McpServerRegistry`, `McpToolListSnapshot`, `McpUnauthAccess`, `Optional`, `Org`, `Perspective`, `PerspectiveEvent`, `PerspectiveSnapshot`, `ServerIdentity`, `String`, `Text`, `ThreatIntelRef`, `UniqueConstraint`, `User`, `VulnAdvisory`, `VulnLink`, `datetime`, `func`, `mapped_column`
+`ApiKey`, `AskCorpusDoc`, `Base`, `BigInteger`, `Boolean`, `CadenceJobRun`, `DateTime`, `Float`, `ForeignKey`, `FreshnessStat`, `Integer`, `JSON`, `Mapped`, `McpHandshakeReading`, `McpListingHistory`, `McpLlmAxisScore`, `McpPackageProvenance`, `McpRegistryEvent`, `McpScoreDispute`, `McpServerRegistry`, `McpToolListSnapshot`, `McpUnauthAccess`, `McpVerdictEditLog`, `Optional`, `Org`, `Perspective`, `PerspectiveEvent`, `PerspectiveSnapshot`, `ServerIdentity`, `String`, `Text`, `ThreatIntelRef`, `UniqueConstraint`, `User`, `VulnAdvisory`, `VulnLink`, `datetime`, `func`, `mapped_column`
 
 (That list includes third-party names re-exported by the module -- `Base` is genuinely
 importable from `app.models`, but prefer importing SQLAlchemy names from SQLAlchemy.)

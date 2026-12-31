@@ -5,7 +5,7 @@
     "app/db.py"
   ],
   "app_models": {
-    "count": 22,
+    "count": 23,
     "classes": [
       "Org",
       "User",
@@ -24,6 +24,7 @@
       "FreshnessStat",
       "McpUnauthAccess",
       "McpListingHistory",
+      "McpVerdictEditLog",
       "McpToolListSnapshot",
       "McpHandshakeReading",
       "McpRegistryEvent",
@@ -326,6 +327,22 @@
         ]
       },
       {
+        "class": "McpVerdictEditLog",
+        "tablename": "mcp_verdict_edit_log",
+        "bases": [
+          "Base"
+        ],
+        "columns": [
+          "id",
+          "server_id",
+          "user_id",
+          "org_id",
+          "old_values",
+          "new_values",
+          "edited_at"
+        ]
+      },
+      {
         "class": "McpToolListSnapshot",
         "tablename": "mcp_tool_list_snapshots",
         "bases": [
@@ -451,6 +468,7 @@
       "McpServerRegistry",
       "McpToolListSnapshot",
       "McpUnauthAccess",
+      "McpVerdictEditLog",
       "Optional",
       "Org",
       "Perspective",

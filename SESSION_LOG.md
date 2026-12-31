@@ -304,3 +304,7 @@ Routes: /versions/{id}
 ## 2026-12-31T20:05:00Z
 Sign-up rules: self-service sign-up makes a member (or viewer) of a new organisation; adding someone to an existing organisation or giving a higher role takes an admin of that organisation; the OAuth test stub is dev/CI only. Tests in tests/app/test_signup_rules.py; deploy smoke updated to match.
 Routes: /auth/register, /auth/oauth/{provider}/callback
+
+## 2026-12-31T20:25:00Z
+Verdict update route: each change is recorded (who, when, before and after) in mcp_verdict_edit_log (migration 0024, append-only for the app role), written in the same transaction as the change; the route checks the user's current role in the database. Skeleton test uses unique names on the shared test database.
+Routes: PUT /servers/{id}/verdict

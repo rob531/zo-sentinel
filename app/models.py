@@ -290,6 +290,21 @@ class McpListingHistory(Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class McpVerdictEditLog(Base):
+    """One row per change made through PUT /servers/{id}/verdict (migration 0024): who, when, and
+    the fields before and after. Append-only. Written in the same transaction as the change, so a
+    change that cannot be recorded is not made. Writer: server_verdict_router. No page reads it."""
+    __tablename__ = "mcp_verdict_edit_log"
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True,
+                                    autoincrement=True)
+    server_id: Mapped[str] = mapped_column(String(128), index=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    org_id: Mapped[Optional[str]] = mapped_column(String(64))
+    old_values: Mapped[Optional[dict]] = mapped_column(JSON)
+    new_values: Mapped[Optional[dict]] = mapped_column(JSON)
+    edited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class McpToolListSnapshot(Base):
     """One tool as read from a server on one date (migration 0022). Append-only, starts empty.
     Writer: the twin-source loader (owner DSN, separate change). Readers: twin services. No tier

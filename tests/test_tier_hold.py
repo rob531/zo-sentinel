@@ -58,7 +58,10 @@ def test_importer_never_overwrites_a_listing():
     src = (ROOT / "harvest" / "sprint_import.py").read_text(encoding="utf-8")
     inserts = re.findall(r"INSERT INTO mcp_server_registry.*?ON CONFLICT \(server_id\) DO (\w+)", src, re.S)
     assert inserts and set(inserts) == {"NOTHING"}
-    assert not re.search(r"UPDATE\s+mcp_server_registry\s+SET[^;\"]*\b(name|url|description)\s*=", src, re.S | re.I)
+    # One exception: a name now held by another repository (by GitHub's id) starts over, without a rating.
+    updates = re.findall(r"UPDATE\s+mcp_server_registry\s+SET.*?WHERE[^\n]*", src, re.S | re.I)
+    assert len(updates) == 1
+    assert "risk_tier = 'unassessed' WHERE server_id = %s AND gh_repo_id = %s" in updates[0]
 
 
 def test_changed_listing_goes_to_history_not_the_registry():

@@ -4,8 +4,11 @@ Idempotent (ON CONFLICT DO NOTHING); rerun anytime. Fail-closed; unknown!=zero;
 risk_tier always 'unassessed'; sids minted with the SAME per-lane functions the
 container promoters use, so later daemon activity merges instead of forking."""
 import atexit, json, glob, hashlib, os, re, socket, subprocess, sys, time, datetime
-import psycopg2
-from psycopg2.extras import execute_values
+try:
+    import psycopg2
+    from psycopg2.extras import execute_values
+except ImportError:            # reading a harvest and comparing it needs no database driver
+    psycopg2 = execute_values = None
 
 DIR = r"D:\zo\runs\sprint200k"
 DSN_FILE, PORT, APP = r"D:\zo\runs\rescore_20260703\_dsn.txt", 15432, "mcplookup-db"
@@ -430,6 +433,98 @@ def record_listing_changes(con, cur, harvested, existing):
         con.commit()
     return "re-harvested=%d changed=%d" % (len(known), len(changed))
 
+REPO_CHANGES_FILE = DIR + r"\repository_changes.jsonl"
+REPO_CHANGE_CAP = 200          # more than this in one run is a fault in the harvest, not that many new owners
+
+def newest_observations(rows):
+    """{server_id: the row read last} for GitHub rows that carry a repository id. The importer reads
+    every harvest file, so the same name can appear many times, also under two repositories."""
+    out = {}
+    for r in rows:
+        if r[2] != "github" or not r[7] or not r[6].get("harvested_at"):
+            continue
+        if r[0] not in out or r[6]["harvested_at"] > out[r[0]][6]["harvested_at"]:
+            out[r[0]] = r
+    return out
+
+def another_repository(a, b):
+    """Do two harvest rows of one name describe two repositories? By id; without one, by the creation
+    date, which a repository keeps for life. Unknown is not a difference."""
+    if a[7] and b[7]:
+        return int(a[7]) != int(b[7])
+    x, y = a[6].get("created_at"), b[6].get("created_at")
+    return bool(x and y) and x != y
+
+def current_repositories(rows, newest):
+    """The rows, with a row about an earlier repository of a name replaced by the one read last."""
+    return [newest[r[0]] if r[0] in newest and another_repository(r, newest[r[0]]) else r for r in rows]
+
+def changed_repositories(newest, stored):
+    """[(server_id, stored id, row)] for names now held by another repository than the stored one.
+    stored: {server_id: gh_repo_id}. No stored id: nothing to compare, so nothing is said."""
+    return [(sid, int(stored[sid]), r) for sid, r in sorted(newest.items())
+            if stored.get(sid) and int(stored[sid]) != int(r[7])]
+
+def read_later(registry_row, row):
+    """Was the harvest row read after the one the registry row came from?"""
+    try:
+        meta = registry_row.get("metadata") or {}
+        meta = meta if isinstance(meta, dict) else json.loads(meta)
+        return row[6]["harvested_at"] > (meta.get("harvested_at") or "")
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+def rating_records(registry_row):
+    """Reports, version floors and decisions a listing's rating rests on (identity_switch.protected)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "canonical"))
+    import identity_switch
+    return identity_switch.protected(registry_row)
+
+def reset_changed_repositories(con, cur, newest):
+    """The rating of a repository is not the rating of the next one under the same name (0013). When the
+    id GitHub gives for a name is not the stored one, the listing becomes the new repository's: its own
+    description, its own id, no rating until it is scored. The pages read the rating from the scores, so
+    those leave with it: each one is written to score_change_events (new label empty), and the whole row
+    and its scores to REPO_CHANGES_FILE first, which is enough to put them back.
+    A listing whose rating rests on a record keeps it and is only counted: a person decides that one."""
+    cur.execute("SELECT server_id, gh_repo_id FROM mcp_server_registry "
+                "WHERE registry_source = 'github' AND gh_repo_id IS NOT NULL")
+    stored = dict(cur.fetchall())
+    due, n = changed_repositories(newest, stored), {"reset": 0, "kept_for_a_record": 0, "older_reading": 0}
+    said = "compared=%d different=%d" % (len(stored.keys() & newest.keys()), len(due))
+    if len(due) > REPO_CHANGE_CAP:
+        return said + " -- more than %d, nothing reset: look at the harvest" % REPO_CHANGE_CAP
+    for sid, old_id, r in due:
+        cur.execute("SELECT row_to_json(r) FROM mcp_server_registry r WHERE server_id = %s", (sid,))
+        was = cur.fetchall()[0][0]
+        if not read_later(was, r):
+            n["older_reading"] += 1
+            continue
+        if rating_records(was):
+            n["kept_for_a_record"] += 1
+            log("repository id differs, rating rests on a record, left as it is: %s" % sid)
+            continue
+        cur.execute("SELECT row_to_json(s) FROM mcp_llm_axis_scores s WHERE server_id = %s", (sid,))
+        with open(REPO_CHANGES_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"server_id": sid, "from": old_id, "to": int(r[7]), "at": r[5], "registry": was,
+                                "scores": [x for (x,) in cur.fetchall()]}, default=str) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        cur.execute("UPDATE mcp_server_registry SET url = %s, description = %s, metadata = %s, gh_repo_id = %s, "
+                    "gh_node_id = NULL, gh_id_set_at = %s, last_seen = %s, last_scanned = %s, trust_score = NULL, "
+                    "verdict = 'unknown', verdict_reasoning = '', confidence = NULL, last_assessed = NULL, "
+                    "risk_tier = 'unassessed' WHERE server_id = %s AND gh_repo_id = %s",
+                    (r[3], r[4], json.dumps(r[6]), int(r[7]), r[5], r[5], r[5], sid, old_id))
+        if cur.rowcount:
+            cur.execute("INSERT INTO score_change_events (server_id, axis_name, model_version, run_id, prev_label, "
+                        "prev_label_index, prev_p_top, prev_scored_at) SELECT server_id, axis_name, model_version, "
+                        "%s, label, label_index, p_top, scored_at FROM mcp_llm_axis_scores WHERE server_id = %s",
+                        ("repo-id:%d>%d" % (old_id, int(r[7])), sid))
+            cur.execute("DELETE FROM mcp_llm_axis_scores WHERE server_id = %s", (sid,))
+            n["reset"] += 1
+        con.commit()
+    return said + "".join(" %s=%d" % kv for kv in n.items())
+
 def rows_from_file(path):
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     out, bad = [], 0
@@ -463,14 +558,16 @@ def rows_from_file(path):
     return out, bad
 
 def main():
-    tuples, seen = [], set()
+    tuples, seen, newest = [], set(), {}
     for path in glob.glob(DIR + r"\*.jsonl"):
         rows, bad = rows_from_file(path)
         fresh = 0
+        newest = newest_observations([*newest.values(), *rows])
         for r in rows:
             if r[0] in seen: continue
             seen.add(r[0]); tuples.append(r); fresh += 1
         log("%s: rows=%d fresh=%d fail_closed=%d" % (path.split("\\")[-1], len(rows), fresh, bad))
+    tuples = current_repositories(tuples, newest)
     prepared = [(sid, name, src, url, desc, None, "unknown", "", None, None, now, now, now, 1,
                  "unassessed", json.dumps(meta), ghid)
                 for (sid, name, src, url, desc, now, meta, ghid) in tuples]
@@ -578,6 +675,13 @@ def main():
         log("nothing net-new to insert")
     cur.execute("SELECT count(*) FROM mcp_server_registry"); after = cur.fetchone()[0]
     log("prod before=%d after=%d net_new=%d" % (before, after, after - before))
+    # Names now held by another repository (0013): before the listing history, which compares with
+    # the registry row. Any failure here is logged and the import stands.
+    try:
+        log("repository ids: %s" % reset_changed_repositories(con, cur, newest))
+    except Exception as e:  # noqa: BLE001
+        con.rollback()
+        log("repository ids not compared to the end (%s)" % e)
     # Listings that changed since we first imported them (0021). The registry row is left as it
     # is: it is the listing that was scored. Any failure here is logged and the import stands.
     try:

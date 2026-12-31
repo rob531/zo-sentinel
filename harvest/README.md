@@ -63,7 +63,13 @@ and the old row keeps its `trust_score` and `verdict`.
 `emit()` now captures `gh_repo_id` / `gh_node_id`. They were **always in the
 search response** — we simply never copied them — so forward capture costs zero
 extra API quota. Migration `0013` gives them a home as a **nullable, non-unique**
-column; nothing about insert behaviour changes yet.
+column; insert behaviour is unchanged.
+
+`sprint_import.py` compares the id with the stored one on every run. Another id
+under the same name is another repository: the listing starts over, unassessed,
+and what it held goes to `repository_changes.jsonl` and `score_change_events`.
+Rows stored without an id are not compared. The `repository ids:` line in the
+import log is the running count.
 
 **Do not add a unique index without reading `0013`'s docstring.** `server_id` and
 `gh_repo_id` are two conflict targets, one INSERT names one target, and a row

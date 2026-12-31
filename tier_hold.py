@@ -8,7 +8,8 @@ package, a handshake with the running server, or a review. A HIGHER tier applies
 
 How the rule holds today, with nothing switched on: the importer inserts a listing once and never
 updates it (harvest/sprint_import.py, ON CONFLICT DO NOTHING), so the registry row stays the listing
-that was rated; a changed listing is recorded in mcp_listing_history and the page says so. The
+that was rated (one exception: when GitHub's id shows the name is now another repository, the row becomes
+that repository's, with no rating); a changed listing is recorded in mcp_listing_history and the page says so. The
 canonical listing of a merged identity is not chosen by tier (tools/canonical/identity_rules.py).
 tests/test_tier_hold.py pins both.
 

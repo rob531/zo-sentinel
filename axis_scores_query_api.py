@@ -292,6 +292,9 @@ def get_axis_scores(
 ):
     if cursor:
         _decode_cursor(cursor)  # a malformed cursor is a 400 before any read
+    # A second listing of a server reads its canonical's rows, as /axis-scores/servers/{id} does.
+    if server_id:
+        server_id = pool_safe_canonical(db, server_id)
     shown_only = tuple(_shown_filters(db, server_id))
     # Collect limit + 1 rows the route may show. The extra one means another page exists,
     # and next_cursor anchors on the LAST RETURNED row, so `rows`, `next_cursor` and `total`

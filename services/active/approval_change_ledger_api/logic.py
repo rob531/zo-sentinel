@@ -19,6 +19,7 @@ from app.models import (
     McpToolListSnapshot,
     McpHandshakeReading,
 )
+from app.rating_view import reading_listing
 
 
 def _validate_date(date_str: str) -> str:
@@ -177,6 +178,8 @@ def get_approval_change_ledger(
     # ------------------------------------------------------------------
     if since is not None:
         _validate_date(since)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(db, server_id, McpToolListSnapshot, read_date=since)
 
     # ------------------------------------------------------------------
     # Load all snapshots for the server (single query, filtered by server_id).

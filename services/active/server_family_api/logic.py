@@ -13,6 +13,7 @@ from app.models import (
     McpToolListSnapshot as _Snapshot,
     ServerIdentity as _ServerIdentity,
 )
+from app.rating_view import reading_listing
 
 __all__ = ["get_server_family"]
 
@@ -511,6 +512,8 @@ def get_server_family(
         raise TypeError(f"Unexpected keyword argument(s): {unexpected}")
 
     read_date = _parse_read_date(read_date)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(session, server_id, _Snapshot, _Handshake, _RegistryEvent, read_date=read_date)
 
     target_groups = _target_groups(session, server_id, read_date)
     target_group = _choose_group(target_groups)

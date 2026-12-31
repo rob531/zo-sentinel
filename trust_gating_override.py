@@ -789,12 +789,17 @@ def is_masquerade(url: str | None, name: str | None) -> bool:
     h = host_of(url)
     if h:
         cands += [lbl for lbl in h.split(".") if lbl not in ("com", "io", "ai", "net", "org", "co", "dev", "app", "www")]
-    for c in cands:
+    for c in (part for label in cands for part in _label_parts(label)):
         folded, plain = _fold(c), _plain(c)
         # squat = folding turned it INTO a brand, but it isn't spelled as that brand
         if folded in WELL_KNOWN_BRANDS and plain != folded:
             return True
     return False
+
+
+def _label_parts(label: str) -> list[str]:
+    """The label itself, then its parts between hyphens and underscores."""
+    return [label, *(p for p in re.split(r"[-_]", label) if p and p != label)]
 
 
 def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -> dict:
@@ -968,6 +973,10 @@ def _self_test() -> int:
 
     r_empty = trust_gate("https://github.com/nobody/x", "x", {"overall_risk": ""})
     check("zero_ripple_empty_passthrough", r_empty["published_overall_risk"] == "")
+
+    for murl, flagged in (("https://github.com/micr0soft-tools/x", True), ("https://g00gle-cloud.example.org/mcp", True),
+                          ("https://github.com/redis-tools/x", False), ("https://github.com/madeup-owner/x", False)):
+        check(f"look_alike_part_{murl}", is_masquerade(murl, "x") is flagged)
 
     failed = [name for name, ok in checks if not ok]
     print(f"trust_gating_override self_test: {len(checks) - len(failed)}/{len(checks)} PASS (failed={len(failed)})")

@@ -300,3 +300,7 @@ repo_advisory_reader after its first tower run: stops by itself at a call-allowa
 ## 2026-12-31T18:20:00Z
 Versions data: added npm:@antv/mcp-server-antv (MAL-2026-4068), pypi:mcp-pinot-server (GHSA-73cv-556c-w3g6) and pypi:arize-phoenix (GHSA-gfv3-m769-5xm3), first seen by the advisory reader's repository pass; @antv/mcp-server-chart was already held. Version floor refresh (dry run): both @antv packages PAST_ONLY, no floor starts. No rating changes.
 Routes: /versions/{id}
+
+## 2026-12-31T20:05:00Z
+Sign-up rules: self-service sign-up makes a member (or viewer) of a new organisation; adding someone to an existing organisation or giving a higher role takes an admin of that organisation; the OAuth test stub is dev/CI only. Tests in tests/app/test_signup_rules.py; deploy smoke updated to match.
+Routes: /auth/register, /auth/oauth/{provider}/callback

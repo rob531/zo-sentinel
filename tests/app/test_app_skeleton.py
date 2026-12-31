@@ -19,10 +19,20 @@ def test_auth_and_rbac_end_to_end():
     with TestClient(app) as c:  # context manager fires lifespan -> init_db()
         assert c.get("/health").json()["status"] == "ok"
 
-        assert c.post("/auth/register", json={"email": "admin@x.io", "password": "pw",
-                      "org_id": "org1", "role": "admin"}).status_code == 201
+        # The first admin of an organisation is seeded on the server side; sign-up
+        # never hands that role out by request.
+        from app.db import SessionLocal
+        from app.models import Org, User
+        from app.security import hash_password
+        with SessionLocal() as s:
+            s.add(Org(id="org1", name="org1"))
+            s.add(User(id=str(uuid.uuid4()), email="admin@x.io", org_id="org1", role="admin",
+                       password_hash=hash_password("pw")))
+            s.commit()
+        seeded = c.post("/auth/login", json={"email": "admin@x.io", "password": "pw"}).json()["access_token"]
         assert c.post("/auth/register", json={"email": "member@x.io", "password": "pw",
-                      "org_id": "org1", "role": "member"}).status_code == 201
+                      "org_id": "org1", "role": "member"},
+                      headers={"Authorization": f"Bearer {seeded}"}).status_code == 201
         # duplicate email -> 409
         assert c.post("/auth/register", json={"email": "member@x.io", "password": "pw",
                       "org_id": "org1"}).status_code == 409

@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -160,8 +161,16 @@ def assessment_payload(view: dict) -> dict:
     return base
 
 
+def _one_line(value) -> str:
+    """Listing text for a text answer: whitespace runs become one space, and control, format and
+    other unprintable characters (Unicode C*) are left out. structuredContent keeps the stored text."""
+    kept = (" " if c.isspace() else c for c in str(value or "")
+            if c.isspace() or not unicodedata.category(c).startswith("C"))
+    return " ".join("".join(kept).split())
+
+
 def _assessment_text(p: dict) -> str:
-    lines = [f"{p['name']} ({p['server_id']})"]
+    lines = [f"{_one_line(p['name']) or p['server_id']} ({p['server_id']})"]
     if p["status"] == "assessed":
         ev = f", model certainty {p['model_certainty']:.2f}" if p.get("model_certainty") is not None else ""
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
@@ -446,7 +455,8 @@ def call_tool(name: str, args: dict) -> dict:
                   "page": f"{o}/s/{r[0]}"} for r in rows]
         if not items:
             return _tool_text(f"No assessed servers match '{q}'.", {"results": []})
-        txt = "\n".join(f"- {i['name']} [{i['source']}] id={i['server_id']}" for i in items)
+        txt = "\n".join(f"- {_one_line(i['name']) or i['server_id']} [{_one_line(i['source'])}] id={i['server_id']}"
+                        for i in items)
         return _tool_text(txt + "\nCall get_assessment with an id for details.", {"results": items})
 
     return _tool_text(f"Unknown tool {name}.", is_error=True)

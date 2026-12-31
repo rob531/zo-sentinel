@@ -22,6 +22,13 @@ Under the same switch an advisory is attached to a repository only when that rep
 advisory's OWN (own_repositories), never because the advisory merely mentions it (a fix commit in
 another project, a researcher's write-up, an issue elsewhere). Records ingested under that rule
 carry OWN_REPO_RULE among their identities; the linker trusts repository keys only on those.
+
+Two more limits under the switch, both about WHICH LISTING an advisory lands on (link_basis):
+  * a listing that is a folder inside a repository is not that repository, so it takes no
+    repository link (an advisory for one package of a shared repository does not land on the
+    folders of the others);
+  * a package a listing merely declares in its metadata (a fork keeps its parent's package name,
+    a project lists a dependency) links only when the advisory's own repository is the listing's.
 """
 from __future__ import annotations
 
@@ -92,6 +99,43 @@ def pkg_key(ecosystem: Optional[str], name: Optional[str]) -> Optional[str]:
     eco = {"pypi": "pypi", "npm": "npm", "go": "go", "github": "github",
            "cargo": "cargo", "rubygems": "rubygems"}.get(eco, eco)
     return canonical(f"pkg:{eco}/{name.strip().lower()}")
+
+
+_FOLDER = re.compile(r"(github\.com|gitlab\.com|bitbucket\.org)/[^/]+/[^/]+/(?:-/)?(?:tree|blob|src)/[^/?#]+/[^?#]",
+                     re.IGNORECASE)
+
+
+def is_repo_folder(url: Optional[str]) -> bool:
+    """True when the link points at a folder or file inside a repository, not at the repository."""
+    return bool(url) and bool(_FOLDER.search(url.strip()))
+
+
+def server_identity_sources(url: Optional[str], name: Optional[str], meta: Optional[dict] = None) -> dict:
+    """{identity key: where the listing gets it}: "page" (its link is the registry page),
+    "repo" (its link or name is the repository), "declared" (package named in its metadata)."""
+    out: dict = {}
+    if isinstance(meta, dict):
+        pk = pkg_key(meta.get("ecosystem"), meta.get("package"))
+        if pk:
+            out[pk] = "declared"
+    for key in server_identities(url, name, None):
+        out[key] = "repo" if key.startswith("repo:") else "page"
+    return out
+
+
+def link_basis(advisory_keys: Set[str], package: Optional[str], key: str, source: str,
+               listing_repo: Optional[str], listing_url: Optional[str]) -> Optional[str]:
+    """The basis a link on `key` is stored with, or None when today's rules make no link.
+    `advisory_keys` is linkable(stored identities). With the switch unset this is the old answer."""
+    if key not in advisory_keys:
+        return None
+    if not wide():
+        return "repo_exact" if key.startswith("repo:") else "package_exact"
+    if key.startswith("repo:"):
+        return None if is_repo_folder(listing_url) else repo_basis(key, package)
+    if source == "declared" and not (listing_repo and listing_repo in advisory_keys):
+        return None
+    return "package_exact"
 
 
 def server_identities(url: Optional[str], name: Optional[str],

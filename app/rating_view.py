@@ -15,6 +15,9 @@ from trust_gating_override import is_masquerade, judge_decision, reported, trust
 from . import axis_evidence as AE
 
 log = logging.getLogger(__name__)
+# An advisory about another package kept in the same repository is shown on the page, and is
+# not this listing's own record: it neither keeps a rating showing nor counts as its fault.
+SIBLING = "repo_other_package"
 
 # brand().unknown_word ("Unassayed") means never scored. "Unrated" means scored, but on too little.
 LABEL = "Unrated"
@@ -46,6 +49,7 @@ def confirmed_fault(db, server_id: str) -> bool:
             return db.execute(select(VulnLink.id).join(
                 VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
                 VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
+                VulnLink.match_basis != SIBLING,
                 VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)
@@ -73,7 +77,8 @@ def known_record(db, server_id: str, url=None, name=None, description=None) -> b
         return True
     try:
         with db.begin_nested():
-            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:
+            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids),
+                                                    VulnLink.match_basis != SIBLING).limit(1)).first() is not None:
                 return True
             listings = [(url, name, description)] + [tuple(r) for r in db.execute(
                 select(Reg.url, Reg.name, Reg.description).where(Reg.server_id.in_(ids))).all()]

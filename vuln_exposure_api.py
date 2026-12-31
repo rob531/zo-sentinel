@@ -45,6 +45,19 @@ def fixed_in(affected_ranges) -> List[str]:
     return out[:5]
 
 
+def one_per_vulnerability(rows: list) -> list:
+    """Feeds repeat each other (a PYSEC record beside the GHSA it copies). Keep one row for records
+    that name each other or share an alias, the GHSA one first, else the lowest id."""
+    def names(adv):
+        al = adv.aliases if isinstance(adv.aliases, list) else []
+        return {adv.id, *[a for a in al if isinstance(a, str)]}
+    kept: list = []
+    for row in sorted(rows, key=lambda r: (not str(r[2].id).startswith("GHSA"), str(r[2].id))):
+        if not any(names(row[2]) & names(k[2]) for k in kept):
+            kept.append(row)
+    return kept
+
+
 def about(match_basis, package) -> str:
     """One plain line when the advisory names a package other than the repository's namesake."""
     if match_basis == "repo_other_package" and package:
@@ -79,7 +92,7 @@ def server_vulns(db: Session, server_id: str) -> dict:
         if adv.id not in best or key < best[adv.id][0]:
             best[adv.id] = (key, link, adv)
     vulns: List[dict] = []
-    for _, link, adv in best.values():
+    for _, link, adv in one_per_vulnerability(list(best.values())):
         vulns.append({
             "id": adv.id, "feed": adv.feed, "severity": adv.severity or "UNKNOWN",
             "summary": adv.summary, "source_url": adv.source_url,
@@ -133,6 +146,12 @@ if __name__ == "__main__":
     assert fixed_in([{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.2.3"}]},
                      {"type": "GIT", "events": [{"fixed": "abc"}]},
                      {"type": "ECOSYSTEM", "events": [{"fixed": "1.2.3"}, {"fixed": "2.0.1"}]}]) == ["1.2.3", "2.0.1"]
+    s.add_all([VulnAdvisory(id="PYSEC-9", feed="osv", severity="CRITICAL", aliases=["CVE-1", "GHSA-1"],
+                            source_url="https://osv.dev/vulnerability/PYSEC-9"),
+               VulnLink(advisory_id="PYSEC-9", server_id="s1", match_basis="package_exact",
+                        match_value="pkg:pypi/x", match_confidence=1.0)])
+    s.commit()
+    assert [v["id"] for v in server_vulns(s, "s1")["vulns"]] == ["GHSA-1", "GHSA-2"]   # the copy is not counted twice
     assert about("repo_other_package", "n8n-nodes-base").startswith("Concerns the package n8n-nodes-base")
     assert about("repo_exact", "n8n") == "" and r["vulns"][0]["about"] == ""
     assert fixed_in(None) == [] and fixed_in("x") == []

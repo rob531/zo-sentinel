@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, VulnAdvisory, VulnLink
-from vuln_identity import advisory_identities, linkable, repo_basis, repo_key, server_identities, wide
+from vuln_identity import (advisory_identities, link_basis, linkable, repo_key,
+                           server_identity_sources, wide)
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["vuln"])
@@ -40,9 +41,10 @@ def _advisory_ids(adv: VulnAdvisory) -> Set[str]:
     return advisory_identities(adv.ecosystem, adv.package, None, refs)
 
 
-def build_server_index(db: Session) -> Dict[str, List[str]]:
-    """identity_key -> [server_id]. One pass over the registry."""
-    index: Dict[str, List[str]] = {}
+def build_server_index(db: Session) -> Dict[str, List[tuple]]:
+    """identity_key -> [(server_id, where the listing gets the key, its repository key, its url)].
+    One pass over the registry."""
+    index: Dict[str, List[tuple]] = {}
     for sid, url, name, meta in db.execute(
             select(McpServerRegistry.server_id, McpServerRegistry.url,
                    McpServerRegistry.name, McpServerRegistry.meta)):
@@ -52,8 +54,8 @@ def build_server_index(db: Session) -> Dict[str, List[str]]:
                 m = json.loads(meta)
             except Exception:
                 m = None
-        for key in server_identities(url, name, m):
-            index.setdefault(key, []).append(sid)
+        for key, source in server_identity_sources(url, name, m).items():
+            index.setdefault(key, []).append((sid, source, repo_key(url), url))
     return index
 
 
@@ -69,14 +71,15 @@ def relink(db: Session, limit_advisories: int = 0) -> dict:
         q = q.limit(limit_advisories)
     for adv in db.execute(q).scalars():
         stats["advisories"] += 1
-        for key in _advisory_ids(adv):
-            for sid in index.get(key, []):
+        keys = _advisory_ids(adv)
+        for key in sorted(keys):
+            for sid, source, listing_repo, listing_url in index.get(key, []):
                 if (adv.id, sid) in existing:
                     stats["links_existing"] += 1
                     continue
-                basis = "package_exact"
-                if key.startswith("repo:"):
-                    basis = repo_basis(key, adv.package) if wide() else "repo_exact"
+                basis = link_basis(keys, adv.package, key, source, listing_repo, listing_url)
+                if basis is None:
+                    continue
                 db.add(VulnLink(advisory_id=adv.id, server_id=sid,
                                 match_basis=basis, match_value=key,
                                 match_confidence=1.0, linked_at=_now()))

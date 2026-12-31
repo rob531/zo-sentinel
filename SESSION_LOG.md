@@ -326,3 +326,7 @@ Routes: /api/servers/{id}/vulns
 ## 2026-12-31T23:10:00Z
 Advisory links, same switch (VULN_LINK_PACKAGE_IDENTITY, off unless set): an advisory is attached to a repository only when the repository is its own (the record's PACKAGE reference, else the repository it is filed in, else a referenced repository named as the package), never because it mentions it. Records ingested under the rule carry a mark; older records link by package only until re-ingested. A repository link whose advisory names a differently named package is stored as repo_other_package and the panel says "Concerns the package X, which is kept in this repository." tools/evidence/vuln_link_dry_run.py --osv reads OSV zips and lists what a relink would add and which of today's links the rule would not make again.
 Routes: /api/servers/{id}/vulns (adds package, ecosystem, about)
+
+## 2026-12-31T23:40:00Z
+Advisory links, same switch (still unset): which listing an advisory lands on. A listing that is a folder inside a repository takes no repository link; a package a listing only declares in its metadata links only when the advisory's own repository is that listing's; withdrawn records are not ingested. A link stored as repo_other_package (another package kept in the same repository) is shown on the panel but does not keep a rating showing and is not a confirmed fault (app/rating_view, tier backfill record query; no such link exists yet, so nothing changes). The panel shows one row per vulnerability when feeds repeat each other.
+Routes: /api/servers/{id}/vulns

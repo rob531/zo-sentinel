@@ -153,14 +153,16 @@ def relink_dry_run(servers: list, fresh: list, links: list) -> tuple:
     try:
         index: dict = {}
         for s in servers:
-            for key in V.server_identities(s.get("url"), s.get("name"), _meta(s.get("meta"))):
-                index.setdefault(key, []).append(s["server_id"])
+            for key, source in V.server_identity_sources(s.get("url"), s.get("name"), _meta(s.get("meta"))).items():
+                index.setdefault(key, []).append((s["server_id"], source, V.repo_key(s.get("url")), s.get("url")))
         made: dict = {}
         for a in fresh:
-            for key in sorted(V.linkable(a["identities"])):
-                for sid in index.get(key, []):
-                    basis = V.repo_basis(key, a.get("package")) if key.startswith("repo:") else "package_exact"
-                    made.setdefault((a["id"], sid), (key, basis, a))
+            keys = V.linkable(a["identities"])
+            for key in sorted(keys):
+                for sid, source, listing_repo, listing_url in index.get(key, []):
+                    basis = V.link_basis(keys, a.get("package"), key, source, listing_repo, listing_url)
+                    if basis:
+                        made.setdefault((a["id"], sid), (key, basis, a))
     finally:
         os.environ.pop(V.SWITCH, None) if before is None else os.environ.__setitem__(V.SWITCH, before)
     have = {(l["advisory_id"], l["server_id"]): l for l in links}

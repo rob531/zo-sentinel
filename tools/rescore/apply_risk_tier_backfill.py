@@ -267,6 +267,7 @@ fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS can
 mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
 SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member
+WHERE l.match_basis <> 'repo_other_package'
 """
 _LISTINGS_SQL = """
 WITH want AS (SELECT unnest(%s::text[]) AS server_id),

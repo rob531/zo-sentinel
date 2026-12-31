@@ -9,6 +9,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, aliased
 
 from app.db import get_session
+from app.identity import identity_ids
 from app.models import (
     McpHandshakeReading,
     McpRegistryEvent,
@@ -16,6 +17,7 @@ from app.models import (
     McpToolListSnapshot,
     McpUnauthAccess,
 )
+from app.rating_view import reading_listing
 
 __all__ = ["get_server_alternatives"]
 
@@ -465,7 +467,8 @@ def _candidate_match_counts(
             ),
         )
         .join(target_names, McpToolListSnapshot.tool_name == target_names.c.tool_name)
-        .where(McpToolListSnapshot.server_id != server_id)
+        # Another listing of the same server is not an alternative to it.
+        .where(McpToolListSnapshot.server_id.not_in([server_id, *identity_ids(session, server_id)]))
         .group_by(McpToolListSnapshot.server_id)
         .order_by(match_count.desc(), McpToolListSnapshot.server_id.asc())
         .limit(MAX_ITEMS + 1)
@@ -632,6 +635,8 @@ def get_server_alternatives(
     if not isinstance(server_id, str) or not server_id.strip():
         raise ValueError("server_id is required")
     validated_date = _validate_read_date(read_date)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(session, server_id, McpToolListSnapshot, read_date=validated_date)
     target_date = validated_date or _latest_snapshot_date(session, server_id)
     if target_date is None:
         return {

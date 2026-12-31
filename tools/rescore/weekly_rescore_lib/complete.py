@@ -69,7 +69,7 @@ def ph_import(run: Run, args) -> None:
     # so gate and writer can no longer read different shapes.
     import gzip as _gz, json as _json
     sys.path.insert(0, str(HERE))
-    from score_validity import (assert_importable, extract_axis_rows,
+    from score_validity import (ABSTAINED_KEPT, assert_importable, extract_axis_rows,
                                 format_report, ExtractionFailure)
     from calibration import (LADDERS, apply_calibration, calibration_enabled,
                              escalation_gate, rule_version)
@@ -109,7 +109,11 @@ def ph_import(run: Run, args) -> None:
     scored_at = datetime.utcnow()
     conn = pg_conn(); cur = conn.cursor()
     capture = os.environ.get("RESCORE_CAPTURE_DELTAS", "1") != "0"   # kill switch
-    delta_stats = {}          # axis -> {"new": n, "changed": n, "unchanged": n}
+    # axis -> counts. An abstention (pred_int -1) is never "unchanged": it is counted apart, by
+    # whether there was a previous label to keep.
+    delta_stats = {}
+    _no_deltas = {"new": 0, "changed": 0, "unchanged": 0,
+                  "abstained_kept": 0, "abstained_no_prior": 0}
 
     # The escalation rule now lives in calibration.escalation_gate -- same
     # 0.40/0.30 cutoffs, extracted verbatim so it can be tested without a DB.
@@ -121,11 +125,12 @@ def ph_import(run: Run, args) -> None:
         "ON" if _calib_on else "OFF (default)", _calib_rule))
 
     rows, sids, servers, seen = [], [], 0, set()
+    abstained = []                   # (server_id, axis) the model gave no label for
     written = 0                      # FU-108: counted against the gate's view
 
     def flush():
-        nonlocal rows, sids, capture
-        if not rows:
+        nonlocal rows, sids, abstained, capture
+        if not rows and not abstained:
             return
         prev = {}
         if capture:
@@ -141,7 +146,7 @@ def ph_import(run: Run, args) -> None:
         if capture:
             for r in rows:
                 sid_r, axis, lbl, lidx, ptop_new, esc_new = r[0], r[1], r[2], r[3], r[5], r[8]
-                st = delta_stats.setdefault(axis, {"new": 0, "changed": 0, "unchanged": 0})
+                st = delta_stats.setdefault(axis, dict(_no_deltas))
                 old = prev.get((sid_r, axis))
                 if old is None:
                     st["new"] += 1
@@ -151,14 +156,29 @@ def ph_import(run: Run, args) -> None:
                                    old[0], old[1], old[2], old[4], lbl, lidx, ptop_new))
                 else:
                     st["unchanged"] += 1
+            for sid_a, axis in abstained:
+                st = delta_stats.setdefault(axis, dict(_no_deltas))
+                old = prev.get((sid_a, axis))
+                if old is None or not old[0]:
+                    st["abstained_no_prior"] += 1
+                    continue
+                st["abstained_kept"] += 1
+                # new_label says the previous label stands; there is no new index or probability.
+                events.append((sid_a, axis, MODEL_VERSION, run.state["run_id"],
+                               old[0], old[1], old[2], old[4], ABSTAINED_KEPT, None, None))
 
         def _apply(evs):
-            cur.execute("delete from mcp_llm_axis_scores where model_version=%s and server_id=any(%s)",
-                        (MODEL_VERSION, sids))
-            execute_values(cur,
-                "insert into mcp_llm_axis_scores (server_id, axis_name, label, label_index, probs, "
-                "p_top, p_critical, p_danger, escalated, escalated_to, decision_rule_version, "
-                "model_version, adapter_sha256, scored_at) values %s", rows)
+            # An axis the model abstained on keeps its previous row whole, scored_at included.
+            # This does not depend on delta capture being on.
+            cur.execute("delete from mcp_llm_axis_scores where model_version=%s and server_id=any(%s) "
+                        "and (server_id, axis_name) not in "
+                        "(select * from unnest(%s::text[], %s::text[]))",
+                        (MODEL_VERSION, sids, [s for s, _ in abstained], [a for _, a in abstained]))
+            if rows:
+                execute_values(cur,
+                    "insert into mcp_llm_axis_scores (server_id, axis_name, label, label_index, probs, "
+                    "p_top, p_critical, p_danger, escalated, escalated_to, decision_rule_version, "
+                    "model_version, adapter_sha256, scored_at) values %s", rows)
             if evs:
                 execute_values(cur,
                     "insert into score_change_events (server_id, axis_name, model_version, run_id, "
@@ -176,7 +196,7 @@ def ph_import(run: Run, args) -> None:
                 _apply(None)
             else:
                 raise
-        rows, sids = [], []
+        rows, sids, abstained = [], [], []
 
     with gzip.open(preds_gz, "rt", encoding="utf-8") as f:
         for ln in f:
@@ -196,6 +216,7 @@ def ph_import(run: Run, args) -> None:
             _pre_len = len(rows)
             for a in AXES:
                 if pi.get(a) == -1:
+                    abstained.append((sid, a))
                     continue
                 pv = pr.get(a, [])
                 pdg = (pv[4] if a == "maintainer_trust" and len(pv) > 4 else

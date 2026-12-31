@@ -197,22 +197,87 @@ async function combination(cfgText){
 }
 // A config holds API keys (env, headers, args, URL paths and queries). Only each server's name and its
 // public identity leave the browser: owner/repo, npm package, or the bare host of any other address.
-const GIT_RX=/(?:^|[\/@.])(github\.com|gitlab\.com|bitbucket\.org)[\/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i;
-const NPM_RX=/^@[a-z0-9_.~-]+\/[a-z0-9_.~-]+/i;
-function identityOf(spec){
-  const parts=[spec.url,spec.serverUrl,spec.command].concat(Array.isArray(spec.args)?spec.args:[])
-    .filter(x=>typeof x==='string');
-  let host='';
-  for(const p of parts){
-    const g=GIT_RX.exec(p.split(/[?#]/)[0]);
-    if(g) return 'https://'+g[1].toLowerCase()+'/'+g[2]+'/'+g[3].replace(/\.git$/i,'');
-    const n=NPM_RX.exec(p);
-    if(n) return n[0];
-    if(!host&&/^https?:\/\//i.test(p)){
-      try{const u=new URL(p);host=u.protocol+'//'+u.host;}catch(e){}
-    }
+// An entry is named by what its launcher runs, or by the address it connects to. Its key is a private
+// label and later arguments belong to the program, so neither names it; anything else sends no identity
+// and reads UNKNOWN. Same rule as config_scan_api.py _entry_hint: change both.
+const GIT_RX=/^(?:git\+)?(?:(?:https?|ssh|git):\/\/(?:[^\/@\s?#\\]+@)?|git@)?(?:www\.)?(github\.com|gitlab\.com|bitbucket\.org)[\/:]([a-z0-9_.-]+)\/([a-z0-9_.-]+?)(?:\.git)?(?:[\/?#@].*)?$/i;
+const SCOPED_RX=/^@[a-z0-9_.~-]+\/[a-z0-9_.~-]+$/i;
+const SPEC_RX={
+  npm:/^(@[a-z0-9_.~-]+\/[a-z0-9_.~-]+|[a-z0-9_][a-z0-9_.~-]*)(?:@[a-z0-9_.^~<>=*+-]+)?$/i,
+  pypi:/^([a-z0-9][a-z0-9_.-]*)(?:\[[a-z0-9_.,-]+\])?(?:[@=~<>!][a-z0-9_.,*+=~<>!-]*)?$/i};
+const PKG_PAGE_RX=/^https?:\/\/(?:www\.)?(npmjs\.com\/package\/(?:(?:@|%40)[a-z0-9_.~-]+(?:\/|%2f)[a-z0-9_.~-]+|[a-z0-9_.~-]+)|pypi\.org\/project\/[a-z0-9_.-]+)(?:[\/?#].*)?$/i;
+const LAUNCHERS=[['npm','npx'],['npm','bunx'],['npm','pnpx'],['npm','pnpm','dlx'],['npm','yarn','dlx'],
+  ['npm','npm','exec'],['npm','npm','x'],['npm','bun','x'],['pypi','uvx'],['pypi','uv','tool','run'],['pypi','pipx','run']];
+const SWITCHES=['-y','--yes','-q','--quiet','--silent','--bun','--no-install','--ignore-existing','--offline',
+  '--prefer-offline','--prefer-online','--isolated','--no-cache','--refresh','--verbose'];
+const PACKAGE_FLAGS={npm:['-p','--package'],pypi:['--from','--spec']};
+const VALUE_FLAGS={npm:[],pypi:['-p','--python','--with']};
+const BRIDGES=['mcp-remote'];   // packages that only connect to the address given as their first argument
+const programOf=c=>c.split(/[\\\/]/).pop().toLowerCase().replace(/\.(?:cmd|exe|bat|ps1)$/,'');
+const sameName=(a,b)=>a.replace(/[-_.]+/g,'-').toLowerCase()===b.replace(/[-_.]+/g,'-').toLowerCase();
+const repoUrl=g=>'https://'+g[1].toLowerCase()+'/'+g[2]+'/'+g[3];
+function addressOf(u){
+  u=u.trim();
+  const g=GIT_RX.exec(u);
+  if(g) return repoUrl(g);
+  if(SCOPED_RX.test(u)) return u;
+  const k=PKG_PAGE_RX.exec(u);
+  if(k) return 'https://'+k[1];
+  if(/^https?:\/\//i.test(u)){
+    try{const x=new URL(u);return x.protocol+'//'+x.host;}catch(e){}
   }
-  return host;
+  return '';
+}
+function launched(args,eco){
+  // [package spec, the program's own arguments]. A flag we do not know may take a value or change what runs.
+  let named=null,i=0;
+  for(;i<args.length&&args[i].startsWith('-');i++){
+    if(args[i]==='--'){i++;break;}
+    const eq=args[i].indexOf('='),flag=eq<0?args[i]:args[i].slice(0,eq),isPkg=PACKAGE_FLAGS[eco].includes(flag);
+    if(isPkg||VALUE_FLAGS[eco].includes(flag)){
+      const value=eq<0?(args[++i]||''):args[i].slice(eq+1);
+      if(isPkg){if(named!==null) return ['',[]];named=value;}
+    }else if(!SWITCHES.includes(args[i])) return ['',[]];
+  }
+  if(i>=args.length) return ['',[]];
+  const program=args[i],rest=args.slice(i+1);
+  if(named===null) return [program,rest];
+  // "-p pkg cmd" can run any program, so the package names it only when cmd is its own name.
+  const g=GIT_RX.exec(named),m=SPEC_RX[eco].exec(named);
+  const own=g?g[3]:m?m[1].split('/').pop():'';
+  return own&&sameName(own,program)?[named,rest]:['',[]];
+}
+function identityOf(spec){
+  const command=spec.command;
+  let args=spec.args||[],eco='npm';
+  if(!command){
+    const url=spec.url||spec.serverUrl;
+    if(url) return typeof url==='string'?addressOf(url):'';
+  }
+  if(!Array.isArray(args)||!args.every(a=>typeof a==='string')) return '';
+  if(command){
+    if(typeof command!=='string') return '';
+    let argv=[command].concat(args);
+    if(programOf(argv[0])==='cmd'&&argv.length>2&&argv[1].toLowerCase()==='/c') argv=argv.slice(2);
+    argv[0]=programOf(argv[0]);
+    if(argv[0]==='go'&&argv[1]==='run'){
+      const g=GIT_RX.exec(argv[2]||'');
+      return g?repoUrl(g):'';
+    }
+    const l=LAUNCHERS.find(x=>x.slice(1).every((w,i)=>argv[i]===w));
+    if(!l) return '';
+    eco=l[0]; args=argv.slice(l.length-1);
+  }
+  const [pkg,rest]=launched(args,eco);
+  const g=GIT_RX.exec(pkg);
+  if(g) return repoUrl(g);
+  const m=SPEC_RX[eco].exec(pkg);
+  if(!m) return '';
+  const name=m[1];
+  if(eco==='pypi') return 'https://pypi.org/project/'+name;
+  if(BRIDGES.includes(name.toLowerCase())) return rest.length&&/^https?:\/\//i.test(rest[0])?addressOf(rest[0]):'';
+  if(name.startsWith('@')) return name;
+  return command?'https://www.npmjs.com/package/'+name:'';   // without a launcher a plain word is not known to be a package
 }
 function identitiesOnly(text){
   const data=JSON.parse(text)||{};

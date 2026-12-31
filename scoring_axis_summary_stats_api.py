@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import pool_safe_canonical, shown_scores
 from app.read_surface_guard import require_small_corpus
 from serving_model_allowlist import serving_model_allowlist
 
@@ -135,6 +135,9 @@ def get_scoring_axis_summary(
         # The id is untrusted caller input: an id we do not list is a 404, not
         # an empty summary that reads like "scored, nothing found".
         raise HTTPException(status_code=404, detail="unknown server_id")
+    else:
+        # A second listing of a server reads its canonical's rows, as /axis-scores/servers/{id} does.
+        server_id = pool_safe_canonical(session, server_id)
     # shown_scores after the pick, as /servers/{id}/risk_axes and /axis-scores/summary/{id} do:
     # a held-back (agent-payments) server's raw p_top must not leak through an average either.
     axis_stats, tier_distribution, total_servers, last_updated = summarize(

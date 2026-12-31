@@ -190,8 +190,9 @@ SELECT server_id, name, COALESCE(registry_source,'remote') src, COALESCE(url,'')
 FROM mcp_server_registry
 WHERE server_id = ANY(%s)
 """
-# one row per scored server: every axis row of a server shares scored_at,
-# so overall_risk alone gives (server_id, scored_at) without a GROUP BY.
+# one row per scored server: overall_risk alone gives (server_id, scored_at) without a
+# GROUP BY. The axis rows of a server share scored_at, except an axis the model abstained
+# on in a later wave, which keeps its previous row and date.
 SQL_SCORED = f"""
 SELECT server_id, scored_at FROM mcp_llm_axis_scores
 WHERE model_version='{MODEL_VERSION}' AND axis_name='overall_risk'

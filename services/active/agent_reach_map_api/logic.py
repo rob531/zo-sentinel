@@ -15,9 +15,27 @@ from app.models import McpHandshakeReading, McpToolListSnapshot
 _MAX_LIST = 200
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _READ_RE = re.compile(r"read.*(?:untrusted|text)|(?:untrusted|text).*read")
-_SEND_RE = re.compile(r"(?:^|[_\-.])send(?:$|[_\-.])")
-_PAY_RE = re.compile(r"(?:^|[_\-.])pay(?:$|[_\-.])")
-_DELETE_RE = re.compile(r"(?:^|[_\-.])delete(?:$|[_\-.])")
+# "HTTPDelete" -> HTTP, Delete; "sendEmail" -> send, Email; "send_email" -> send, email.
+_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+# A tool that only looks a payment up ("list_payments") does not pay.
+_LOOKUP_WORDS = frozenset({"get", "list", "read", "search", "find", "fetch", "view", "show", "describe", "count"})
+
+
+def _name_words(name: Optional[str]) -> list[str]:
+    return [word.lower() for word in _WORD_RE.findall(name or "")]
+
+
+def _is_true(value: Any) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def _destructive_hint(annotations: Any) -> bool:
+    """MCP destructiveHint, which has meaning only for a tool that is not read-only."""
+    return (
+        isinstance(annotations, dict)
+        and _is_true(annotations.get("destructiveHint"))
+        and not _is_true(annotations.get("readOnlyHint"))
+    )
 
 
 def _positive_hint(value: Any, category: str) -> bool:
@@ -46,15 +64,17 @@ def _tool_hint(tool: McpToolListSnapshot, category: str) -> bool:
     annotations = tool.annotations
     if _positive_hint(annotations, category):
         return True
-    name = (tool.tool_name or "").lower()
     if category == "read":
-        return bool(_READ_RE.search(name))
+        return bool(_READ_RE.search((tool.tool_name or "").lower()))
+    words = _name_words(tool.tool_name)
     if category == "send":
-        return bool(_SEND_RE.search(name))
+        return "send" in words
     if category == "pay":
-        return bool(_PAY_RE.search(name))
+        return "pay" in words or (
+            bool({"payment", "payments"} & set(words)) and words[0] not in _LOOKUP_WORDS
+        )
     if category == "delete":
-        return bool(_DELETE_RE.search(name))
+        return "delete" in words or _destructive_hint(annotations)
     return False
 
 

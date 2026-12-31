@@ -159,6 +159,11 @@ class ExtractionFailure(RuntimeError):
 
 
 # ---- extraction: ONE shared contract -----------------------------------
+# score_change_events.new_label when a rescore gave no label for an axis (axis_pred_int -1) and the
+# previous label was kept. Not a label: it is never written to mcp_llm_axis_scores.
+ABSTAINED_KEPT = "ABSTAINED_KEPT_PREVIOUS"
+
+
 def extract_axis_rows(records: Iterable[dict],
                       axes: Sequence[str] = CANONICAL_AXIS_ORDER,
                       require_parsed: bool = True) -> List[dict]:

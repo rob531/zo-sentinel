@@ -894,13 +894,39 @@ def admin_submissions(limit: int = 100, db: Session = Depends(get_session),
                              "verdict": r.verdict or "unreviewed"} for r in rows]}
 
 
+def _listing_at(db: Session, url: str) -> Optional[str]:
+    """The id that answers for the listing already registered at `url`, or None. Scheme, a leading
+    www., host case, a trailing slash and a trailing .git do not make a different address. A listing
+    from a registry is preferred to an earlier submission, then an assessed one, then the exact url."""
+    from app.mcp_endpoint import url_query   # late: its import chain reaches this module
+    same = {url, url.rstrip("/"), url.rstrip("/") + "/"}
+    parts = url_query(url)
+    if parts is not None:
+        host, path = parts
+        same |= {f"{scheme}://{www}{host}{path}{end}" for scheme in ("https", "http")
+                 for www in ("", "www.") for end in ("", "/", ".git") if path or end != ".git"}
+    rows = db.execute(select(McpServerRegistry.server_id, McpServerRegistry.registry_source,
+                             McpServerRegistry.risk_tier, McpServerRegistry.url)
+                      .where(McpServerRegistry.url.in_(sorted(same)))).all()
+    if not rows:
+        return None
+    best = min(rows, key=lambda r: (r.registry_source == "user_submission",
+                                    (r.risk_tier or "").upper() not in ("LOW", "MEDIUM", "HIGH", "CRITICAL"),
+                                    r.url != url, r.server_id))
+    return _answering_id(db, best.server_id)
+
+
 @router.post("/submit")
 def submit_mcp(payload: SubmitMCP, db: Session = Depends(get_session),
                principal: Principal = Depends(get_principal)) -> dict:
-    """Add a new MCP to the registry (auth required; verdict=unreviewed -> scorer picks it up)."""
+    """Add a new MCP to the registry (auth required; verdict=unreviewed -> scorer picks it up).
+    An address that is already registered answers "exists" with that listing's id."""
     url = (payload.url or "").strip()
     if not (url.startswith("http://") or url.startswith("https://")):
         raise HTTPException(status_code=400, detail="A valid http(s) URL is required")
+    known = _listing_at(db, url)
+    if known is not None:
+        return {"status": "exists", "server_id": known}
     sid = hashlib.md5(url.encode(), usedforsecurity=False).hexdigest()  # nosec B324 - non-security id hash
     if db.get(McpServerRegistry, sid):
         return {"status": "exists", "server_id": sid}

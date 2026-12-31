@@ -84,7 +84,10 @@ def score_provenance_lineage(
     }
     served_version = ordered[0][0] if ordered else None
     if is_hidden(server.name, server.description, server.url, served_version):
-        result["under_recalibration"] = True
+        # The hold hides the model's labels; the tier a standing public record states still shows.
+        from app.rating_view import record_tier
+        result["risk_tier"] = record_tier(db, server_id)
+        result["under_recalibration"] = result["risk_tier"] is None
         return result
     if not ordered:
         return result
@@ -94,8 +97,9 @@ def score_provenance_lineage(
         for version, _rule, _at, rows in ordered if version == served_version
         for row in rows if row.label
     }
-    from app.rating_view import published
-    result["risk_tier"] = published(db, server, labels, published_tier(server.url, server.name, labels))[0]
+    from app.rating_view import gate_for, published
+    gate = gate_for(db, server, labels)
+    result["risk_tier"] = published(db, server, labels, published_tier(server.url, server.name, labels, gate))[0]
     latest = ordered[0][2]
     result["stale"] = latest is not None and latest < (
         datetime.now(timezone.utc) - timedelta(days=stale_days))

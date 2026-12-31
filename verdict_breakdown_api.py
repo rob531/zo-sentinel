@@ -35,6 +35,7 @@ from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app import rating_view as _rating
+import served_tier as _served
 from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
@@ -309,7 +310,16 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     charge_lookup(db, principal)   # opening a server's breakdown counts as a lookup
     if server_id in _withheld_ids(db, [server_id]):
         # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
-        # (app.rating_view.tier_hidden): serve the listing, never a label.
+        # (app.rating_view.tier_hidden): serve the listing, never a label. What a public report,
+        # version floor or decided rating states is not a model label, so it shows.
+        stated = _rating.record_gates(db, [server_id]).get(server_id)
+        if stated:
+            return Verdict(
+                server_id=server_id, requested_server_id=req_out, name=reg.name, url=reg.url,
+                registry_source=reg.registry_source, description=reg.description,
+                status="scored", axes={}, published_overall_risk=stated["published_overall_risk"],
+                display_label=stated["display_label"], report=stated["report"],
+            )
         return Verdict(
             server_id=server_id, requested_server_id=req_out,
             name=reg.name if reg else None, url=reg.url if reg else None,
@@ -342,7 +352,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels)
 
     trusted = bool(gate.get("trusted"))
     trust_basis = gate.get("trust_basis")
@@ -448,6 +458,8 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
         own = c == r.server_id or (r.server_id in hidden and c not in held)
         ans[r.server_id] = r.server_id if own else c
     withheld = {a for a in ans.values() if a in hidden}
+    stated = _rating.record_gates(db, withheld) if withheld else {}   # a record shows through the hold
+    others = _rating.other_records(db, ans.values())
     regs = {r.server_id: r for r in rows}
     extra = sorted({a for a in ans.values() if a not in regs})
     if extra:
@@ -473,13 +485,19 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     for r in rows:
         a = ans[r.server_id]
         src = regs.get(a, r)
+        if a in stated:
+            out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
+                        "registry_source": r.registry_source,
+                        "published_overall_risk": stated[a]["published_overall_risk"],
+                        "trusted": False, "hidden": False, "tier_withheld": False})
+            continue
         if a in withheld:
             out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
                         "registry_source": r.registry_source, "published_overall_risk": None,
                         "trusted": None, "hidden": False, "tier_withheld": True})
             continue
         lab = by_sid.get(a, {})
-        gate = trust_gate(src.url, src.name, {k: lab.get(k) for k in lab})
+        gate = _served.gate(src.url, src.name, {k: lab.get(k) for k in lab}, others.get(a, ()))
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
@@ -531,7 +549,10 @@ def _published_tier_prefilter(want: str):
             # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
             # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
             # The single-label path keeps its unfenced EXISTS (a semi-join, already cheap).
-            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids))
+            # The registry tier brings in the listings a record reaches from elsewhere: another listing
+            # of the same server, or a link into a sub-folder (the registry sync stores their tier).
+            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids),
+                       McpServerRegistry.risk_tier == want)
     return cond
 
 

@@ -357,6 +357,8 @@ def call_tool(name: str, args: dict) -> dict:
             P._arm_timeout(db, 4000)
             canon = canonical_of(db, sid)
             view = P.load_public_view(db, canon)
+            if view is not None and args.get("version") is not None:
+                P.package_first(view, sid)
         if view is None:
             return _tool_text(f"No server with id {sid}. Use search_servers first.", is_error=True)
         p = assessment_payload(view)

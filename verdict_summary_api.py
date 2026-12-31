@@ -4,7 +4,7 @@ from typing import Dict, Any
 from app.db import get_session
 from app.models import McpServerRegistry, McpLlmAxisScore
 from app.rating_view import pool_safe_canonical
-from app.rating_view import shown_scores, tier_hidden
+from app.rating_view import record_tier, shown_scores, tier_hidden
 from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
 
@@ -101,13 +101,15 @@ def get_verdict_summary(server_id: str, session: Session = Depends(get_session))
     # (no tier), never the stale cache. Same for the registry confidence served as overall_risk
     # (75 of the 1,230 carry one).
     withheld = tier_hidden(session, server_id)
+    # What a public report, version floor or decided rating states is not a model label: it shows.
+    stated = record_tier(session, server_id) if withheld else None
 
     # Prepare response
     response = {
         "server_id": server_id,
         "overall_risk": None if withheld else _served_confidence(server_registry),
-        "risk_tier": None if withheld else server_registry.risk_tier,
-        "tier_withheld": withheld,
+        "risk_tier": stated if withheld else server_registry.risk_tier,
+        "tier_withheld": withheld and stated is None,
         "axes": axes,
         "unauth_access": unauth_access,
         "meta": {

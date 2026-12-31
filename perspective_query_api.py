@@ -489,6 +489,7 @@ def _serialize_rows(db: Session, page_rows) -> List[dict]:
     try:
         with db.begin_nested():
             from app.identity import canonical_map
+            from app.rating_view import record_gates
             from server_registry_search_api import _payments_pool_tiers
             cmap = canonical_map(db, [r.server_id for r in page_rows])
             have = {r.server_id: r for r in page_rows}
@@ -509,7 +510,10 @@ def _serialize_rows(db: Session, page_rows) -> List[dict]:
                                    subjects[sid].url, _latest_model_version(db, sid))}
             released = _payments_pool_tiers(
                 db, [subjects[sid] for sid in sorted(pool - hidden)])
-            shown = {r.server_id: (None if canon_row[r.server_id].server_id in hidden else
+            # A public report, version floor or decided rating shows through the hold.
+            stated = {sid: g["published_overall_risk"]
+                      for sid, g in (record_gates(db, hidden) if hidden else {}).items()}
+            shown = {r.server_id: (stated.get(canon_row[r.server_id].server_id) if canon_row[r.server_id].server_id in hidden else
                                    released.get(canon_row[r.server_id].server_id,
                                                 canon_row[r.server_id].risk_tier))
                      for r in page_rows}
@@ -531,7 +535,7 @@ def _serialize_rows(db: Session, page_rows) -> List[dict]:
         tier = shown.get(r.server_id)
         verdict, trust = c.verdict, c.trust_score
         if c.server_id in hidden:
-            tier, verdict, trust = None, None, None
+            verdict, trust = None, None
         elif c.server_id in pool:
             # released pool server: the registry cache can still hold the over-rated
             # label, so a tier-valued verdict follows the published tier
@@ -546,7 +550,7 @@ def _serialize_rows(db: Session, page_rows) -> List[dict]:
         }
         if c.server_id != r.server_id:
             row["canonical_server_id"] = c.server_id
-        if c.server_id in hidden:
+        if c.server_id in hidden and tier is None:
             row["tier_withheld"] = True
         out.append(row)
     return out

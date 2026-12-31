@@ -14,7 +14,7 @@ from app.settings import settings
 from app.identity import canonical_map
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.rating_view import stored_unrated
+from app.rating_view import record_gates, stored_unrated
 from rating_evidence import UNRATED
 from served_tier import TIERS, UNASSESSED, held_back, is_hidden, published_tier
 from verdict_breakdown_api import _latest_model_version
@@ -175,10 +175,12 @@ def _payments_pool_tiers(db_session, servers) -> dict:
     so it can still hold the over-rated label."""
     pool = {s.server_id: s for s in servers if held_back(s.name, s.description, s.url)}
     tiers = dict.fromkeys(pool)
+    # A public report, version floor or decided rating is not a hidden label: its tier shows.
+    tiers.update((sid, g["published_overall_risk"]) for sid, g in record_gates(db_session, pool).items())
     served = {}
     for sid, s in pool.items():
         mv = _latest_model_version(db_session, sid)
-        if not is_hidden(s.name, s.description, s.url, mv):
+        if tiers[sid] is None and not is_hidden(s.name, s.description, s.url, mv):
             served[sid] = mv
     if served:
         labels = {sid: {} for sid in served}
@@ -190,6 +192,8 @@ def _payments_pool_tiers(db_session, servers) -> dict:
             if row.label and served[row.server_id] == row.model_version:
                 labels[row.server_id][row.axis_name] = row.label
         for sid, found in labels.items():
+            if tiers[sid]:
+                continue
             tiers[sid] = (UNRATED if stored_unrated(pool[sid]) else
                           published_tier(pool[sid].url, pool[sid].name, found))
     return tiers

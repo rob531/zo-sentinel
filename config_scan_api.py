@@ -24,6 +24,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 import served_tier
+from app.rating_view import record_tier
 from app.db import get_session
 from app.identity import canonical_of
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
@@ -226,8 +227,9 @@ def scan_config(db: Session, config_text: str) -> dict:
         # purpose (app/rating_view.tier_hidden). Withhold tier, verdict and axes here too: with
         # the served model version above, the scan would otherwise hand those labels back.
         withheld = served_tier.is_hidden(srv.name, srv.description, srv.url, mv)
-        if withheld:
-            tier, axes = None, {}
+        stated = record_tier(db, srv.server_id) if withheld else None
+        if withheld:        # what a public report, version floor or decided rating states still shows
+            tier, axes = stated, {}
         if str(tier).upper() == "UNRATED":     # withheld: do not hand the label back through the axes
             axes.pop("overall_risk", None)
         if tier and tier_rank.get(str(tier).upper(), 0) > \
@@ -239,7 +241,7 @@ def scan_config(db: Session, config_text: str) -> dict:
             **({"matched_server_id": matched_id} if matched_id != srv.server_id else {}),
             "registry_name": srv.name,
             "url": srv.url, "risk_tier": tier, "verdict": None if withheld else srv.verdict,
-            **({"tier_withheld": True} if withheld else {}),
+            **({"tier_withheld": True} if withheld and not stated else {}),
             "axes": axes,
             "vulns_status": vulns["status"],
             "vulns": vulns.get("vulns", []),

@@ -689,9 +689,30 @@ def github_org(url: str | None) -> str | None:
 
 
 def reported_repo(url: str | None) -> dict | None:
-    """The published report that names this exact GitHub repository, or None."""
+    """The published report that covers this GitHub link, or None.
+
+    A public report on a repository covers every link into it, sub-folders included (rating judge,
+    2026-12-31). The one exception is a report that itself names a sub-folder (an optional "folder"
+    in its entry): it does not cover a link to a different folder, because in a repository that holds
+    several projects that can be another project. Our own reviews (kind "own_review") read one listing's
+    repository and keep the exact link, as the decided changes do."""
     key = _repo_key(url)
-    return REPORTED_REPOS.get(key) if key else None
+    if key:
+        return REPORTED_REPOS.get(key)
+    if github_org(url) is None:
+        return None
+    parts = _parse_http_url(url, allow_schemeless_github=True)[1].strip("/").split("/")
+    if len(parts) < 3:
+        return None
+    report = REPORTED_REPOS.get("/".join(parts[:2]).lower().removesuffix(".git"))
+    if report is None or report.get("kind") == "own_review":
+        return None
+    # parts: owner, repo, "tree" or "blob", branch, then the path. A branch name may hold slashes, so
+    # the folder is looked for anywhere in what follows.
+    folder = (report.get("folder") or "").strip("/").lower()
+    if folder and len(parts) > 4 and f"/{folder}/" not in "/" + "/".join(parts[3:]).lower() + "/":
+        return None
+    return report
 
 
 def _repo_key(url: str | None) -> str | None:

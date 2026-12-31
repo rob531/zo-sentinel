@@ -312,3 +312,7 @@ Routes: PUT /servers/{id}/verdict (removed)
 ## 2026-12-31T21:10:00Z
 Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
 Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)
+
+## 2026-12-31T23:00:00Z
+One server gives one answer: a public report, version floor or decided rating on any listing of a server is what every listing of it shows (page, badge, tool, per-server routes, registry sync). A report on a repository covers links into its sub-folders. The agent-payments hold hides the model's labels, not a public record. A package listing keeps its version facts when a repository listing answers for it. Dry run for the rating judge: tools/evidence/server_record_dry_run.py. After deploy: one full tools/rescore/apply_risk_tier_backfill.py --apply.
+Routes: /s/{id}, /badge/{id}.svg, /evidence/{id}, /versions/{id}, /mcp, /api/verdict/{id}, /api/servers, /api/compare, /api/scan, /api/ask, /api/watchlist, /verdict/{id}/detail, /verdict_summary/{id}, /entity/{id}, /servers/{id}/verdict, /servers/{id}/scoring-consistency, /servers/search, /servers

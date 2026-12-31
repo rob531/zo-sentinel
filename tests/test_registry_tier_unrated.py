@@ -90,6 +90,8 @@ class Cur:
             regs = {r[0]: r[1:] for r in q("SELECT server_id, url, name, description FROM mcp_server_registry")}
             family = lambda i: {i, canon.get(i, i)} | {a for a, c in canon.items() if c == canon.get(i, i)}  # noqa: E731
             self.rows = [(i, m, *regs[m]) for i in params[0] for m in sorted(family(i)) if m in regs]
+        elif "DISTINCT ON" in sql:                  # the planner's own rows, for a few ids
+            self.rows = [r for r in planner_rows(self.s) if r[0] in params[0]]
         elif "threat_intel_refs" in sql:
             self.rows = [r for r in q("SELECT indicator_value FROM threat_intel_refs WHERE indicator_type='domain'")
                          if r[0] in params[0]]
@@ -146,10 +148,11 @@ def db():
 def test_registry_and_page_agree_for_every_kind_of_server(db, monkeypatch):
     monkeypatch.setenv(R.ENV_SWITCH, "1")
     rows = planner_rows(db)
-    held = B.withheld(Cur(db), rows)
+    held, records = B.withheld(Cur(db), rows), B.other_records(Cur(db), rows)
+    assert records                                     # some server is named on another of its listings
     shown = {True: 0, False: 0}
     for r in rows:
-        target, _ = B.plan_row(*r, withhold=r[0] in held)
+        target, _ = B.plan_row(*r, withhold=r[0] in held, others=records.get(r[0], ()))
         v = P.load_public_view(db, r[0])
         if v["held_back"]:
             assert target is None

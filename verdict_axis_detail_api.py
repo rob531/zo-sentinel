@@ -170,9 +170,12 @@ def get_verdict_axis_detail(
     if mv is None:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
     if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
-        # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
-        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=None, axes={},
-                                         derived=DerivedFields(), risk_tier=None, scored_at=None,
+        # Agent-payments pool under recalibration: its page shows no labels, so neither does this. The
+        # tier a public report, version floor or decided rating states is not a model label: it shows.
+        stated = _rating.record_tier(db, server_id)
+        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=stated, axes={},
+                                         derived=DerivedFields(published_overall_risk=stated),
+                                         risk_tier=stated, scored_at=None,
                                          requested_server_id=req_out)
 
     rows = (
@@ -203,10 +206,12 @@ def get_verdict_axis_detail(
         if r.scored_at and scored_at is None:
             scored_at = r.scored_at
 
-    gate = trust_gate(url, name, labels)
+    gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels)
 
     published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
-    if _rating.published(db, reg, labels, tier)[0] == UNRATED:
+    if gate.get("report"):          # a standing record is the server's one answer
+        verdict = tier = published
+    elif _rating.published(db, reg, labels, tier)[0] == UNRATED:
         verdict = published = tier = UNRATED
         axes.pop("overall_risk", None)
 

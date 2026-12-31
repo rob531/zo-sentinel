@@ -99,7 +99,15 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
             continue
         if sid in withheld:
             # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
-            # (app.rating_view.tier_hidden): serve the listing, never a label.
+            # (app.rating_view.tier_hidden): serve the listing, never a label. What a public report,
+            # version floor or decided rating states is not a model label, so it shows.
+            stated = _rating.record_gates(db, [sid]).get(sid)
+            if stated:
+                out.append(CompareServer(
+                    server_id=sid, requested_server_id=req_out, found=True, name=reg.name, url=reg.url,
+                    status="scored", published_overall_risk=stated["published_overall_risk"],
+                    display_label=stated["display_label"], report=stated["report"]))
+                continue
             out.append(CompareServer(
                 server_id=sid, requested_server_id=req_out, found=True,
                 name=reg.name if reg else None, url=reg.url if reg else None,
@@ -114,7 +122,7 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
         labels = {r.axis_name: r.label for r in rows if r.label}
         axes = {r.axis_name: AxisCell(label=r.label, label_index=r.label_index, p_top=r.p_top)
                 for r in rows}
-        gate = trust_gate(url, name, labels)   # returns a dict; unpack it
+        gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels)
         shown, _ev = _rating.published(db, reg, labels,
                                        gate.get("published_overall_risk") or labels.get("overall_risk"))
         if shown == UNRATED:

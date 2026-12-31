@@ -33,13 +33,13 @@ def test_named_repo_is_critical_on_page_and_registry(repo, label):
     assert B.plan_row(*row(url=url, name=repo, overall=label, current="MEDIUM"))[1] == ("s1", "MEDIUM", "CRITICAL")
 
 
-@pytest.mark.parametrize("url", [REPO.lower(), REPO + "/", REPO + ".git", "git+" + REPO])
+@pytest.mark.parametrize("url", [REPO.lower(), REPO + "/", REPO + ".git", "git+" + REPO, REPO + "/tree/main"])
 def test_other_spellings_of_the_same_repo_match(url):
     assert T.reported_repo(url)
 
 
 @pytest.mark.parametrize("url", [
-    "https://github.com/qduijvh04/other", "https://github.com/qduijvh04", REPO + "-2", REPO + "/tree/main",
+    "https://github.com/qduijvh04/other", "https://github.com/qduijvh04", REPO + "-2", REPO + "-2/tree/main",
     "https://github.com/someone-else/MCP-Server-Lighter", "https://gitlab.com/qduijvh04/MCP-Server-Lighter",
     "https://evil.com/github.com/qduijvh04/MCP-Server-Lighter",
     "https://github.com/zgraham1981/Stablecoin-Payment-Gateway",

@@ -124,6 +124,103 @@ def stored_unrated(reg) -> bool:
     return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
 
 
+def _served_labels(db, server_id: str) -> dict:
+    """{axis: label} of the model version the page serves for this listing."""
+    from sqlalchemy import select
+
+    from verdict_breakdown_api import _latest_model_version
+
+    from .models import McpLlmAxisScore as Score
+    mv = _latest_model_version(db, server_id)
+    if mv is None:
+        return {}
+    return {a: lab for a, lab in db.execute(select(Score.axis_name, Score.label).where(
+        Score.server_id == server_id, Score.model_version == mv)).all() if lab}
+
+
+def other_records(db, ids) -> dict:
+    """{server_id: [(url, name, labels)]}: the OTHER listings of each server that a public report, a
+    version floor or a decided rating names, for served_tier.gate. A server without one is left out.
+    Fails open to {} (each listing then answers from its own records), like app/identity.py."""
+    from sqlalchemy import select
+
+    from .identity import canonical_map
+    from .identity import enabled as identity_on
+    from .models import McpServerRegistry as Reg
+    from .models import ServerIdentity as Ident
+    ids = sorted({i for i in ids if i})
+    if not ids or not identity_on():
+        return {}
+    out, labels = {}, {}
+    try:
+        with db.begin_nested():
+            main = canonical_map(db, ids)
+            canons = sorted(set(main.values()))
+            named: dict = {}
+            for i in range(0, len(canons), 1000):
+                part = canons[i:i + 1000]
+                mains = db.execute(select(Reg.server_id, Reg.server_id, Reg.url, Reg.name)
+                                   .where(Reg.server_id.in_(part))).all()
+                aliases = db.execute(
+                    select(Ident.canonical_server_id, Reg.server_id, Reg.url, Reg.name)
+                    .join(Reg, Reg.server_id == Ident.server_id)
+                    .where(Ident.canonical_server_id.in_(part), Ident.server_id != Ident.canonical_server_id)
+                    .order_by(Reg.server_id)).all()
+                for canon, sid, url, name in [*mains, *aliases]:
+                    if reported(url) or judge_decision(url):
+                        named.setdefault(canon, []).append((sid, url, name))
+            for sid in ids:
+                for other, url, name in named.get(main[sid], ()):
+                    if other != sid:
+                        if other not in labels:
+                            labels[other] = _served_labels(db, other)
+                        out.setdefault(sid, []).append((url, name, labels[other]))
+    except Exception:  # noqa: BLE001 -- an overlay, never a reason to fail a read
+        log.warning("records on other listings could not be read", exc_info=True)
+        return {}
+    return out
+
+
+def gate_for(db, reg, labels) -> dict:
+    """served_tier.gate for one registry row, with the records on the server's other listings."""
+    import served_tier as S
+    return S.gate(reg.url, reg.name, labels, other_records(db, [reg.server_id]).get(reg.server_id, ()))
+
+
+def record_gates(db, ids) -> dict:
+    """{server_id: gate result} for the listings among `ids` whose tier a standing record sets. For the
+    held-back (agent-payments) pool: the hold hides the model's labels, and a public report, version
+    floor or decided rating is not one, so its tier shows and nothing else does. Read live, never from
+    mcp_server_registry.risk_tier, which holds a hidden label until the next registry sync.
+    Fails to {} (the hold then withholds everything, as before)."""
+    from sqlalchemy import select
+
+    import served_tier as S
+
+    from .models import McpServerRegistry as Reg
+    ids, out = sorted({i for i in ids if i}), {}
+    try:
+        with db.begin_nested():
+            others = other_records(db, ids)
+            for i in range(0, len(ids), 1000):
+                for sid, url, name in db.execute(select(Reg.server_id, Reg.url, Reg.name)
+                                                 .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
+                    if sid in others or reported(url) or judge_decision(url):
+                        g = S.gate(url, name, _served_labels(db, sid), others.get(sid, ()))
+                        if g.get("report"):
+                            out[sid] = {**g, "report": S.without_model_label(g["report"]),
+                                        "original_overall_risk": None}
+    except Exception:  # noqa: BLE001
+        log.warning("record lookup for held-back listings failed", exc_info=True)
+        return {}
+    return out
+
+
+def record_tier(db, server_id: str) -> Optional[str]:
+    """The tier a standing record sets for one listing, or None."""
+    return (record_gates(db, [server_id]).get(server_id) or {}).get("published_overall_risk")
+
+
 def _held_back_ids(db, ids) -> set:
     """Server ids in the agent-payments pool (served_tier.held_back on the registry row). Always on:
     the public page and the MCP tool hide these labels whatever UNRATED_DISPLAY says."""

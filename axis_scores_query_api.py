@@ -7,7 +7,7 @@ import json
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import published_scores, shown_scores
 from sqlalchemy import func, and_, or_, desc
 from sqlalchemy.orm import Session
 from serving_model_allowlist import serving_model_allowlist
@@ -45,6 +45,8 @@ class SummaryRow(BaseModel):
 class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
+    # The model's own overall label. axes/rows carry the published tier (rating_view.published_scores).
+    model_overall_risk: Optional[str] = None
 
 _MAX_CURSOR_LEN = 2048
 
@@ -352,7 +354,7 @@ def get_server_axis_summary(
         )
         .subquery()
     )
-    results = shown_scores(db, db.query(sub).filter(sub.c.rn == 1).all())
+    results, model_overall = published_scores(db, server_id, db.query(sub).filter(sub.c.rn == 1).all())
 
     rows = []
     for result in results:
@@ -372,7 +374,8 @@ def get_server_axis_summary(
 
     return SummaryResponse(
         rows=rows,
-        total=total
+        total=total,
+        model_overall_risk=model_overall
     )
 
 if __name__ == '__main__':

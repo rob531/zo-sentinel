@@ -62,7 +62,7 @@ def _rows(c, path):
     r = c.get(path)
     assert r.status_code == 200, r.text
     rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0] == ["axis_name", "label", "p_top", "p_critical", "p_danger"], rows[0]
+    assert rows[0] == ["axis_name", "label", "p_top", "p_critical", "p_danger", "model_overall_risk"], rows[0]
     return rows[1:]
 
 

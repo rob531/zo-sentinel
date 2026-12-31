@@ -1,0 +1,219 @@
+"""Per-server score routes answer the tier the public page publishes.
+
+overall_risk on /export/{id}, /servers/{id}/risk_axes, /axis-scores/summary/{id} and
+/servers/{id}/axis-scores-summary is the published tier; the model's own label is in
+model_overall_risk. /verdict/{id}/detail states that one tier too, and a CRITICAL axis still forces
+its risk_tier. Servers whose rating is withheld stay withheld. The dry-run tool lists what changes.
+"""
+import csv
+import importlib.util
+import io
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import axis_scores_query_api
+import decided_rating_changes as DRC
+import server_axis_scores_summary_router
+import server_risk_axes_api
+import verdict_axis_detail_api
+import verdict_export_router
+from app import public_pages
+from app.db import get_session
+from app.models import Base, McpLlmAxisScore, McpServerRegistry, ServerIdentity
+
+REPORTED = "https://github.com/kendallwashington77/mcp-server-aster-dex"
+DECIDED = "https://github.com/example-owner/example-decided-mcp"
+CAPPED = "https://github.com/stripe/agent-toolkit"
+AXES = {"auth_strength": "STRONG", "capability_breadth": "NARROW", "data_sensitivity": "INTERNAL",
+        "network_egress": "NONE", "maintainer_trust": "INDIVIDUAL", "exploit_surface": "LIMITED"}
+NO_ANSWERS = {**dict.fromkeys(AXES, "UNKNOWN"), "maintainer_trust": "UNKNOWN_AUTHOR"}
+# server: (url, model label, registry tier, axes)
+SERVERS = {
+    "reported": (REPORTED, "LOW", "CRITICAL", AXES),
+    "decided": (DECIDED, "MEDIUM", "HIGH", AXES),
+    "capped": (CAPPED, "HIGH", "MEDIUM", AXES),
+    "plain": ("https://plain.example.net/mcp", "HIGH", "HIGH", AXES),
+    "thin": ("https://thin.example.net/mcp", "MEDIUM", "UNRATED", NO_ANSWERS),
+    "x402-pay": ("https://pay.example.net/mcp", "HIGH", "HIGH", AXES),
+    "axis-critical": ("https://axis.example.net/mcp", "LOW", "LOW", {**AXES, "data_sensitivity": "CRITICAL"}),
+}
+PUBLISHED = {"reported": ("CRITICAL", "LOW"), "decided": ("HIGH", "MEDIUM"), "capped": ("MEDIUM", "HIGH"),
+             "plain": ("HIGH", "HIGH"), "thin": (None, None), "x402-pay": (None, None)}
+
+
+@pytest.fixture()
+def eng(tmp_path, monkeypatch):
+    for k in ("SERVING_FULL_MODEL_ALLOWLIST", "SERVING_MODEL_VERSION_ORDER", "IDENTITY_RESOLVE"):
+        monkeypatch.delenv(k, raising=False)
+    for k in ("UNRATED_DISPLAY", DRC.ENV_SWITCH, DRC.ENV_TIERS):
+        monkeypatch.setenv(k, "1")
+    monkeypatch.setitem(DRC.DECIDED_TIERS, "example-owner/example-decided-mcp", {
+        "date": "2026-12-31", "url": DECIDED, "finding": "f", "decision_id": "RC-TEST", "pinned": "0" * 40,
+        "tier": "HIGH", "old_tier": "MEDIUM", "direction": "raise", "server_id": "decided", "marker": "m"})
+    e = create_engine(f"sqlite:///{tmp_path}/t.db", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(e)
+    n = 0
+    with sessionmaker(bind=e)() as s:
+        for sid, (url, label, stored, axes) in SERVERS.items():
+            s.add(McpServerRegistry(server_id=sid, name=sid, url=url, risk_tier=stored,
+                                    description="Looks up the weather with an API key."))
+            for ax, lab in {"overall_risk": label, **axes}.items():
+                n += 1
+                s.add(McpLlmAxisScore(id=n, server_id=sid, axis_name=ax, label=lab, label_index=1, p_top=.9,
+                                      p_critical=.1, p_danger=.2, escalated=False, model_version="v5",
+                                      scored_at=datetime(2026, 12, 1)))
+        s.commit()
+    yield e
+    e.dispose()
+
+
+@pytest.fixture()
+def db(eng):
+    with sessionmaker(bind=eng)() as s:
+        yield s
+
+
+@pytest.fixture()
+def client(db):
+    app = FastAPI()
+    for m in (axis_scores_query_api, server_axis_scores_summary_router, server_risk_axes_api,
+              verdict_axis_detail_api, verdict_export_router):
+        app.include_router(m.router)
+    app.dependency_overrides[get_session] = lambda: db
+    return TestClient(app)
+
+
+def _get(c, path):
+    r = c.get(path)
+    assert r.status_code == 200, r.text
+    return r
+
+
+def answers(c, sid) -> dict:
+    """{route: (overall row or None, model_overall_risk, number of axis rows)}"""
+    out = {}
+    j = _get(c, f"/servers/{sid}/risk_axes").json()
+    out["risk_axes"] = (j["axes"].get("overall_risk"), j.get("model_overall_risk"), len(j["axes"]))
+    for name, path, key in (("summary", f"/axis-scores/summary/{sid}", "rows"),
+                            ("axis_summary", f"/servers/{sid}/axis-scores-summary", "axes")):
+        j = _get(c, path).json()
+        out[name] = (next((r for r in j[key] if r["axis_name"] == "overall_risk"), None),
+                     j.get("model_overall_risk"), len(j[key]))
+    rows = list(csv.DictReader(io.StringIO(_get(c, f"/export/{sid}").text)))
+    row = next((r for r in rows if r["axis_name"] == "overall_risk"), None)
+    out["export"] = (row, (row or {}).get("model_overall_risk") or None, len(rows))
+    return out
+
+
+@pytest.mark.parametrize("sid", PUBLISHED)
+def test_every_score_route_answers_the_published_tier(client, db, sid):
+    tier, model = PUBLISHED[sid]
+    page = public_pages.load_public_view(db, sid)
+    assert (None if page["held_back"] else page["tier"]) == tier
+    for route, (row, model_label, count) in answers(client, sid).items():
+        assert (row["label"] if row else None) == tier, (route, row)
+        assert model_label == model, route
+        assert count == (0 if sid == "x402-pay" else 6 if tier is None else 7), route
+
+
+def test_model_figures_are_not_shown_beside_a_tier_a_record_sets(client):
+    for sid, shown in (("reported", False), ("decided", False), ("capped", True), ("plain", True)):
+        for route, (row, _, _) in answers(client, sid).items():
+            assert (row["p_top"] not in (None, "")) is shown, (sid, route, row)
+
+
+def test_a_record_shows_while_the_registry_still_says_unrated(client, db):
+    db.get(McpServerRegistry, "reported").risk_tier = "UNRATED"
+    db.get(McpServerRegistry, "plain").risk_tier = "UNRATED"
+    db.commit()
+    assert {r[0]["label"] for r in answers(client, "reported").values()} == {"CRITICAL"}
+    assert {(r[0], r[1]) for r in answers(client, "plain").values()} == {(None, None)}
+
+
+def test_an_older_rule_version_keeps_the_published_tier(client, db):
+    db.add(McpLlmAxisScore(id=999, server_id="plain", axis_name="overall_risk", label="LOW", p_top=.7,
+                           model_version="v3", decision_rule_version="r1", scored_at=datetime(2026, 10, 1)))
+    db.commit()
+    j = _get(client, "/servers/plain/risk_axes?version=r1").json()
+    assert j["axes"]["overall_risk"]["label"] == "HIGH" and j["axes"]["overall_risk"]["p_top"] is None
+    assert j["model_overall_risk"] == "LOW"
+
+
+@pytest.mark.parametrize("sid", ["reported", "decided", "capped", "plain"])
+@pytest.mark.parametrize("stored", ["LOW", None])
+def test_detail_states_one_tier(client, db, sid, stored):
+    db.get(McpServerRegistry, sid).risk_tier = stored
+    db.commit()
+    tier, model = PUBLISHED[sid]
+    j = _get(client, f"/verdict/{sid}/detail").json()
+    assert {j["risk_tier"], j["verdict"], j["derived"]["published_overall_risk"],
+            j["axes"]["overall_risk"]["label"]} == {tier}, j
+    assert j["derived"]["model_overall_risk"] == model
+
+
+def test_detail_keeps_the_critical_axis_override_and_the_withholding(client):
+    j = _get(client, "/verdict/axis-critical/detail").json()
+    assert j["risk_tier"] == "CRITICAL" and j["derived"]["published_overall_risk"] == "LOW"
+    j = _get(client, "/verdict/thin/detail").json()
+    assert j["risk_tier"] == j["verdict"] == "UNRATED" and "MEDIUM" not in json.dumps(j)
+    j = _get(client, "/verdict/x402-pay/detail").json()
+    assert j["risk_tier"] is None and j["axes"] == {} and "HIGH" not in json.dumps(j)
+
+
+def _tool():
+    path = Path(__file__).resolve().parents[1] / "tools" / "evidence" / "published_tier_dry_run.py"
+    spec = importlib.util.spec_from_file_location("published_tier_dry_run", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_dry_run_lists_exactly_the_listings_that_change(eng, db, client, tmp_path, monkeypatch, capsys):
+    db.add(McpServerRegistry(server_id="reported-alias", name="second listing", url="https://a.example.net/x"))
+    db.add(ServerIdentity(server_id="reported-alias", base_key="b", identity_key="k", identity_class="repo",
+                          rule="t", canonical_server_id="reported"))
+    db.commit()
+    tool, out = _tool(), tmp_path / "out.jsonl"
+    for k in tool.SWITCHES:                       # main() fills unset ones: let monkeypatch restore them
+        monkeypatch.setenv(k, os.environ.get(k, ""))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
+    before = (tmp_path / "t.db").read_bytes()
+    assert tool.main(["--out", str(out), "--batch", "2"]) == 0
+    assert (tmp_path / "t.db").read_bytes() == before
+    totals = json.loads(capsys.readouterr().out)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    score = {r["server_id"]: r for r in rows if r["surface"] == "score_routes"}
+    assert {s: (r["answer_before"], r["answer_after"], r["rule"]) for s, r in score.items()} == {
+        "reported": ("LOW", "CRITICAL", "public_report"),
+        "reported-alias": ("LOW", "CRITICAL", "public_report"),
+        "decided": ("MEDIUM", "HIGH", "decided_tier"),
+        "capped": ("HIGH", "MEDIUM", "publisher_cap")}
+    assert {r["server_id"] for r in rows} == set(score)
+    assert score["reported-alias"]["answers_as"] == "reported"
+    assert score["reported"]["record"]["source"] == "StepSecurity"
+    assert score["decided"]["record"]["decision_id"] == "RC-TEST" and score["decided"]["url"] == DECIDED
+    assert totals["off_record"] == 0 and totals["listings_changed"] == 4
+    assert totals["changes_per_surface_and_rule"]["score_routes|public_report"] == 2
+    assert totals["listings_read"] == len(SERVERS) + 1
+    for sid, r in score.items():                  # "after" is what the routes serve
+        assert {a[0]["label"] for a in answers(client, sid).values()} == {r["answer_after"]}
+
+
+def test_dry_run_session_refuses_writes(eng, tmp_path):
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    s = _tool().read_only_session(f"sqlite:///{tmp_path}/t.db")
+    with pytest.raises(OperationalError):
+        s.execute(text("DELETE FROM mcp_server_registry"))
+    s.close()

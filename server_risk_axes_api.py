@@ -4,7 +4,7 @@ from typing import Dict, Optional
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import published_scores
 from unauth_access import resolve_unauth_access
 from serving_model_allowlist import serving_model_allowlist
 from datetime import datetime
@@ -26,6 +26,7 @@ class AxisScore(BaseModel):
 
 class RiskAxesResponse(BaseModel):
     axes: Dict[str, AxisScore]
+    model_overall_risk: Optional[str] = None  # the model's own label; axes carry the published tier
     unauth_access: Optional[str] = None  # OPEN_EXEC/OPEN_BENIGN/OPEN/GATED/UNREACHABLE from the isolated live-probe table
 
 def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> dict:
@@ -34,7 +35,7 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
     q = db.query(
         McpLlmAxisScore.server_id, McpLlmAxisScore.axis_name, McpLlmAxisScore.label, McpLlmAxisScore.p_top,
         McpLlmAxisScore.p_critical, McpLlmAxisScore.p_danger, McpLlmAxisScore.escalated,
-        McpLlmAxisScore.model_version,  # read by shown_scores (held-back pool), not returned
+        McpLlmAxisScore.model_version,  # read by published_scores (held-back pool), not returned
         McpLlmAxisScore.scored_at, McpLlmAxisScore.id,  # newest-per-axis pick, not returned
     ).filter(McpLlmAxisScore.server_id == server_id)
     if version:
@@ -58,7 +59,8 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
             newest[r.axis_name] = r
 
     axes = {}
-    for row in shown_scores(db, [newest[k] for k in sorted(newest)]):
+    rows, model_overall = published_scores(db, server_id, [newest[k] for k in sorted(newest)])
+    for row in rows:
         axes[row.axis_name] = {
             'label': row.label,
             'p_top': row.p_top,
@@ -67,7 +69,7 @@ def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> d
             'escalated': bool(row.escalated) if row.escalated is not None else None,
         }
 
-    return {"axes": axes}
+    return {"axes": axes, "model_overall_risk": model_overall}
 
 @router.get("/servers/{server_id}/risk_axes", response_model=RiskAxesResponse)
 def read_server_risk_axes(

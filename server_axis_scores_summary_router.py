@@ -5,7 +5,7 @@ from datetime import datetime
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpServerRegistry, McpLlmAxisScore
-from app.rating_view import shown_scores
+from app.rating_view import published_scores
 from sqlalchemy.orm import Session
 from serving_model_allowlist import serving_model_allowlist
 
@@ -34,6 +34,8 @@ class ServerAxisScoresSummary(BaseModel):
     axes: List[AxisScoreSummary]
     count: int
     fetched_at: str
+    # The model's own overall label. axes/rows carry the published tier (rating_view.published_scores).
+    model_overall_risk: Optional[str] = None
 
 @router.get("/servers/{server_id}/axis-scores-summary", response_model=ServerAxisScoresSummary)
 def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_session)):
@@ -61,7 +63,7 @@ def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_ses
         cur = newest.get(r.axis_name)
         if cur is None or _recency(r) > _recency(cur):
             newest[r.axis_name] = r
-    rows = [newest[k] for k in sorted(newest)]
+    rows, model_overall = published_scores(db, server_id, [newest[k] for k in sorted(newest)])
     axes = [
         AxisScoreSummary(
             axis_name=r.axis_name,
@@ -75,13 +77,14 @@ def get_server_axis_scores_summary(server_id: str, db: Session = Depends(get_ses
             model_version=r.model_version,
             decision_rule_version=r.decision_rule_version,
         )
-        for r in shown_scores(db, rows)
+        for r in rows
     ]
     return ServerAxisScoresSummary(
         server_id=server_id,
         axes=axes,
         count=len(axes),
         fetched_at=datetime.utcnow().isoformat(),
+        model_overall_risk=model_overall,
     )
 
 if __name__ == "__main__":

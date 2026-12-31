@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.rating_view import shown_scores
+from app.rating_view import published_scores
 from clerk_m2m_auth import Principal, get_principal
 from serving_model_allowlist import serving_model_allowlist
 
@@ -70,14 +70,17 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     output = StringIO()
     writer = csv.writer(output)
     if include_headers:
-        writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger"])
-    for score in shown_scores(db, scores):
+        writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger", "model_overall_risk"])
+    # overall_risk is the published tier; the model's own label for it is the last column of that row.
+    scores, model_overall = published_scores(db, server_id, scores)
+    for score in scores:
         writer.writerow([
             score.axis_name,
             score.label,
             score.p_top,
             score.p_critical,
             score.p_danger,
+            model_overall if score.axis_name == "overall_risk" else None,
         ])
     return Response(
         content=output.getvalue(),
@@ -224,7 +227,7 @@ if __name__ == "__main__":
     r1 = client.get("/export/test-server-123")
     assert r1.status_code == 200 and r1.headers["content-type"].startswith("text/csv")
     lines = r1.text.splitlines()
-    assert len(lines) >= 2 and lines[0] == "axis_name,label,p_top,p_critical,p_danger"
+    assert len(lines) >= 2 and lines[0] == "axis_name,label,p_top,p_critical,p_danger,model_overall_risk"
 
     r2 = client.get("/api/export/server/test-server-123.csv")
     assert r2.status_code == 200 and "overall_risk,HIGH" in r2.text

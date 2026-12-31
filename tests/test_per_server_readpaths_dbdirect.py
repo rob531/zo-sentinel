@@ -40,10 +40,10 @@ def client():
     # two rows for the SAME axis across model_versions (the table is UNIQUE on
     # server_id,axis_name,model_version) -> summary must return only the NEWEST (DISTINCT ON)
     db.add(McpLlmAxisScore(id=1, server_id=SID, axis_name="overall_risk", model_version="v3",
-                           label="OLD", label_index=1, p_top=0.1, p_critical=0.1, p_danger=0.1,
+                           label="LOW", label_index=1, p_top=0.1, p_critical=0.1, p_danger=0.1,
                            escalated=False, scored_at=datetime(2026, 1, 1, tzinfo=timezone.utc)))
     db.add(McpLlmAxisScore(id=2, server_id=SID, axis_name="overall_risk", model_version="v5",
-                           label="NEW", label_index=2, p_top=0.9, p_critical=0.9, p_danger=0.9,
+                           label="HIGH", label_index=2, p_top=0.9, p_critical=0.9, p_danger=0.9,
                            escalated=True, scored_at=datetime(2026, 6, 1, tzinfo=timezone.utc)))
     # a row with NULL p_critical/p_danger/label_index/scored_at -> must NOT 500
     db.add(McpLlmAxisScore(id=3, server_id=SID, axis_name="auth_strength", model_version="v5",
@@ -88,5 +88,5 @@ def test_axis_scores_summary_latest_per_axis(client):
     r = client.get(f"/axis-scores/summary/{SID}")
     assert r.status_code == 200, r.text
     rows = {row["axis_name"]: row for row in r.json()["rows"]}
-    # one row per axis; overall_risk resolves to the NEWEST (label "NEW")
-    assert rows["overall_risk"]["label"] == "NEW"
+    # one row per axis; overall_risk resolves to the NEWEST (label "HIGH")
+    assert rows["overall_risk"]["label"] == "HIGH"

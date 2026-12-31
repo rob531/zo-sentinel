@@ -102,8 +102,10 @@ def test_allowlist_excludes_the_last_table_row(client, monkeypatch):
 
 def test_version_filter_then_newest_within_it(client):
     # ?version=r1 keeps v3.4 + v3.0 rows (v5 is r2); newest within is v3.4, not the last-row v3.0.
+    # overall_risk stays the published tier (the page's, v5); the filtered row's own label is beside it.
     axes = _axes(client, "?version=r1")
-    assert axes["overall_risk"]["label"] == "MEDIUM"
+    assert client.get(f"/servers/{SID}/risk_axes?version=r1").json()["model_overall_risk"] == "MEDIUM"
+    assert axes["overall_risk"]["label"] == "CRITICAL"
     assert axes["network_egress"]["label"] == "network_egress-v3.4"
 
 
@@ -121,7 +123,7 @@ def test_undated_row_never_beats_a_dated_one():
 def test_shape_and_unknown_server_unchanged(client):
     r = client.get(f"/servers/{SID}/risk_axes")
     body = r.json()
-    assert set(body) == {"axes", "unauth_access"}
+    assert set(body) == {"axes", "unauth_access", "model_overall_risk"}
     assert set(body["axes"]["overall_risk"]) == {"label", "p_top", "p_critical", "p_danger", "escalated"}
     assert body["axes"]["overall_risk"]["escalated"] is False
     assert client.get("/servers/nope/risk_axes").status_code == 404

@@ -4,7 +4,7 @@ GET /verdict/{server_id}/detail
 Reads all 7 risk axes from mcp_llm_axis_scores via the SQLAlchemy session
 (real data layer -- no write_service for reads).  Applies trust_gating_override
 so official publishers are not shown as false HIGH/CRITICAL.  Computes risk_tier
-via a rule-override (CRITICAL axis forces the tier).
+from the published tier, with a rule-override (a CRITICAL axis forces the tier).
 
 Mounted by app.main via _OPTIONAL_ROUTERS (exposes `router`).
 """
@@ -23,7 +23,6 @@ from app.models import McpLlmAxisScore, McpServerRegistry
 from app import rating_view as _rating
 from rating_evidence import UNRATED
 import served_tier as _served
-from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["verdict"])
@@ -75,6 +74,7 @@ def _num(x) -> bool:
 class DerivedFields(BaseModel):
     published_overall_risk: Optional[str] = None
     trusted: bool = False
+    model_overall_risk: Optional[str] = None  # the model's own label, before any record or cap
 
 
 class VerdictAxisDetailResponse(BaseModel):
@@ -94,7 +94,8 @@ class VerdictAxisDetailResponse(BaseModel):
 
 def _compute_risk_tier(labels: Dict[str, str]) -> str:
     """Rule-override: any CRITICAL axis forces the tier to CRITICAL.
-    Otherwise fall back to published overall_risk."""
+    Otherwise fall back to published overall_risk. The caller passes the PUBLISHED tier as
+    labels["overall_risk"], never the model's own label."""
     if "CRITICAL" in {v.upper() for v in labels.values()}:
         return "CRITICAL"
     ov = (labels.get("overall_risk") or "").upper()
@@ -159,11 +160,9 @@ def get_verdict_axis_detail(
     reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
-    # Surface the live `risk_tier`, not the legacy `verdict` column (~99.4% the
-    # worthless string 'unknown'). This endpoint is public/unauthenticated, so the
-    # legacy column must never leak. Keep the `verdict` response KEY (an external
-    # consumer may read it) but populate it from risk_tier -- matching the already-
-    # shipped pattern in server_scorecard_api.py (verdict = risk_tier).
+    # `verdict` is the published tier (below), or the live registry `risk_tier` when there is none,
+    # never the legacy `verdict` column (~99.4% the worthless string 'unknown'): this endpoint is
+    # public/unauthenticated. The response KEY stays because an external consumer may read it.
     verdict = reg.risk_tier if reg else None
 
     mv = _latest_model_version(db, server_id)
@@ -186,29 +185,30 @@ def get_verdict_axis_detail(
         .all()
     )
 
-    axes: Dict[str, AxisDetail] = {}
-    labels: Dict[str, str] = {}
-    scored_at: Optional[datetime] = None
+    labels: Dict[str, str] = {r.axis_name: r.label for r in rows if r.label}
+    scored_at: Optional[datetime] = next((r.scored_at for r in rows if r.scored_at), None)
 
-    for r in rows:
-        axes[r.axis_name] = AxisDetail(
-            label=r.label,
-            p_top=r.p_top,
-            p_critical=r.p_critical,
-            p_danger=r.p_danger,
-            probs=_probs(r.probs),
-        )
-        if r.label:
-            labels[r.axis_name] = r.label
-        if r.scored_at and scored_at is None:
-            scored_at = r.scored_at
-
-    gate = trust_gate(url, name, labels)
-
-    published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
-    if _rating.published(db, reg, labels, tier)[0] == UNRATED:
+    # One tier: the one the page publishes (a report, floor, decision, cap or the model's label).
+    model_overall, unrated = labels.get("overall_risk"), False
+    if reg is None:
+        gate = _served.gate(None, None, labels)
+    else:
+        overall = _rating.published_overall(db, reg)
+        gate, unrated = overall["gate"], overall["unrated"]
+        verdict = overall["tier"] or verdict
+        rows = [_rating.published_row(r, overall) if r.axis_name == "overall_risk" else r for r in rows]
+    published = gate.get("published_overall_risk")
+    tier = _compute_risk_tier({**labels, "overall_risk": published or ""})
+    if unrated:
         verdict = published = tier = UNRATED
-        axes.pop("overall_risk", None)
+        model_overall = None
+        rows = [r for r in rows if r.axis_name != "overall_risk"]
+
+    axes: Dict[str, AxisDetail] = {
+        r.axis_name: AxisDetail(label=r.label, p_top=r.p_top, p_critical=r.p_critical,
+                                p_danger=r.p_danger, probs=_probs(r.probs))
+        for r in rows
+    }
 
     return VerdictAxisDetailResponse(
         server_id=server_id,
@@ -218,6 +218,7 @@ def get_verdict_axis_detail(
         derived=DerivedFields(
             published_overall_risk=published,
             trusted=bool(gate.get("trusted")),
+            model_overall_risk=model_overall,
         ),
         risk_tier=tier,
         scored_at=scored_at,

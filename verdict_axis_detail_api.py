@@ -3,8 +3,8 @@
 GET /verdict/{server_id}/detail
 Reads all 7 risk axes from mcp_llm_axis_scores via the SQLAlchemy session
 (real data layer -- no write_service for reads).  Applies trust_gating_override
-so official publishers are not shown as false HIGH/CRITICAL.  Computes risk_tier
-from the published tier, with a rule-override (a CRITICAL axis forces the tier).
+so official publishers are not shown as false HIGH/CRITICAL.  Every tier field
+is the published tier; a CRITICAL axis is named in fields of its own, never as the tier.
 
 Mounted by app.main via _OPTIONAL_ROUTERS (exposes `router`).
 """
@@ -23,7 +23,6 @@ from app.models import McpLlmAxisScore, McpServerRegistry
 from app import rating_view as _rating
 from rating_evidence import UNRATED
 import served_tier as _served
-from serving_model_allowlist import serving_model_allowlist
 
 router = APIRouter(tags=["verdict"])
 
@@ -75,6 +74,9 @@ class DerivedFields(BaseModel):
     published_overall_risk: Optional[str] = None
     trusted: bool = False
     model_overall_risk: Optional[str] = None  # the model's own label, before any record or cap
+    # Whether any axis other than overall_risk reads CRITICAL, and which. Not a tier. None = withheld.
+    any_axis_critical: Optional[bool] = None
+    critical_axes: Optional[List[str]] = None
 
 
 class VerdictAxisDetailResponse(BaseModel):
@@ -90,50 +92,13 @@ class VerdictAxisDetailResponse(BaseModel):
     requested_server_id: Optional[str] = None
 
 
-# ---- Risk-tier computation ---------------------------------------------------
-
-def _compute_risk_tier(labels: Dict[str, str]) -> str:
-    """Rule-override: any CRITICAL axis forces the tier to CRITICAL.
-    Otherwise fall back to published overall_risk. The caller passes the PUBLISHED tier as
-    labels["overall_risk"], never the model's own label."""
-    if "CRITICAL" in {v.upper() for v in labels.values()}:
-        return "CRITICAL"
-    ov = (labels.get("overall_risk") or "").upper()
-    if ov == "CRITICAL":
-        return "CRITICAL"
-    if ov == "HIGH":
-        return "HIGH"
-    if ov == "MEDIUM":
-        return "MEDIUM"
-    if ov == "LOW":
-        return "LOW"
-    return "UNKNOWN"
-
-
 # ---- Endpoint -----------------------------------------------------------------
 
 def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
-    # SERVING-READ HAZARD (POSTMORTEM_20261030): picking the latest model_version by
-    # scored_at alone lets any off-allowlist current-timestamp write hijack the served
-    # axis detail for this server. When the operator has armed the serving allowlist,
-    # restrict to rows whose model_version is on it BEFORE picking latest. DEFAULT OFF
-    # (allowlist is None) -> byte-for-byte the prior newest-scored_at behavior. Mirrors
-    # axis_scores_query_api.get_server_axis_summary; see serving_model_allowlist.py.
-    allowlist = serving_model_allowlist()
-    q = (
-        select(McpLlmAxisScore.model_version)
-        .where(McpLlmAxisScore.server_id == server_id)
-    )
-    if allowlist is not None:
-        q = q.where(McpLlmAxisScore.model_version.in_(allowlist))
-    row = (
-        db.execute(
-            q.order_by(McpLlmAxisScore.scored_at.desc()).limit(1)
-        )
-        .scalars()
-        .first()
-    )
-    return row
+    """The model version the page serves (serving allowlist and version order included), so the axes
+    here and the published tier are read from the same rows."""
+    from verdict_breakdown_api import _latest_model_version as served   # late, as _answering_id is
+    return served(db, server_id)
 
 
 @router.get("/verdict/{server_id}/detail", response_model=VerdictAxisDetailResponse)
@@ -142,7 +107,7 @@ def get_verdict_axis_detail(
     db: Session = Depends(get_session),
 ) -> VerdictAxisDetailResponse:
     """Return the full 7-axis breakdown for a server, with trust-gating applied
-    and a rule-override risk tier.
+    and one tier, the published one, in every tier field.
 
     An alias listing answers with its canonical's detail, as GET /api/verdict/{id} does
     (r11-306: on prod 2026-12-27, 172 of 200 sampled alias listings got their own stale rows or
@@ -160,11 +125,9 @@ def get_verdict_axis_detail(
     reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
-    # `verdict` is the published tier (below), or the live registry `risk_tier` when there is none,
-    # never the legacy `verdict` column (~99.4% the worthless string 'unknown'): this endpoint is
-    # public/unauthenticated. The response KEY stays because an external consumer may read it.
-    verdict = reg.risk_tier if reg else None
-
+    # `verdict` is the published tier, never the legacy `verdict` column (~99.4% the worthless string
+    # 'unknown'): this endpoint is public/unauthenticated. The response KEY stays because an external
+    # consumer may read it.
     mv = _latest_model_version(db, server_id)
     if mv is None:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
@@ -195,14 +158,13 @@ def get_verdict_axis_detail(
     else:
         overall = _rating.published_overall(db, reg)
         gate, unrated = overall["gate"], overall["unrated"]
-        verdict = overall["tier"] or verdict
         rows = [_rating.published_row(r, overall) if r.axis_name == "overall_risk" else r for r in rows]
-    published = gate.get("published_overall_risk")
-    tier = _compute_risk_tier({**labels, "overall_risk": published or ""})
+    # verdict, risk_tier and derived.published_overall_risk are this one value; None = the page shows none.
+    tier = UNRATED if unrated else _served.published_tier(url, name, labels, gate)
     if unrated:
-        verdict = published = tier = UNRATED
         model_overall = None
         rows = [r for r in rows if r.axis_name != "overall_risk"]
+    critical = sorted(a for a, label in labels.items() if a != "overall_risk" and label.upper() == "CRITICAL")
 
     axes: Dict[str, AxisDetail] = {
         r.axis_name: AxisDetail(label=r.label, p_top=r.p_top, p_critical=r.p_critical,
@@ -213,12 +175,14 @@ def get_verdict_axis_detail(
     return VerdictAxisDetailResponse(
         server_id=server_id,
         name=name,
-        verdict=verdict,
+        verdict=tier,
         axes=axes,
         derived=DerivedFields(
-            published_overall_risk=published,
+            published_overall_risk=tier,
             trusted=bool(gate.get("trusted")),
             model_overall_risk=model_overall,
+            any_axis_critical=bool(critical),
+            critical_axes=critical,
         ),
         risk_tier=tier,
         scored_at=scored_at,
@@ -289,12 +253,13 @@ if __name__ == "__main__":
     app.dependency_overrides[get_session] = _override_session
     client = TestClient(app)
 
-    # Happy path: all 7 axes present, CRITICAL data_sensitivity -> tier=CRITICAL
+    # Happy path: all 7 axes present; CRITICAL data_sensitivity is named, the tier stays the published one
     r = client.get("/verdict/srv1/detail")
     assert r.status_code == 200, r.text
     j = r.json()
     assert set(j["axes"].keys()) == set(AXES), f"Expected 7 axes, got {list(j['axes'].keys())}"
-    assert isinstance(j["risk_tier"], str) and j["risk_tier"] != "", j
+    assert j["risk_tier"] == j["verdict"] == "MEDIUM", j
+    assert j["derived"]["critical_axes"] == ["data_sensitivity"], j
     assert j["derived"]["trusted"] is True, j   # Stripe = verified publisher
     assert j["derived"]["published_overall_risk"] == "MEDIUM", j   # trust-gate cap
     assert j["scored_at"] is not None, j

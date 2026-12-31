@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """published_tier_dry_run.py -- READ ONLY: every listing whose overall tier on the per-server score
-routes changes when those routes answer the published tier instead of the model's own label.
+routes or the verdict detail route changes when they answer the published tier in every tier field.
 
 Surfaces compared, before and after:
   score_routes              overall_risk on GET /export/{id}, /servers/{id}/risk_axes (without ?version=),
@@ -15,8 +15,11 @@ listed too, with `answers_as`. A null answer means the route shows no overall ti
 
 Output: JSONL, one line per (listing, surface) that changes: server_id, name, url, surface,
 answer_before, answer_after, rule, record. A duplicate has the rule duplicate_of_main, and main_rule is
-the rule of the main listing that answers for it. The totals per rule go to stdout, with off_record: lines
-whose new answer is not the tier their record states (must be 0).
+the rule of the main listing that answers for it. A detail.* line has the rule detail_fields_disagreed when
+verdict and risk_tier gave two answers before; critical_axes names the axes that read CRITICAL, if any.
+tier_rule is always what the new tier itself rests on. The totals per rule go to stdout, with off_record: lines
+whose new answer is not the tier their record states, and detail_fields_disagree: listings where verdict
+and risk_tier differ, before and after. off_record and the "after" count must be 0.
 
 The rating switches are read from the environment, and when unset from fly.toml, so the answers are the
 site's. A SERVING_* setting that lives only on the site must be given in the environment. The totals
@@ -43,6 +46,7 @@ SWITCHES = ("RATING_CHANGE_GATE", "RATING_CHANGE_GATE_TIERS", "VERSION_AWARE_RAT
             "SERVING_MODEL_VERSION_ORDER")
 RECORD_KEYS = ("kind", "source", "date", "url", "decision_id", "advisory", "state", "old_tier", "tier")
 SCORE, TIER, VERDICT, AXIS = "score_routes", "detail.risk_tier", "detail.verdict", "detail.axes.overall_risk"
+DISAGREED = "detail_fields_disagreed"
 
 
 def site_switches(path: Path = ROOT / "fly.toml") -> None:
@@ -87,16 +91,35 @@ def _overall(rows):
     return next((r.label for r in rows if r.axis_name == "overall_risk"), None)
 
 
+def _old_model_version(db, sid):
+    """The detail route's earlier pick: newest scored_at, without the page's tie-break or version order."""
+    from sqlalchemy import select
+
+    from app.models import McpLlmAxisScore as Score
+    from serving_model_allowlist import serving_model_allowlist
+    q, allowed = select(Score.model_version).where(Score.server_id == sid), serving_model_allowlist()
+    if allowed is not None:
+        q = q.where(Score.model_version.in_(allowed))
+    return db.execute(q.order_by(Score.scored_at.desc()).limit(1)).scalars().first()
+
+
+def _old_risk_tier(labels) -> str:
+    """The detail route's earlier risk_tier: any CRITICAL label, else the model's own overall label."""
+    if "CRITICAL" in {v.upper() for v in labels.values()}:
+        return "CRITICAL"
+    overall = (labels.get("overall_risk") or "").upper()
+    return overall if overall in ("HIGH", "MEDIUM", "LOW") else "UNKNOWN"
+
+
 def old_detail(db, reg, rows) -> dict:
     """The detail route's three tier fields under the earlier rule."""
     import served_tier as S
-    import verdict_axis_detail_api as D
     from app import rating_view as RV
-    mv = D._latest_model_version(db, reg.server_id)
+    mv = _old_model_version(db, reg.server_id)
     if mv is None or S.is_hidden(reg.name, reg.description, reg.url, mv):
         return {TIER: None, VERDICT: None, AXIS: None}
     labels = {r.axis_name: r.label for r in rows if r.model_version == mv and r.label}
-    tier = D._compute_risk_tier(labels)
+    tier = _old_risk_tier(labels)
     if RV.published(db, reg, labels, tier)[0] == RV.R.UNRATED:
         return {TIER: RV.R.UNRATED, VERDICT: RV.R.UNRATED, AXIS: None}
     return {TIER: tier, VERDICT: reg.risk_tier, AXIS: labels.get("overall_risk")}
@@ -116,7 +139,7 @@ def new_detail(db, sid) -> dict:
 
 def surely_same(reg, rows) -> bool:
     """True only when no surface can change, decided without a query: one label everywhere, no record,
-    and enough answered axes that the Unrated rule cannot apply whatever our own checks found."""
+    no CRITICAL axis beside a lower tier, and enough answered axes that the Unrated rule cannot apply whatever our own checks found."""
     import rating_evidence as R
     import served_tier as S
     from serving_version_order import serving_version_order
@@ -127,31 +150,38 @@ def surely_same(reg, rows) -> bool:
     tier = S.published_tier(reg.url, reg.name, labels, gate)
     if not tier or gate["report"] or not (tier == labels.get("overall_risk") == reg.risk_tier):
         return False
+    if tier != "CRITICAL" and "CRITICAL" in {v.upper() for v in labels.values()}:
+        return False
     return not (R.enabled() and tier in R.WITHHOLDABLE and any(
         R.assess(labels, reg.description, reg.name, kind)["too_thin"] for kind in R.KIND_PHRASES))
 
 
-def changes_for(db, reg, rows) -> list:
-    """[(surface, before, after, rule, record)] for one listing answered as itself."""
+def changes_for(db, reg, rows) -> tuple:
+    """([(surface, before, after, rule, record, extra)], (verdict and risk_tier differed before, after))
+    for one listing answered as itself."""
     from app import rating_view as RV
     picked = newest_per_axis(rows)
     before = {SCORE: _overall(RV.shown_scores(db, picked)), **old_detail(db, reg, rows)}
     after = {SCORE: _overall(RV.published_scores(db, reg.server_id, picked)[0]), **new_detail(db, reg.server_id)}
+    two = tuple(x[TIER] != x[VERDICT] for x in (before, after))
     if before == after:
-        return []
+        return [], two
     o = RV.published_overall(db, reg)
     report = o["gate"]["report"]
     record = {k: report[k] for k in RECORD_KEYS if k in report} if report else {}
     if o["rule"] == "publisher_cap":
         record = {"trust_basis": o["gate"]["trust_basis"], "model_tier": o["gate"]["original_overall_risk"]}
-    return [(s, before[s], after[s], o["rule"], record) for s in before if before[s] != after[s]]
+    critical = sorted({r.axis_name for r in rows if r.axis_name != "overall_risk"
+                       and (r.label or "").upper() == "CRITICAL" and r.model_version == _old_model_version(
+                           db, reg.server_id)})
+    return [(s, before[s], after[s], DISAGREED if two[0] and s != SCORE else o["rule"], record,
+             {"tier_rule": o["rule"], **({"critical_axes": critical} if critical and s != SCORE else {})})
+            for s in before if before[s] != after[s]], two
 
 
-def off_record(after, rule, record, surface) -> bool:
-    """The new answer is not the tier the record states. A CRITICAL axis may still raise detail.risk_tier."""
+def off_record(after, rule, record) -> bool:
+    """The new answer is not the tier the record states."""
     from trust_gating_override import CAP_TIER, REPORTED_TIER
-    if surface == TIER and after == "CRITICAL":
-        return False
     want = {"public_report": REPORTED_TIER, "version_floor": REPORTED_TIER, "own_review": REPORTED_TIER,
             "decided_tier": record.get("tier"), "publisher_cap": CAP_TIER}
     return rule in want and after != want[rule]
@@ -167,17 +197,20 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
 
     seen, scored, off, last, changed = 0, 0, 0, "", {}
     listings, per_rule, moves = set(), collections.Counter(), collections.Counter()
+    disagree = collections.Counter(before=0, after=0)
 
-    def emit(reg, found, answers_as=None):
+    def emit(reg, found, two, answers_as=None):
         nonlocal off
-        listings.add(reg.server_id)
-        for surface, before, after, rule, record in found:
+        disagree.update(when for when, differs in zip(("before", "after"), two) if differs)
+        if found:
+            listings.add(reg.server_id)
+        for surface, before, after, rule, record, extra in found:
             shown_rule = "duplicate_of_main" if answers_as else rule
             per_rule[f"{surface}|{shown_rule}"] += 1
             moves[f"{surface}|{before}->{after}"] += 1
-            off += off_record(after, rule, record, surface)
+            off += off_record(after, extra["tier_rule"], record)
             write({"server_id": reg.server_id, "name": reg.name, "url": reg.url, "surface": surface,
-                   "answer_before": before, "answer_after": after, "rule": shown_rule, "record": record,
+                   "answer_before": before, "answer_after": after, "rule": shown_rule, "record": record, **extra,
                    **({"answers_as": answers_as, "main_rule": rule} if answers_as else {})})
 
     while True:
@@ -201,10 +234,10 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
                     S.held_back(reg.name, reg.description, reg.url)
                     and RV.pool_safe_canonical(db, reg.server_id) == reg.server_id):
                 continue                                   # answered by its canonical: see below
-            found = changes_for(db, reg, rows)
-            if found:
-                changed[reg.server_id] = found
-                emit(reg, found)
+            found, two = changes_for(db, reg, rows)
+            if found or any(two):
+                changed[reg.server_id] = found, two
+                emit(reg, found, two)
         db.rollback()
         db.expunge_all()
         if progress:
@@ -218,12 +251,13 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
         for reg in aliases:
             main_id = RV.pool_safe_canonical(db, reg.server_id)
             if main_id != reg.server_id and main_id in changed:
-                emit(reg, changed[main_id], main_id)
+                emit(reg, *changed[main_id], main_id)
         db.rollback()
         db.expunge_all()
     return {"listings_read": seen, "listings_scored": scored, "listings_changed": len(listings),
             "changes_per_surface_and_rule": dict(sorted(per_rule.items())),
             "moves": dict(sorted(moves.items())), "off_record": off,
+            "detail_fields_disagree": dict(disagree),
             "switches": {k: os.environ.get(k) for k in SWITCHES}}
 
 
@@ -244,7 +278,7 @@ def main(argv=None) -> int:
     finally:
         db.close()
     print(json.dumps(totals, indent=2))
-    return 1 if totals["off_record"] else 0
+    return 1 if totals["off_record"] or totals["detail_fields_disagree"]["after"] else 0
 
 
 if __name__ == "__main__":

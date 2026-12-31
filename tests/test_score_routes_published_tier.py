@@ -2,8 +2,8 @@
 
 overall_risk on /export/{id}, /servers/{id}/risk_axes, /axis-scores/summary/{id} and
 /servers/{id}/axis-scores-summary is the published tier; the model's own label is in
-model_overall_risk. /verdict/{id}/detail states that one tier too, and a CRITICAL axis still forces
-its risk_tier. Servers whose rating is withheld stay withheld. The dry-run tool lists what changes.
+model_overall_risk. /verdict/{id}/detail states that one tier too, in every tier field, and names any
+CRITICAL axis in fields of its own. Servers whose rating is withheld stay withheld. The dry-run tool lists what changes.
 """
 import csv
 import importlib.util
@@ -46,7 +46,7 @@ SERVERS = {
     "plain": ("https://plain.example.net/mcp", "HIGH", "HIGH", AXES),
     "thin": ("https://thin.example.net/mcp", "MEDIUM", "UNRATED", NO_ANSWERS),
     "x402-pay": ("https://pay.example.net/mcp", "HIGH", "HIGH", AXES),
-    "axis-critical": ("https://axis.example.net/mcp", "LOW", "LOW", {**AXES, "data_sensitivity": "CRITICAL"}),
+    "axis-critical": ("https://axis.example.net/mcp", "HIGH", "HIGH", {**AXES, "data_sensitivity": "CRITICAL"}),
 }
 PUBLISHED = {"reported": ("CRITICAL", "LOW"), "decided": ("HIGH", "MEDIUM"), "capped": ("MEDIUM", "HIGH"),
              "plain": ("HIGH", "HIGH"), "thin": (None, None), "x402-pay": (None, None)}
@@ -162,13 +162,37 @@ def test_detail_states_one_tier(client, db, sid, stored):
     assert j["derived"]["model_overall_risk"] == model
 
 
-def test_detail_keeps_the_critical_axis_override_and_the_withholding(client):
+def _tiers(j) -> tuple:
+    return j["verdict"], j["risk_tier"], j["derived"]["published_overall_risk"]
+
+
+def test_detail_names_a_critical_axis_beside_the_published_tier(client, db):
     j = _get(client, "/verdict/axis-critical/detail").json()
-    assert j["risk_tier"] == "CRITICAL" and j["derived"]["published_overall_risk"] == "LOW"
+    assert _tiers(j) == ("HIGH",) * 3 and public_pages.load_public_view(db, "axis-critical")["tier"] == "HIGH"
+    assert j["derived"]["any_axis_critical"] is True and j["derived"]["critical_axes"] == ["data_sensitivity"]
+    assert j["axes"]["data_sensitivity"]["label"] == "CRITICAL"
+
+
+@pytest.mark.parametrize("sid", ["plain", "reported"])
+def test_detail_without_a_critical_axis(client, sid):
+    j = _get(client, f"/verdict/{sid}/detail").json()     # reported: the overall tier is not an axis finding
+    assert _tiers(j) == (PUBLISHED[sid][0],) * 3
+    assert j["derived"]["any_axis_critical"] is False and j["derived"]["critical_axes"] == []
+
+
+def test_detail_has_no_tier_when_the_page_has_none(client, db):
+    db.query(McpLlmAxisScore).filter_by(server_id="plain", axis_name="overall_risk").delete()
+    db.commit()
+    assert public_pages.load_public_view(db, "plain")["tier"] is None
+    assert _tiers(_get(client, "/verdict/plain/detail").json()) == (None,) * 3
+
+
+def test_detail_keeps_the_withholding(client):
     j = _get(client, "/verdict/thin/detail").json()
     assert j["risk_tier"] == j["verdict"] == "UNRATED" and "MEDIUM" not in json.dumps(j)
     j = _get(client, "/verdict/x402-pay/detail").json()
-    assert j["risk_tier"] is None and j["axes"] == {} and "HIGH" not in json.dumps(j)
+    assert _tiers(j) == (None,) * 3 and j["axes"] == {} and "HIGH" not in json.dumps(j)
+    assert j["derived"]["any_axis_critical"] is None and j["derived"]["critical_axes"] is None
 
 
 ROUTES = {"risk_axes": "/servers/{}/risk_axes", "summary": "/axis-scores/summary/{}",
@@ -249,13 +273,20 @@ def test_dry_run_lists_exactly_the_listings_that_change(eng, db, client, tmp_pat
         "reported-alias": ("LOW", "CRITICAL", "duplicate_of_main"),
         "decided": ("MEDIUM", "HIGH", "decided_tier"),
         "capped": ("HIGH", "MEDIUM", "publisher_cap")}
-    assert {r["server_id"] for r in rows} == set(score)
+    detail = {(r["server_id"], r["surface"]): r for r in rows if r["surface"].startswith("detail.")}
+    assert {s for s, _ in detail} == {*score, "axis-critical"}
+    line = detail["axis-critical", "detail.risk_tier"]
+    assert (line["answer_before"], line["answer_after"]) == ("CRITICAL", "HIGH")
+    assert (line["rule"], line["tier_rule"]) == ("detail_fields_disagreed", "page_tier")
+    assert line["critical_axes"] == ["data_sensitivity"] and ("axis-critical", "detail.verdict") not in detail
+    assert detail["capped", "detail.risk_tier"]["rule"] == "detail_fields_disagreed"
     assert score["reported-alias"]["answers_as"] == "reported"
     assert score["reported-alias"]["main_rule"] == "public_report"
     assert score["reported-alias"]["record"] == score["reported"]["record"]
     assert score["reported"]["record"]["source"] == "StepSecurity"
     assert score["decided"]["record"]["decision_id"] == "RC-TEST" and score["decided"]["url"] == DECIDED
-    assert totals["off_record"] == 0 and totals["listings_changed"] == 4
+    assert totals["off_record"] == 0 and totals["listings_changed"] == 5
+    assert totals["detail_fields_disagree"]["after"] == 0 < totals["detail_fields_disagree"]["before"]
     assert totals["changes_per_surface_and_rule"]["score_routes|public_report"] == 1
     assert totals["changes_per_surface_and_rule"]["score_routes|duplicate_of_main"] == 1
     assert totals["listings_read"] == len(SERVERS) + 1

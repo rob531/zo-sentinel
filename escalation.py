@@ -149,8 +149,13 @@ class ModelSpec:
 
 LADDER = [
     # Tier 0 -- MiniMax direct, flat $10/mo
+    # NOTE (checked 2026-12-31): MiniMax retired M2.7/M2.5. On the subscription key
+    # the old NAME still works and the response echoes "MiniMax-M2.7", but the model
+    # answering identifies itself as MiniMax-M3.1-Flash (plan-side reroute since
+    # 2026-10-19 per public reports). The id is kept so logs, quota keys and the
+    # shadow corpus stay continuous; read "MiniMax-M2.7" in them as M3.1 Flash.
     ModelSpec("minimax_direct", "MiniMax-M2.7",                   205_000, 60, 0.0,
-              "MiniMax 2.7 (direct, flat $10/mo)", key_env="MINIMAX_API_KEY"),
+              "MiniMax-M2.7 name, served by M3.1 Flash (direct, flat $10/mo)", key_env="MINIMAX_API_KEY"),
 
     # Tier 0b -- MiniMax M3 direct (stronger coder; same key, 200 RPM). The pinned
     # builder for complexity=medium (builder_medium starts HERE) -- a MiniMax

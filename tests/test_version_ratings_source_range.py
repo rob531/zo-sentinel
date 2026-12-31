@@ -93,8 +93,20 @@ def test_a_record_that_is_missing_or_answers_to_another_id_stops_the_package(net
     net["https://osv-vulnerabilities.storage.googleapis.com/GIT/CVE-2099-0002.json"] = CVE
     with pytest.raises(R.Skip, match="carries another id"):
         R.source_range_advisory("npm", "http-kit", "CVE-2099-0002")
-    with pytest.raises(R.Skip):
-        R.source_range_advisory("pypi", "http-kit", "CVE-2099-0001")       # npm only for now
+
+
+def test_a_pypi_package_is_matched_by_the_repository_its_own_page_declares(net):
+    page = {"info": {"home_page": "", "project_urls": {"Documentation": "https://example.org/docs",
+                                                       "Repository": "https://github.com/acme/agent-tools"}}}
+    net["https://pypi.org/pypi/http-kit/json"] = page
+    adv = R.source_range_advisory("pypi", "http-kit", "CVE-2099-0001")
+    assert adv["affected"][0]["package"] == {"ecosystem": "PyPI", "name": "http-kit"}
+    net["https://pypi.org/pypi/http-kit/json"] = {"info": {"home_page": "https://github.com/other/agent-tools", "project_urls": None}}
+    with pytest.raises(R.Skip, match="gives no commit range for the repository this package declares"):
+        R.source_range_advisory("pypi", "http-kit", "CVE-2099-0001")
+    net["https://pypi.org/pypi/http-kit/json"] = None
+    with pytest.raises(R.Skip, match="declares no source repository"):
+        R.source_range_advisory("pypi", "http-kit", "CVE-2099-0001")
 
 
 def test_a_run_without_the_scan_reads_the_held_id_once_by_its_source_record(net):

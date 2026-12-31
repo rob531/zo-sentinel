@@ -438,9 +438,16 @@ def _identity_for(session, server_id: str) -> tuple[dict[str, Any], bool]:
 
 
 def _metadata_differences(
-    target_details: dict[str, dict[str, Any]],
+    target_details: dict[str, dict[str, Any]] | None,
     other_details: dict[str, dict[str, Any]] | None,
 ) -> dict[str, Any]:
+    if target_details is None:
+        return {
+            "status": "not_comparable",
+            "reason": "No detailed mcpsec snapshot was recorded for this server.",
+            "tools": [],
+            "truncated": False,
+        }
     if other_details is None:
         return {
             "status": "not_comparable",
@@ -450,6 +457,13 @@ def _metadata_differences(
         }
 
     common_tools = sorted(set(target_details).intersection(other_details))
+    if not common_tools:
+        return {
+            "status": "not_comparable",
+            "reason": "The detailed snapshots of the two addresses share no tool.",
+            "tools": [],
+            "truncated": False,
+        }
     differences = []
     for tool_name in common_tools:
         target_values = target_details[tool_name]
@@ -545,7 +559,7 @@ def get_server_family(
         )
         candidate_details = detailed_rows.get(candidate_id)
         differences = _metadata_differences(
-            target_details or {},
+            target_details,
             candidate_details,
         )
         if candidate_details is None:

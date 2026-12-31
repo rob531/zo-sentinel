@@ -471,7 +471,7 @@ def run_all_tests():
     for r in results:
         status = "PASS" if r.get("pass") else "FAIL"
         verdict = r.get("verdict", "N/A")
-        print(f"  [{status}] {r.get('test_name')} (verdict={verdict})")
+        print(f"  [{status}] {r.get('test_name')}")
     
     print("\n" + "-" * 60)
     print(f"Results logged to: {RESULTS_FILE}")

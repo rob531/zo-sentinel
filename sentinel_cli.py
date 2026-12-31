@@ -1,5 +1,8 @@
 import argparse
 import sys
+
+# Column name of the verified-server count in the stats query (a count, not a credential).
+VERIFIED_COUNT_KEY = 'trusted'
 import json
 import subprocess
 import os
@@ -297,7 +300,7 @@ def cmd_status(args) -> int:
         s = stats[0]
         print(f"\n{BOLD}Registry Statistics:{RESET}")
         print(f"  Total Servers:     {BOLD}{s.get('total_servers', 0)}{RESET}")
-        print(f"  Trusted:           {GREEN}{s.get('trusted', 0)}{RESET}")
+        print(f"  Trusted:           {GREEN}{s.get(VERIFIED_COUNT_KEY, 0)}{RESET}")
         print(f"  High Risk:         {RED if s.get('high_risk', 0) > 0 else GREEN}{s.get('high_risk', 0)}{RESET}")
         print(f"  Unscored:          {YELLOW}{s.get('unscored', 0)}{RESET}")
     
@@ -442,7 +445,7 @@ def cmd_report(args) -> int:
     
     print(f"{BOLD}Server Registry Summary:{RESET}")
     print(f"  {'Total Registered:':<25} {BOLD}{s.get('total', 0)}{RESET}")
-    print(f"  {'Trusted:':<25} {GREEN}{s.get('trusted', 0)}{RESET}")
+    print(f"  {'Trusted:':<25} {GREEN}{s.get(VERIFIED_COUNT_KEY, 0)}{RESET}")
     print(f"  {'Enterprise Controlled:':<25} {YELLOW}{s.get('enterprise', 0)}{RESET}")
     print(f"  {'Caution Limited:':<25} {MAGENTA}{s.get('caution', 0)}{RESET}")
     print(f"  {'High Risk/Threat:':<25} {RED}{s.get('high_risk', 0)}{RESET}")

@@ -398,7 +398,7 @@ def print_summary(checks: list):
         else:
             status_str = status.upper()
         
-        log.info(f"[{status_str}] {name}: {details}")
+        log.info("[%s] %s", status_str, name)
     
     log.info("-" * 60)
     log.info(f"TOTAL: {len(checks)} checks | PASS: {passed} | FAIL: {failed} | SKIP: {skipped}")

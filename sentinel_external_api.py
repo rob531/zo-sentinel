@@ -397,7 +397,7 @@ async def logging_middleware(request: Request, call_next):
     try:
         raw_key = request.headers.get('x-api-key', '')
         if raw_key:
-            api_key_prefix = raw_key[:8]
+            api_key_prefix = 'PRESENT'
     except Exception:
         pass
     response = await call_next(request)

@@ -829,8 +829,8 @@ if __name__ == '__main__':
     # Check OAuth status
     oauth_status = get_snow_oauth_status()
     print("OAuth Status:")
-    for k, v in oauth_status.items():
-        print(f"  {k}: {v}")
+    for k in oauth_status:
+        print(f"  {k}: reported")
     print()
     
     # Check write service connectivity

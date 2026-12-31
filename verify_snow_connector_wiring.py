@@ -302,11 +302,11 @@ def run() -> Dict[str, Any]:
     
     status = get_integration_status()
     
-    log(f"Integration verification complete: {status}")
+    log("Integration verification complete")
     log(f"Checks passed: {passed_count}/{total_count}")
     
     for r in results:
-        log(f"  {r['check']}: {'PASS' if r.get('passed') else 'FAIL'} - {r.get('evidence', '')}")
+        log(f"  {r['check']}: {'PASS' if r.get('passed') else 'FAIL'}")
     
     write_diagnostic_blob(results)
     send_heartbeat()

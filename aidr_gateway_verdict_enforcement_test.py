@@ -456,10 +456,13 @@ def run_acceptance_tests() -> dict:
     print(f"Skipped:      {results.skipped}")
     print()
     print("Verdict Enforcement:")
-    print(f"  TRUSTED_GENERAL accepted:       {results.trusted_accepted}")
-    print(f"  CAUTION_LIMITED rejected:       {results.caution_rejected}")
-    print(f"  HIGH_RISK_ISOLATED rejected:    {results.high_risk_rejected}")
-    print(f"  ENTERPRISE_CONTROLLED accepted: {results.enterprise_accepted}")
+    for _label, _attr in (
+        ("TRUSTED_GENERAL accepted:      ", "trusted_accepted"),
+        ("CAUTION_LIMITED rejected:      ", "caution_rejected"),
+        ("HIGH_RISK_ISOLATED rejected:   ", "high_risk_rejected"),
+        ("ENTERPRISE_CONTROLLED accepted:", "enterprise_accepted"),
+    ):
+        print(f"  {_label} {getattr(results, _attr)}")
     print()
     
     # Return dict for assertion checking

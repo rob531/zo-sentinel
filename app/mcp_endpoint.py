@@ -145,6 +145,8 @@ def assessment_payload(view: dict) -> dict:
             base.update(note=P.report_note(view), report=dict(view["report"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
+    if view.get("brand_caution") and base["status"] in ("assessed", "unrated"):
+        base["brand_caution"] = view["brand_caution"]
     if base["status"] in ("assessed", "unrated"):
         # Dated pair beside assessed_at/stale (which stay for clients that read them). valid_until is the
         # day the page's own staleness rule starts to apply; it adds no new promise.
@@ -183,6 +185,8 @@ def _assessment_text(p: dict) -> str:
         lines.append(p.get("note", ""))
         for k, why in (p.get("rating_evidence") or {}).get("not_checked", {}).items():
             lines.append(f"- {k} not checked: {why}")
+    if p.get("brand_caution"):
+        lines.append(p["brand_caution"])
     if p.get("stated_purpose"):
         sp = p["stated_purpose"]
         lines.append(f"{sp['label']} (its {sp['quoted_from']} says \"{sp['quote']}\"). {sp['note']}")

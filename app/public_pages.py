@@ -387,6 +387,10 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "cap_maintainer": cap_maintainer(gate),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
     })
+    # The gate's own caution about the address, in the gate's own words. Display only. A published
+    # report or decision speaks for the listing instead, as it does in the gate's label.
+    if gate.get("masquerade_flag") and not gate.get("report"):
+        view["brand_caution"] = gate["display_label"]
     # The publisher's own trust and security pages (app/publisher_links.py). Display only.
     view["publisher_links"] = _publisher_links.for_listing(reg.url, gate)
     # A later harvest saw a different listing (mcp_listing_history). Display only.
@@ -666,6 +670,8 @@ def render_page(view: dict) -> str:
         elif view.get("rating_evidence"):
             ev = view["rating_evidence"]
             tier_html += f'<p class="note">{_esc(_RE.basis(ev))}: {_esc(_RE.summary(ev))}.</p>'
+        if view.get("brand_caution"):
+            tier_html += f'<p class="note"><b>{_esc(view["brand_caution"])}</b></p>'
         tier_html += _evidence_html(view)
         if view.get("hybrid"):
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'

@@ -219,7 +219,7 @@ def process_server(session: Session, server_id: int, server_url: str, server_nam
     # Also compute local risk tier for comparison
     local_risk_tier = risk_tier_from_axes(axes)
     
-    logger.info(f"Server {server_id}: axes={axes}, trusted={trusted_verdict}, local={local_risk_tier}")
+    logger.info("Server %s: risk tier computed (local=%s)", server_id, local_risk_tier)
     
     # Write risk tier back to registry
     write_risk_tier(server_id, local_risk_tier)

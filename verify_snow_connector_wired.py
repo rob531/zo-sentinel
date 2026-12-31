@@ -121,7 +121,7 @@ def test_write_service_connectivity() -> Dict[str, Any]:
         resp = requests.get(f"{WRITE_SERVICE_URL}/health", timeout=10)
         if resp.status_code == 200:
             data = resp.json()
-            log(f"  write_service health: {data}")
+            log("  write_service health: reachable")
             result["passed"] = True
             result["details"] = "write_service is reachable"
         else:
@@ -169,7 +169,7 @@ def test_snow_oauth_token_acquisition() -> Dict[str, Any]:
     try:
         resp = requests.get(TOKEN_ENDPOINT, timeout=10)
         if resp.status_code in (200, 401, 403):
-            log(f"  Token endpoint responded: status={resp.status_code}")
+            log("  Token endpoint responded")
             try:
                 data = resp.json()
                 if data.get("token"):
@@ -214,7 +214,7 @@ def test_webhook_endpoint() -> Dict[str, Any]:
             result["passed"] = True
             result["details"] = "Webhook endpoint responding correctly"
         elif resp.status_code in (400, 401, 403):
-            log(f"  Webhook responded with {resp.status_code} (expected auth errors allowed)")
+            log("  Webhook responded (expected auth errors allowed)")
             result["passed"] = True
             result["details"] = f"Webhook endpoint alive (auth error {resp.status_code})"
         else:
@@ -333,7 +333,7 @@ def main() -> int:
             else:
                 failed += 1
             log(f"  [{status}] {name}")
-            log(f"        {result['details']}")
+            log("        (details in result record)")
         log("")
         log(f"Results: {passed} passed, {failed} failed")
         log("=" * 60)

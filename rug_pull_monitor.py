@@ -134,7 +134,7 @@ class RugPullMonitor:
     def __init__(self):
         self.unreachable_counts: Dict[str, int] = {}
     
-    def get_trusted_servers(self) -> List[Dict]:
+    def get_monitored_servers(self) -> List[Dict]:
         """Fetch servers with TRUSTED verdicts from registry."""
         sql = """
         SELECT server_id, name, url, verdict 
@@ -198,7 +198,7 @@ class RugPullMonitor:
                 'captured_at': datetime.now(timezone.utc).isoformat()
             })
         except Exception as e:
-            print(f"Failed to store snapshot for {server_id}: {e}")
+            print(f"Failed to store snapshot ({type(e).__name__})")
     
     def report_threat(self, server_id: str, threat_type: str, evidence: str, severity: str):
         """Write threat association to mcp_threat_associations."""
@@ -215,7 +215,7 @@ class RugPullMonitor:
                 'reported_at': datetime.now(timezone.utc).isoformat()
             })
         except Exception as e:
-            print(f"Failed to report threat for {server_id}: {e}")
+            print(f"Failed to report threat ({type(e).__name__})")
     
     def check_hash_change(self, server_id: str, url: str) -> bool:
         """Check for tool definition hash change."""
@@ -225,14 +225,14 @@ class RugPullMonitor:
         
         if stored_hash is None:
             self.store_snapshot(server_id, current_hash, tool_defs)
-            print(f"  [*] Stored initial hash for {server_id}: {current_hash[:16]}...")
+            print("  [*] Stored initial hash snapshot")
             return False
         
         if current_hash != stored_hash:
             evidence = f"hash_changed: {stored_hash[:16]}->{current_hash[:16]}"
             self.report_threat(server_id, 'tool_mutation', evidence, 'HIGH')
             self.store_snapshot(server_id, current_hash, tool_defs)
-            print(f"  [!] TOOL MUTATION DETECTED: {server_id}")
+            print("  [!] TOOL MUTATION DETECTED")
             return True
         
         print(f"  [+] Tool definitions unchanged")
@@ -251,7 +251,7 @@ class RugPullMonitor:
                 'MEDIUM'
             )
             self.unreachable_counts[server_id] = 0
-            print(f"  [!] SERVER UNREACHABLE: {server_id} ({count} attempts)")
+            print(f"  [!] SERVER UNREACHABLE ({count} attempts)")
         else:
             print(f"  [!] Server unreachable (attempt {count}/{MAX_CONSECUTIVE_FAILURES})")
     
@@ -287,19 +287,19 @@ class RugPullMonitor:
         cycle_start = datetime.now(timezone.utc).isoformat()
         print(f"[{cycle_start}] Starting rug pull monitoring cycle")
         
-        trusted_servers = self.get_trusted_servers()
-        print(f"Found {len(trusted_servers)} trusted servers to monitor")
+        monitored_servers = self.get_monitored_servers()
+        print(f"Found {len(monitored_servers)} trusted servers to monitor")
         
         mutations_detected = 0
         domains_checked = 0
         
-        for server in trusted_servers:
+        for server in monitored_servers:
             server_id = server['server_id']
             url = server['url']
             verdict = server['verdict']
             name = server.get('name', server_id)
             
-            print(f"\nChecking server: {name} ({server_id}) - {verdict}")
+            print("\nChecking server")
             
             # Check for tool mutation
             try:

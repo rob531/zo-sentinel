@@ -9,11 +9,52 @@ unit-testable, no DB.
 Canonical keys:
   repo:<host>/<owner>/<name>    e.g. repo:github.com/anthropics/mcp-inspector
   pkg:<ecosystem>/<name>        e.g. pkg:npm/@modelcontextprotocol/inspector
+
+Two exact identities are added when VULN_LINK_PACKAGE_IDENTITY=1 (off unless set, so merging
+this changes no link until the switch is decided):
+  * a listing whose link IS the registry's own page for a package (npmjs.com/package/<name>,
+    pypi.org/project/<name>) is that package;
+  * a PyPI name is compared the way PyPI compares it (PEP 503: runs of - _ . are one -), so
+    p_kg.mcp and p-kg-mcp are one project.
+Both are still exact matches: no name is guessed, only spelled the registry's way.
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import List, Optional, Set
+
+SWITCH = "VULN_LINK_PACKAGE_IDENTITY"
+_NPM_PAGE = re.compile(
+    r"^(?:https?://)?(?:www\.)?npmjs\.com/package/((?:@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+)"
+    r"(?:/v/[^/?#]+)?/?(?:[?#].*)?$", re.IGNORECASE)
+_PYPI_PAGE = re.compile(
+    r"^(?:https?://)?(?:www\.)?pypi\.org/project/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
+    r"(?:/[^/?#]+)?/?(?:[?#].*)?$", re.IGNORECASE)
+
+
+def wide() -> bool:
+    return os.environ.get(SWITCH, "").strip() == "1"
+
+
+def canonical(key: str) -> str:
+    """A stored identity key spelled as today's rules spell it. Advisories keep the keys made at
+    ingest, so the linker passes them through here instead of re-ingesting every record."""
+    if wide() and isinstance(key, str) and key.startswith("pkg:pypi/"):
+        return "pkg:pypi/" + re.sub(r"[-_.]+", "-", key[len("pkg:pypi/"):])
+    return key
+
+
+def package_page_key(url: Optional[str]) -> Optional[str]:
+    """pkg:<ecosystem>/<name> when `url` is the registry's own page for one package, else None."""
+    if not url or not wide():
+        return None
+    text = url.strip()
+    m = _NPM_PAGE.match(text)
+    if m:
+        return pkg_key("npm", m.group(1))
+    m = _PYPI_PAGE.match(text)
+    return pkg_key("pypi", m.group(1)) if m else None
 
 _GIT_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 _REPO_RX = re.compile(
@@ -43,7 +84,7 @@ def pkg_key(ecosystem: Optional[str], name: Optional[str]) -> Optional[str]:
     eco = ecosystem.strip().lower()
     eco = {"pypi": "pypi", "npm": "npm", "go": "go", "github": "github",
            "cargo": "cargo", "rubygems": "rubygems"}.get(eco, eco)
-    return f"pkg:{eco}/{name.strip().lower()}"
+    return canonical(f"pkg:{eco}/{name.strip().lower()}")
 
 
 def server_identities(url: Optional[str], name: Optional[str],
@@ -55,6 +96,9 @@ def server_identities(url: Optional[str], name: Optional[str],
     rk = repo_key(url)
     if rk:
         ids.add(rk)
+    page = package_page_key(url)
+    if page:
+        ids.add(page)
     # A bare github.com/owner/name in the NAME field (some registries store it).
     if name and ("github.com" in name.lower() or "/" in name):
         rk2 = repo_key(name if "github.com" in name.lower()

@@ -300,3 +300,7 @@ repo_advisory_reader after its first tower run: stops by itself at a call-allowa
 ## 2026-12-31T18:20:00Z
 Versions data: added npm:@antv/mcp-server-antv (MAL-2026-4068), pypi:mcp-pinot-server (GHSA-73cv-556c-w3g6) and pypi:arize-phoenix (GHSA-gfv3-m769-5xm3), first seen by the advisory reader's repository pass; @antv/mcp-server-chart was already held. Version floor refresh (dry run): both @antv packages PAST_ONLY, no floor starts. No rating changes.
 Routes: /versions/{id}
+
+## 2026-12-31T21:55:00Z
+Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
+Routes: none changed while the switch is off

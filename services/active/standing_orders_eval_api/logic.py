@@ -62,6 +62,25 @@ def _parse_limit(value: Any) -> int:
     return parsed
 
 
+# Two spellings of one rule: only one of them may carry a value.
+_RULE_SPELLINGS = (
+    ("required_tools", "must_include_tools"),
+    ("forbidden_tools", "must_not_include_tools"),
+    ("allowed_init_statuses", "required_init_status"),
+)
+_RULE_NAMES = frozenset(name for pair in _RULE_SPELLINGS for name in pair) | {
+    "required_param_names",
+    "required_parameters",
+    "required_description_contains",
+    "forbidden_description_contains",
+    "required_annotations",
+    "required_hints",
+    "min_tool_count",
+    "max_tool_count",
+}
+_WRAPPERS = ("rules", "rule_set")
+
+
 def _rule_set(rules: Optional[Mapping[str, Any]], rule_set: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     if rules is not None and not isinstance(rules, Mapping):
         raise ValueError("rules must be an object")
@@ -72,12 +91,30 @@ def _rule_set(rules: Optional[Mapping[str, Any]], rule_set: Optional[Mapping[str
     selected = rules if rules is not None else rule_set
     if selected is None:
         return {}
-    nested = selected.get("rules")
-    if nested is not None:
-        if not isinstance(nested, Mapping):
-            raise ValueError("rules.rules must be an object")
-        selected = nested
-    return dict(selected)
+    wrapper = next((name for name in _WRAPPERS if name in selected), None)
+    while wrapper is not None:
+        siblings = sorted(str(key) for key in selected if key != wrapper)
+        if siblings:
+            raise ValueError(f"unexpected keys beside {wrapper}: {', '.join(siblings)}")
+        selected = selected[wrapper]
+        if not isinstance(selected, Mapping):
+            raise ValueError(f"{wrapper} must be an object")
+        wrapper = next((name for name in _WRAPPERS if name in selected), None)
+
+    unknown = sorted(str(key) for key in selected if key not in _RULE_NAMES)
+    if unknown:
+        raise ValueError(
+            f"unknown rules: {', '.join(unknown)}; known rules: {', '.join(sorted(_RULE_NAMES))}"
+        )
+    result = dict(selected)
+    for pair in _RULE_SPELLINGS:
+        given = [name for name in pair if result.get(name) is not None]
+        if len(given) > 1:
+            raise ValueError(f"{given[0]} and {given[1]} are the same rule: provide one of them")
+        for name in pair:
+            if name in result and result[name] is None:
+                del result[name]
+    return result
 
 
 def _server_candidates(session: Session, requested: Sequence[str], limit: int) -> Tuple[List[str], bool]:
@@ -760,7 +797,7 @@ if __name__ == "__main__":
 
     local_app.dependency_overrides[get_session] = override_session
     with TestClient(local_app) as client:
-        response = client.get("/evaluate", params={"server_id": "missing-server"})
+        response = client.post("/evaluate", params={"server_id": "missing-server"})
         assert response.status_code == 200
         payload = response.json()
         assert payload["servers"][0]["status"] == "UNKNOWN"

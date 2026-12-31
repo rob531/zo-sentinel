@@ -93,6 +93,8 @@ class McpLlmAxisScore(Base):
     model_version: Mapped[str] = mapped_column(String(64), index=True)
     adapter_sha256: Mapped[Optional[str]] = mapped_column(String(80))
     scored_at: Mapped[Optional[datetime]] = mapped_column(DateTime, server_default=func.now())
+    # SHA-256 of the four listing fields the scorer was given (migration 0024). NULL = not recorded.
+    listing_sha256: Mapped[Optional[str]] = mapped_column(String(64))
 
 
 class McpScoreDispute(Base):

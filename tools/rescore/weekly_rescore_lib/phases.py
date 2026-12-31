@@ -140,6 +140,15 @@ def ph_export(run: Run, args) -> None:
         cur3.close()
     conn.close()
 
+    # Fingerprint of exactly the text the scorer is given, stored at import (migration 0024). A failure
+    # here must never block an export: the import then records NULL, which means "not recorded".
+    try:
+        sys.path.insert(0, str(HERE))
+        import listing_fingerprint as _lf
+        log(f"export: listing fingerprints for {_lf.write_map(run.dir, detail)} servers")
+    except Exception as _e:  # noqa: BLE001
+        log(f"export: listing fingerprints SKIPPED ({_e.__class__.__name__}: {_e})")
+
     inp = run.dir / "inputs.jsonl.gz"
     with gzip.open(inp, "wt", encoding="utf-8") as f:
         for sid in cohort_sids:

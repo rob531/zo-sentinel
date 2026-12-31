@@ -386,6 +386,10 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
         "cap_maintainer": cap_maintainer(gate),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
+        # The fingerprint of the listing text the scorer read, stored at scoring (migration 0024);
+        # None for a server scored before that, which the page reads as "not recorded".
+        "listing_sha256_scored": next((r.listing_sha256 for r in sorted(
+            rows, key=lambda r: r.axis_name != "overall_risk") if r.listing_sha256), None),
     })
     # The publisher's own trust and security pages (app/publisher_links.py). Display only.
     view["publisher_links"] = _publisher_links.for_listing(reg.url, gate)

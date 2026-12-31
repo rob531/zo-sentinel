@@ -9,8 +9,10 @@ Three things the server page and the evidence download share:
 
 The scorer reads only a listing's name, source, link and description (scoring_axis_criteria_api.BASIS),
 so those four fields are the whole input. The fingerprint is computed when the page is built. It is
-NOT stored at scoring time yet, so the page says "today" and never claims the fingerprint is the one
-that was scored.
+stored at scoring time only for servers scored since migration 0024 (the rescore import writes the
+fingerprint of the text it exported, mcp_llm_axis_scores.listing_sha256). Where it is stored the page
+shows it as the one rated; where it is not, the page says "today" and never claims the fingerprint is
+the one that was scored.
 """
 from __future__ import annotations
 
@@ -143,6 +145,14 @@ def changed_line(change: Mapping) -> str:
 def rated_line(view: Mapping) -> str:
     """One sentence naming what was rated. Plain text; the caller escapes it."""
     when = view["scored_at"].strftime("%Y-%m-%d") if view.get("scored_at") else "an unrecorded date"
+    rated = view.get("listing_sha256_scored")
+    if rated:
+        same = rated == view["listing_sha256"]
+        return (f"What was rated: this server's public listing (name, source, link and description) as "
+                f"read on {when}. Listing fingerprint when rated: sha256 {rated}. Listing fingerprint "
+                f"today: sha256 {view['listing_sha256']}"
+                + (", the same listing." if same else ". They differ: the listing has changed since "
+                   "this rating, so the rating may not reflect it."))
     return (f"What was rated: this server's public listing (name, source, link and description) as "
             f"read on {when}. Listing fingerprint today: sha256 {view['listing_sha256']}. We do not "
             f"yet store the fingerprint at scoring time, so if the listing has changed since {when} "
@@ -175,6 +185,7 @@ def bundle(view: Mapping, titles: Mapping, certainty: Mapping, origin: str, disc
                     "description": view["description"]},
         "listing_sha256": view["listing_sha256"],
         "listing_sha256_computed": "when this download was built, not when the server was scored",
+        "listing_sha256_when_rated": view.get("listing_sha256_scored") if shown else None,
         "listing_changed_since_rated": view.get("listing_changed") if shown else None,
         "method": {"model_version": view["model_version"] if shown else None,
                    "criteria": f"{origin}/scoring/axis-criteria",

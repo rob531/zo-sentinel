@@ -108,6 +108,15 @@ def ph_import(run: Run, args) -> None:
     _gate_rows = len(_rows)
     scored_at = datetime.utcnow()
     conn = pg_conn(); cur = conn.cursor()
+    # Listing fingerprint taken at export (migration 0024). Stored only when the column exists, so
+    # this importer can run before or after the migration; a server with no value stores NULL.
+    import listing_fingerprint as _lf
+    _lsha = _lf.read_map(run.dir)
+    cur.execute("select 1 from information_schema.columns where table_name='mcp_llm_axis_scores' "
+                "and column_name='listing_sha256'")
+    _has_lsha = cur.fetchone() is not None
+    log("listing fingerprint: {} servers mapped, column {}".format(
+        len(_lsha), "present" if _has_lsha else "ABSENT (not stored; run migration 0024)"))
     capture = os.environ.get("RESCORE_CAPTURE_DELTAS", "1") != "0"   # kill switch
     delta_stats = {}          # axis -> {"new": n, "changed": n, "unchanged": n}
 
@@ -155,10 +164,16 @@ def ph_import(run: Run, args) -> None:
         def _apply(evs):
             cur.execute("delete from mcp_llm_axis_scores where model_version=%s and server_id=any(%s)",
                         (MODEL_VERSION, sids))
-            execute_values(cur,
-                "insert into mcp_llm_axis_scores (server_id, axis_name, label, label_index, probs, "
-                "p_top, p_critical, p_danger, escalated, escalated_to, decision_rule_version, "
-                "model_version, adapter_sha256, scored_at) values %s", rows)
+            if _has_lsha:
+                execute_values(cur,
+                    "insert into mcp_llm_axis_scores (server_id, axis_name, label, label_index, probs, "
+                    "p_top, p_critical, p_danger, escalated, escalated_to, decision_rule_version, "
+                    "model_version, adapter_sha256, scored_at, listing_sha256) values %s", rows)
+            else:
+                execute_values(cur,
+                    "insert into mcp_llm_axis_scores (server_id, axis_name, label, label_index, probs, "
+                    "p_top, p_critical, p_danger, escalated, escalated_to, decision_rule_version, "
+                    "model_version, adapter_sha256, scored_at) values %s", [r[:14] for r in rows])
             if evs:
                 execute_values(cur,
                     "insert into score_change_events (server_id, axis_name, model_version, run_id, "
@@ -206,7 +221,8 @@ def ph_import(run: Run, args) -> None:
                              pc if a == "overall_risk" else None, pdg,
                              esc if a == "overall_risk" else False,
                              esc_to if a == "overall_risk" else None,
-                             _calib_rule, MODEL_VERSION, ADAPTER_SHA_PIN, scored_at))
+                             _calib_rule, MODEL_VERSION, ADAPTER_SHA_PIN, scored_at,
+                             _lsha.get(sid)))
             sids.append(sid)
             servers += 1
             written += len(rows) - _pre_len

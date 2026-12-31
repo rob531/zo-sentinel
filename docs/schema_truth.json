@@ -121,7 +121,8 @@
           "decision_rule_version",
           "model_version",
           "adapter_sha256",
-          "scored_at"
+          "scored_at",
+          "listing_sha256"
         ]
       },
       {

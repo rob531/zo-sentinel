@@ -143,7 +143,7 @@ def waiting_decisions(on_main: dict, served: dict) -> dict:
 def is_waiting(waiting: dict, url, decided_tier, other_tier) -> bool:
     """PURE. True only when decided_tier is exactly the waiting decision for this listing's repository and
     other_tier is exactly the tier that decision replaces. Any other difference is still drift."""
-    d = waiting.get(T._repo_key(url) or "") if waiting else None
+    d = waiting.get(T._decided_key(url) or "") if waiting else None
     return bool(d) and decided_tier == d[0] and decided_tier != other_tier and d[1] in (None, other_tier)
 
 

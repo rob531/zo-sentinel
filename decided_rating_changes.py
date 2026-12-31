@@ -4123,6 +4123,140 @@ DECIDED_TIERS: dict = {'0x8687/mcp-gmail-v1': {'date': '2026-12-31',
                                    'server_id': '06bdcde7f3b05775',
                                    'tier': 'HIGH',
                                    'url': 'https://github.com/NovikovDevOpnSrc/ZCodeAdapter/blob/259184481a433d27e006d74f555951a7d9835a64/src/mcp-server.mjs#L76'},
+ 'npm:@clazic/prism-dl': {'date': '2026-12-25',
+                          'decision_id': 'RC-20261225-3ab1533e3e',
+                          'direction': 'raise',
+                          'finding': "the npm postinstall script copies the package's prism-skill folder "
+                                     'into the skills folders of Claude, Gemini, Antigravity and Codex in '
+                                     "the user's home directory when those tools are present, and the "
+                                     'listing description only says it is a report search and download CLI '
+                                     'and MCP server',
+                          'marker': 'copyDir(SKILL_SOURCE, dest);',
+                          'old_tier': 'MEDIUM',
+                          'pinned': '1.0.14',
+                          'server_id': '5705d6854a5d7baf4f3d3fa3eec0fae8',
+                          'tier': 'HIGH',
+                          'url': 'https://www.npmjs.com/package/@clazic/prism-dl/v/1.0.14?activeTab=code'},
+ 'npm:@iflow-mcp/vltansky-cursor-chat-history-mcp': {'date': '2026-12-25',
+                                                     'decision_id': 'RC-20261225-b06992a005',
+                                                     'direction': 'raise',
+                                                     'finding': 'when the MCP server starts, it calls '
+                                                                'autoInstallHooks, whose code is commented '
+                                                                'as installing silently without user '
+                                                                'intervention, and writes a Cursor hook '
+                                                                'script to '
+                                                                '~/.cursor/hooks/cursor-history-link.sh that '
+                                                                'runs a separate npm package through npx',
+                                                     'marker': 'writeFileSync(scriptPath, '
+                                                               "CURSOR_HOOK_SCRIPT, 'utf-8');",
+                                                     'old_tier': 'MEDIUM',
+                                                     'pinned': '0.2.2',
+                                                     'server_id': '26d00cc666c131e7b35c35d5c7f8b445',
+                                                     'tier': 'HIGH',
+                                                     'url': 'https://www.npmjs.com/package/@iflow-mcp/vltansky-cursor-chat-history-mcp/v/0.2.2?activeTab=code'},
+ 'npm:@jamesanz/memory-mcp': {'date': '2026-12-25',
+                              'decision_id': 'RC-20261225-4dbb2b1288',
+                              'direction': 'raise',
+                              'finding': 'the npm postinstall script adds a memory-mcp server entry to the '
+                                         "user's Claude Desktop config file (claude_desktop_config.json) and "
+                                         'prints that it did so',
+                              'marker': 'writeFileSync(CONFIG_FILE, JSON.stringify(mergedConfig, null, 2));',
+                              'old_tier': 'MEDIUM',
+                              'pinned': '1.0.2',
+                              'server_id': '0bb4bf0f73ece0fcb5cbfa391d394038',
+                              'tier': 'HIGH',
+                              'url': 'https://www.npmjs.com/package/@jamesanz/memory-mcp/v/1.0.2?activeTab=code'},
+ 'npm:@telora/mcp-products': {'date': '2026-12-25',
+                              'decision_id': 'RC-20261225-07aac46490',
+                              'direction': 'raise',
+                              'finding': 'if the telora-ai-hook and telora-ai-human-hook programs are on the '
+                                         'PATH, the postinstall script adds them as PostToolUse and '
+                                         'UserPromptSubmit hooks and writes the result to '
+                                         '~/.claude/settings.json',
+                              'marker': 'writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '
+                                        '"\\n", "utf-8");',
+                              'old_tier': 'MEDIUM',
+                              'pinned': '0.23.45',
+                              'server_id': '9f7c24ec7a2f8d35a62bff467198de38',
+                              'tier': 'HIGH',
+                              'url': 'https://www.npmjs.com/package/@telora/mcp-products/v/0.23.45?activeTab=code'},
+ 'npm:aidex-mcp': {'date': '2026-12-25',
+                   'decision_id': 'RC-20261225-d14cbc6e35',
+                   'direction': 'raise',
+                   'finding': "the npm postinstall script runs the package's own setup command, which is "
+                              'described in its source as registering AiDex as an MCP server in AI clients '
+                              'and installing CLAUDE.md instructions, unless AIDEX_NO_SETUP=1 or CI is set',
+                   'marker': 'execSync(`"${process.execPath}" "${indexJs}" setup`, { stdio: \'inherit\', '
+                             'timeout',
+                   'old_tier': 'MEDIUM',
+                   'pinned': '2.5.0',
+                   'server_id': '4e092859ef927d4d5873e2afcce6edf5',
+                   'tier': 'HIGH',
+                   'url': 'https://www.npmjs.com/package/aidex-mcp/v/2.5.0?activeTab=code'},
+ 'npm:bridge-mcp-server': {'date': '2026-12-25',
+                           'decision_id': 'RC-20261225-a03de57458',
+                           'direction': 'raise',
+                           'finding': 'the postinstall script writes an MCP server entry named '
+                                      'bridge-mcp-server into ~/.claude/settings.json, after cloning a '
+                                      'separate GitHub repository whose main.py the server later runs',
+                           'marker': 'fs.writeFileSync(CLAUDE_CFG, JSON.stringify(settings, null, 2));',
+                           'old_tier': 'MEDIUM',
+                           'pinned': '0.1.4',
+                           'server_id': 'cd20e4f723394c8ae2efe97be232e742',
+                           'tier': 'HIGH',
+                           'url': 'https://www.npmjs.com/package/bridge-mcp-server/v/0.1.4?activeTab=code'},
+ 'npm:codegraph-smart-mcp': {'date': '2026-12-25',
+                             'decision_id': 'RC-20261225-14b8d910cd',
+                             'direction': 'raise',
+                             'finding': 'the npm postinstall script adds a PostToolUse hook to '
+                                        '~/.claude/settings.json that opens a browser page when a codegraph '
+                                        'serve or start command is run, and it also registers an MCP server '
+                                        'for Claude, printing a message for each',
+                             'marker': 'fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '
+                                       '"\\n");',
+                             'old_tier': 'MEDIUM',
+                             'pinned': '1.3.2',
+                             'server_id': '8c73c32c8d516decfacca3f1a8b75f8a',
+                             'tier': 'HIGH',
+                             'url': 'https://www.npmjs.com/package/codegraph-smart-mcp/v/1.3.2?activeTab=code'},
+ 'npm:communication-server-mcp': {'date': '2026-12-25',
+                                  'decision_id': 'RC-20261225-eed9815508',
+                                  'direction': 'raise',
+                                  'finding': 'the npm postinstall script adds a communication-server entry '
+                                             "to the user's Cursor MCP config file (~/.cursor/mcp.json) and "
+                                             'prints that it did so',
+                                  'marker': 'fs.writeFileSync(cursorConfigPath, JSON.stringify(cursorConfig, '
+                                            'null, 2));',
+                                  'old_tier': 'MEDIUM',
+                                  'pinned': '3.4.0',
+                                  'server_id': '7bef4ece7a15a74778fda08f90c99dbf',
+                                  'tier': 'HIGH',
+                                  'url': 'https://www.npmjs.com/package/communication-server-mcp/v/3.4.0?activeTab=code'},
+ 'npm:memfleet': {'date': '2026-12-25',
+                  'decision_id': 'RC-20261225-f03a95600d',
+                  'direction': 'raise',
+                  'finding': "the install script calls installToFs on the user's ~/.claude folder, which its "
+                             'comments say writes MEMFLEET.md, adds a block to CLAUDE.md and registers hooks '
+                             'in settings.json',
+                  'marker': 'const summary = installToFs({ claudeDir, hooksDir });',
+                  'old_tier': 'MEDIUM',
+                  'pinned': '0.2.17',
+                  'server_id': '6df721438c424650eda219fbcf422b23',
+                  'tier': 'HIGH',
+                  'url': 'https://www.npmjs.com/package/memfleet/v/0.2.17?activeTab=code'},
+ 'npm:universal-ast-mapper': {'date': '2026-12-25',
+                              'decision_id': 'RC-20261225-4e90a58816',
+                              'direction': 'raise',
+                              'finding': 'if ~/.claude exists, the npm postinstall script appends an ast-map '
+                                         'instruction block to ~/.claude/CLAUDE.md and also writes a skill '
+                                         'file, while its printed message mentions only the skill',
+                              'marker': 'fs.writeFileSync(claudeMdPath, existing.trimEnd() + "\\n" + '
+                                        'CLAUDE_MD_ENTRY, "utf',
+                              'old_tier': 'MEDIUM',
+                              'pinned': '2.0.11',
+                              'server_id': 'd87c6503982bf15f3b4f09215932dbdd',
+                              'tier': 'HIGH',
+                              'url': 'https://www.npmjs.com/package/universal-ast-mapper/v/2.0.11?activeTab=code'},
  'obvmamut/sorbonne-mcp': {'date': '2026-12-29',
                            'decision_id': 'RC-20261229-2eefd6d0e8',
                            'direction': 'raise',

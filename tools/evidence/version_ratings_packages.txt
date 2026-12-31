@@ -43,3 +43,10 @@ pypi:mcp-memory-service=GHSA-84hp-mqvj-3p8h
 # From the advisory reader's first run over the whole register, 2026-12-31.
 npm:@lemili9804/mcp-weather-server=MAL-2026-19085
 npm:n8n=GHSA-38c7-23hj-2wgq
+# 2026-12-31, first seen by the repository pass of the advisory reader (package names read from
+# the repositories' manifests and confirmed by the registry). The two @antv records name two
+# releases each, both no longer served; the current releases are not named.
+npm:@antv/mcp-server-antv=MAL-2026-4068
+npm:@antv/mcp-server-chart=MAL-2026-4069
+pypi:mcp-pinot-server=GHSA-73cv-556c-w3g6
+pypi:arize-phoenix=GHSA-gfv3-m769-5xm3

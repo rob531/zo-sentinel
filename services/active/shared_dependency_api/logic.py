@@ -45,6 +45,8 @@ REGISTRY_EVENT_SCOPE = (
     "event sequence can be inferred from it."
 )
 
+_MAX_CANDIDATES = 50
+
 _AUTH_SCHEMES = (
     "bearer",
     "basic",
@@ -258,6 +260,7 @@ def get_shared_dependency(
     # ---- resolve posted servers against the real registry ----------------
     registry_by_token: Dict[str, Any] = {}
     unresolved: List[str] = []
+    ambiguous: Dict[str, List[str]] = {}
     if posted_servers:
         lowered = [token.lower() for token in posted_servers]
         rows = session.execute(
@@ -270,26 +273,52 @@ def get_shared_dependency(
             )
         ).scalars().all()
         by_id = {row.server_id: row for row in rows}
-        by_lower_id = {(row.server_id or "").lower(): row for row in rows}
-        by_lower_name = {(row.name or "").lower(): row for row in rows}
+        by_lower_id: Dict[str, Set[str]] = {}
+        by_lower_name: Dict[str, Set[str]] = {}
+        for row in rows:
+            by_lower_id.setdefault((row.server_id or "").lower(), set()).add(row.server_id)
+            by_lower_name.setdefault((row.name or "").lower(), set()).add(row.server_id)
         for token in posted_servers:
-            row = (
-                by_id.get(token)
-                or by_lower_id.get(token.lower())
-                or by_lower_name.get(token.lower())
-            )
-            if row is None:
-                unresolved.append(token)
+            if token in by_id:
+                candidates = {token}
             else:
-                registry_by_token[token] = row
+                candidates = (
+                    by_lower_id.get(token.lower()) or by_lower_name.get(token.lower()) or set()
+                )
+            if 1 < len(candidates) <= _MAX_CANDIDATES:
+                # Listings of one server resolve to its main listing when that one matched too.
+                mains = {rating_view.pool_safe_canonical(session, sid) for sid in candidates}
+                if len(mains) == 1 and mains <= candidates:
+                    candidates = mains
+            if len(candidates) == 1:
+                registry_by_token[token] = by_id[next(iter(candidates))]
+            else:
+                unresolved.append(token)
+                if candidates:
+                    ambiguous[token] = sorted(candidates)
 
-    if unresolved:
+    for token, candidate_ids in ambiguous.items():
+        add_unknown(
+            "AMBIGUOUS_SERVER",
+            token
+            + " matches "
+            + str(len(candidate_ids))
+            + " listings: post a server_id to say which one is meant.",
+            servers=[token],
+            evidence={
+                "candidate_ids": candidate_ids[:_MAX_CANDIDATES],
+                "candidate_count": len(candidate_ids),
+            },
+        )
+
+    not_found = [token for token in unresolved if token not in ambiguous]
+    if not_found:
         add_unknown(
             "UNKNOWN_SERVER",
             "Posted server(s) not present in mcp_server_registry: "
-            + ", ".join(unresolved)
+            + ", ".join(not_found)
             + " -- their shared ground is UNKNOWN.",
-            servers=unresolved,
+            servers=not_found,
         )
 
     resolved_ids: List[str] = sorted({row.server_id for row in registry_by_token.values()})

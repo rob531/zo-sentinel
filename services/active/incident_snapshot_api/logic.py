@@ -11,6 +11,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session as _Session
 
 from app.db import get_session
+from app.identity import identity_ids
 from app.models import (
     McpHandshakeReading,
     McpRegistryEvent,
@@ -18,6 +19,7 @@ from app.models import (
     VulnAdvisory,
     VulnLink,
 )
+from app.rating_view import pool_safe_canonical
 
 _UNKNOWN = "UNKNOWN"
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -133,7 +135,37 @@ def _registry_item(row: McpRegistryEvent) -> dict[str, Any]:
     }
 
 
-def _advisory_item(advisory: VulnAdvisory, link: VulnLink) -> dict[str, Any]:
+def _report_listing_ids(session: _Session, server_id: str) -> list[str]:
+    """Listings whose advisory links answer for this one: links are written per listing,
+    so all listings of the server. A held-back alias answers as itself."""
+    ids = identity_ids(session, server_id)
+    if ids[0] != server_id and pool_safe_canonical(session, server_id) == server_id:
+        return [server_id]
+    return ids
+
+
+def _linked_advisories(
+    session: _Session, server_id: str
+) -> list[tuple[VulnAdvisory, list[VulnLink]]]:
+    """Each advisory once, with its links: strongest match first, then the canonical's."""
+    ids = _report_listing_ids(session, server_id)
+    rank = {listing: position for position, listing in enumerate(ids)}
+    rows = session.execute(
+        select(VulnAdvisory, VulnLink)
+        .join(VulnLink, VulnLink.advisory_id == VulnAdvisory.id)
+        .where(VulnLink.server_id.in_(ids))
+        .order_by(VulnAdvisory.source_url, VulnAdvisory.id)
+    ).all()
+    grouped: dict[Any, tuple[VulnAdvisory, list[VulnLink]]] = {}
+    for advisory, link in rows:
+        grouped.setdefault(advisory.id, (advisory, []))[1].append(link)
+    for _, links in grouped.values():
+        links.sort(key=lambda link: (-(link.match_confidence or 0.0), rank[link.server_id]))
+    return list(grouped.values())
+
+
+def _advisory_item(advisory: VulnAdvisory, links: list[VulnLink]) -> dict[str, Any]:
+    link = links[0]
     return {
         "advisory_id": _plain(advisory.id),
         "feed": _plain(advisory.feed),
@@ -152,7 +184,52 @@ def _advisory_item(advisory: VulnAdvisory, link: VulnLink) -> dict[str, Any]:
         "match_confidence": _plain(link.match_confidence),
         "match_value": _plain(link.match_value),
         "linked_at": _plain(link.linked_at),
+        "linked_server_id": _plain(link.server_id),
+        "also_linked_server_ids": [other.server_id for other in links[1:]],
     }
+
+
+def _intervening_readings(
+    session: _Session, server_id: str, after: str, before: str
+) -> list[dict[str, Any]]:
+    """Handshake readings recorded strictly between two dates, oldest first."""
+    rows = session.execute(
+        select(McpHandshakeReading)
+        .where(
+            McpHandshakeReading.server_id == server_id,
+            McpHandshakeReading.read_date > after,
+            McpHandshakeReading.read_date < before,
+        )
+        .order_by(McpHandshakeReading.read_date)
+    ).scalars()
+    return [
+        {
+            "read_date": row.read_date,
+            "init_status": _plain(row.init_status),
+            "tools_status": _plain(row.tools_status),
+            "tool_count": _plain(row.tool_count),
+            "source": _plain(row.source),
+        }
+        for row in rows
+    ]
+
+
+def _comparison_finding(intervening: list[dict[str, Any]]) -> str:
+    base = "The tool list was compared with the most recent earlier recorded snapshot; "
+    if not intervening:
+        return base + "no intervening observation is available."
+    text = base + (
+        f"{len(intervening)} handshake reading(s) were recorded between the two dates "
+        "and are not part of the comparison"
+    )
+    empty = [
+        item["read_date"]
+        for item in intervening
+        if item["tools_status"] == 200 and item["tool_count"] == 0
+    ]
+    if empty:
+        text += "; the server listed zero tools on " + ", ".join(empty)
+    return text + "."
 
 
 def _unknown_changes(finding: str) -> dict[str, Any]:
@@ -343,12 +420,13 @@ def get_incident_snapshot(
                 else:
                     unchanged_count += 1
 
+            intervening = _intervening_readings(
+                session, normalised_server_id, previous_date, normalised_at
+            )
             result["changes"] = {
                 "status": "COMPARED",
-                "finding": (
-                    "The tool list was compared with the most recent earlier recorded "
-                    "snapshot; no intervening observation is available."
-                ),
+                "finding": _comparison_finding(intervening),
+                "intervening_observations": intervening,
                 "previous_read_date": previous_date,
                 "gap_days": gap_days,
                 "added": added,
@@ -427,19 +505,14 @@ def get_incident_snapshot(
         }
         findings.append("No retained registry record was matched to the server.")
 
-    advisory_rows = session.execute(
-        select(VulnAdvisory, VulnLink)
-        .join(VulnLink, VulnLink.advisory_id == VulnAdvisory.id)
-        .where(VulnLink.server_id == normalised_server_id)
-        .order_by(VulnAdvisory.source_url, VulnAdvisory.id)
-    ).all()
+    advisory_rows = _linked_advisories(session, normalised_server_id)
     if advisory_rows:
         result["public_reports"] = {
             "status": "RECORDED",
             "finding": "Public advisories were linked to this server.",
             "items": [
-                _advisory_item(advisory, link)
-                for advisory, link in advisory_rows
+                _advisory_item(advisory, links)
+                for advisory, links in advisory_rows
             ],
         }
     else:

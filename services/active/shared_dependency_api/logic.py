@@ -28,6 +28,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app import rating_view
 from app.models import (
     McpHandshakeReading,
     McpRegistryEvent,
@@ -410,6 +411,17 @@ def get_shared_dependency(
                     latest_handshake[server_id] = row
                     break
 
+    # A rating shows here only where the server's public page shows one: neither the listing nor
+    # the listing that answers for it may be withheld.
+    withheld_ids: Set[str] = {
+        server_id
+        for server_id in resolved_ids
+        if any(
+            rating_view.tier_hidden(session, answering)
+            for answering in {server_id, rating_view.pool_safe_canonical(session, server_id)}
+        )
+    }
+
     # ---- per server view --------------------------------------------------
     server_views: List[Dict[str, Any]] = []
     for token, row in registry_by_token.items():
@@ -432,17 +444,19 @@ def get_shared_dependency(
         snapshot_present = server_id in snapshots
         handshake = latest_handshake.get(server_id)
         tool_count_known = bool(handshake and handshake.tool_count is not None)
+        withheld = server_id in withheld_ids
         server_views.append(
             {
                 "posted_as": token,
                 "server_id": server_id,
                 "name": row.name,
                 "url": row.url,
-                "risk_tier": row.risk_tier or "unknown",
-                "verdict": row.verdict,
-                "verdict_reasoning": row.verdict_reasoning,
-                "trust_score": _float_or_none(row.trust_score),
-                "confidence": _float_or_none(row.confidence),
+                "tier_withheld": withheld,
+                "risk_tier": None if withheld else row.risk_tier or "unknown",
+                "verdict": None if withheld else row.verdict,
+                "verdict_reasoning": None if withheld else row.verdict_reasoning,
+                "trust_score": None if withheld else _float_or_none(row.trust_score),
+                "confidence": None if withheld else _float_or_none(row.confidence),
                 "hosts": hosts,
                 "addresses": addresses_for_server,
                 "sign_in_providers": providers_for_server,
@@ -678,14 +692,15 @@ def get_shared_dependency(
             )
 
     # ---- tier blast radius ------------------------------------------------
-    tiers = sorted({view["risk_tier"] for view in server_views})
+    rated_views = [view for view in server_views if not view["tier_withheld"]]
+    tiers = sorted({view["risk_tier"] for view in rated_views})
     if len(tiers) > 1:
         add_finding(
             "MIXED_RISK_TIER",
             "medium",
             "Posted servers span risk tiers (" + ", ".join(tiers) + "): one compromise "
             "reaches both ends of the estate.",
-            servers=[view["server_id"] for view in server_views],
+            servers=[view["server_id"] for view in rated_views],
             evidence={"tiers": tiers},
         )
 

@@ -26,6 +26,12 @@ group only when the evidence says it is the SAME server:
                 repo owner's (the same name, not one that only starts like it), or the
                 repo side names the package; a fork still naming the original repo
                 stands alone.
+  proof         an unscoped npm package or a PyPI package has no owner in its name, and
+                its repository field is its own statement. It joins the repo when the
+                repo's side names it: a proven link (identity_judge reads the repo's
+                manifest), a directory page of the repo that states the package, or an
+                official registry entry in the repo owner's namespace. Until then it
+                stands alone.
   unproven      a package that may well be the repo's, but whose claim nobody on the repo's
                 side backs, gets an identity of its own inside the repo's base group
                 (<repo>#claim:<package>). It still counts when deciding whether the repo
@@ -45,12 +51,13 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.8"
+RULES_VERSION = "identity-v2.9"
 
 # Owner rules in force, each separately decided. parse_listing(owner_rules=...) runs the grouping without
 # one of them, which is how tools/evidence/identity_owner_dry_run.py compares before and after.
 #   scope_equal    an npm scope is the repository owner's only when the names are equal
-OWNER_RULES = frozenset({"scope_equal"})
+#   package_proof  an unscoped npm package or a PyPI package joins a repository only when the repository's side names it
+OWNER_RULES = frozenset({"scope_equal", "package_proof"})
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -334,6 +341,8 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
             same = "scope_equal" not in owner_rules or registry_owner_is(source, name, repo)
         if not same:
             claimed, repo, unproven = repo, None, _scope_near_owner(a, b)
+    elif repo and package and source in PACKAGE_SOURCES and "package_proof" in owner_rules:
+        claimed, repo, unproven = repo, None, True
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
                    risk_tier=risk_tier, repo=repo, package=package, mirror=mirror,
@@ -533,19 +542,28 @@ def assign(listings: Iterable[Listing], current_canonical: Optional[dict] = None
     """
     current_canonical = current_canonical or {}
     listings = list(listings)
-    # A foreign-scope package rejoins the repo it points at when a directory row on
-    # that repo names that exact package (glama name, registry packages[].identifier).
+    # A detached package rejoins the repo it points at when a directory row on that repo names
+    # that exact package (glama name, registry packages[].identifier). A bare display name can be
+    # the repo's own, so it counts only for a scoped package; a registry entry counts for an
+    # unscoped one only in the repo owner's namespace.
     named: dict = {}
+    stated: dict = {}
     for l in listings:
         if l.repo and not l.package and l.name:
             named.setdefault(l.repo, set()).add(l.name.strip().lower())
         elif l.repo and l.package and not l.mirror and l.source not in PACKAGE_SOURCES:
             named.setdefault(l.repo, set()).add(l.package.split("/", 1)[1])
+            if l.source not in REGISTRY_SOURCES or registry_owner_is(l.source, l.name, l.repo):
+                stated.setdefault(l.repo, set()).add(l.package)
+
+    def _named_by_repo(l):
+        if l.package.startswith("npm/@"):
+            return l.package.split("/", 1)[1] in named.get(l.claimed_repo, ())
+        return l.package in stated.get(l.claimed_repo, ())
     if named:
         from dataclasses import replace
         listings = [replace(l, repo=l.claimed_repo, endpoint=None, unproven=False)
-                    if (l.claimed_repo and not l.mirror and l.package
-                        and l.package.split("/", 1)[1] in named.get(l.claimed_repo, ()))
+                    if (l.claimed_repo and not l.mirror and l.package and _named_by_repo(l))
                     else l for l in listings]
     by_base: dict = {}
     for l in listings:

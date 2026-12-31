@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/canonical"), str(ROOT / "harvest")]
 import identity_judge as J  # noqa: E402
 import identity_links as L  # noqa: E402
-from identity_rules import parse_listing  # noqa: E402
+from identity_rules import base_key, parse_listing  # noqa: E402
 
 
 def pkg(i="p", name="acme-mcp", tier="LOW"):
@@ -130,7 +130,8 @@ def test_links_last_line_wins_and_own_words_come_first(tmp_path):
     row = parse_listing("b", "npm", None, "acme-mcp", {})
     assert L.apply(row, links).repo == k
     said = parse_listing("b", "npm", None, "acme-mcp", {"repository": "https://github.com/x/y"})
-    assert L.apply(said, links).repo == "github.com/x/y"
+    assert L.apply(said, links).claimed_repo == "github.com/x/y" and L.apply(said, links).repo is None
+    assert L.apply(said, {"b": "github.com/x/y"}).repo == "github.com/x/y"
     assert L.apply(parse_listing("b", "npm", None, "@stranger/acme", {}), links).repo is None
     p.write_text('{"server_id": "a", "repo": "https://evil"}\n')
     with pytest.raises(ValueError):
@@ -150,3 +151,24 @@ def test_known_questions_are_well_formed():
     kinds = [q["answer"] for q in qs]
     assert kinds.count("SAME") >= J.KNOWN // 2 and kinds.count("DIFFERENT") >= J.KNOWN // 2
     assert set(kinds) == {"SAME", "DIFFERENT"} and all(q["repo"].split("/")[0] == "github.com" for q in qs)
+
+
+def test_an_unproven_package_can_be_proven_inside_the_group_it_names():
+    k, meta = "github.com/acme/acme-mcp", {"repository": "https://github.com/acme/acme-mcp"}
+    row = J.as_row("p", "npm", None, "acme-mcp", meta, "CRITICAL")
+    main, item = repo_row("g", "acme/acme-mcp", "HIGH"), J.listing_of(row)
+    assert item.unproven and base_key(item) == k
+    cur = {a.identity_key: a.canonical_server_id for a in J.assign([main, item])}
+    assert J.admit([("p", k, "proof")], {"p": row}, {k: [main, item]}, cur) == [("p", k, "linked", "CRITICAL", "HIGH")]
+
+
+def test_the_judge_reads_unproven_packages_and_leaves_other_claims():
+    rows = [("p", "npm", None, "acme-mcp", '{"repository": "https://github.com/acme/acme-mcp"}', "LOW", ""),
+            ("f", "npm", None, "@someone/acme-mcp", '{"repository": "https://github.com/acme/acme-mcp"}', "LOW", ""),
+            ("o", "npm", None, "@acme/acme-mcp", '{"repository": "https://github.com/acme/acme-mcp"}', "LOW", "")]
+
+    class Cur:
+        def execute(self, sql, params=None): self.rows = rows if "metadata" in sql else []
+        def fetchall(self): return self.rows
+    got, _ = J.load_register(type("Con", (), {"cursor": lambda self: Cur()})(), set())
+    assert set(got) == {"p"}

@@ -48,7 +48,8 @@ def test_cross_directory_listings_of_one_server_merge():
           meta={"repository_url": "https://github.com/supabase-community/supabase-mcp"}, tier="MEDIUM"),
     ]
     assert by_id(R.assign(ls))["np"].canonical_server_id == "np"    # '@supabase' only starts like the owner
-    a = by_id(R.assign(proven(ls, "np")))
+    assert by_id(R.assign(ls))["py"].canonical_server_id == "py"
+    a = by_id(R.assign(proven(ls, "np", "py")))
     assert len({x.identity_key for x in a.values()}) == 1
     assert {x.canonical_server_id for x in a.values()} == {"gh"}   # scored + highest-priority source
     assert a["gl"].identity_class == "merged"
@@ -82,7 +83,7 @@ def test_mirror_republisher_never_merges():
     ls = [L("o", "npm", "weather-mcp", meta={**repo, "name": "weather-mcp"}, tier="LOW"),
           L("m", "npm", "@mseep/weather-mcp", meta={**repo, "name": "@mseep/weather-mcp"}, tier="HIGH"),
           L("g", "github", "acme/weather-mcp", "https://github.com/acme/weather-mcp")]
-    a = by_id(R.assign(ls))
+    a = by_id(R.assign(proven(ls, "o", "m")))
     assert a["m"].canonical_server_id == "m" and a["m"].identity_class == "mirror"
     assert a["o"].identity_key == a["g"].identity_key != a["m"].identity_key
 
@@ -115,12 +116,12 @@ def test_remote_endpoint_duplicates_merge_but_differing_hosts_do_not():
 
 
 def test_canonical_is_sticky_and_repicks_when_it_has_no_tier():
-    ls = [L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}, tier="LOW"),
-          L("b", "github", "x/foo", "https://github.com/x/foo", tier="MEDIUM")]
+    ls = proven([L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}, tier="LOW"),
+                 L("b", "github", "x/foo", "https://github.com/x/foo", tier="MEDIUM")], "a")
     key = R.assign(ls)[0].identity_key
     assert {x.canonical_server_id for x in R.assign(ls, {key: "a"})} == {"a"}       # sticky
-    ls2 = [L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}),
-           ls[1]]
+    ls2 = proven([L("a", "npm", "foo", meta={"name": "foo", "repository": "https://github.com/x/foo"}),
+                  ls[1]], "a")
     assert {x.canonical_server_id for x in R.assign(ls2, {key: "a"})} == {"b"}      # re-pick
 
 
@@ -334,7 +335,7 @@ def test_v22_repo_rows_not_pulled_into_a_fork_package():
           L("gl", "glama", "Playwright MCP Server", repo),
           L("f", "npm", "playwright-lf-mcp", meta={"name": "playwright-lf-mcp", "repository": repo}, tier="HIGH"),
           L("o", "npm", "@microsoft/playwright-mcp", meta={"name": "@microsoft/playwright-mcp", "repository": repo})]
-    a = by_id(R.assign(ls))
+    a = by_id(R.assign(proven(ls, "f")))
     assert a["gl"].canonical_server_id == a["g"].canonical_server_id == a["o"].canonical_server_id
     assert a["g"].identity_key != a["f"].identity_key
     assert R.name_sig("octocode-ai-linux-x64-baseline") == R.name_sig("octocode-ai")
@@ -345,7 +346,9 @@ def test_v23_collection_repo_with_one_child_package_keeps_repo_rows_apart():
     ls = [L("g", "github", "kindrat86/agentmail", repo, tier="LOW"),
           L("p", "npm", "sanctions-mcp", meta={"name": "sanctions-mcp", "repository": repo}, tier="HIGH"),
           L("gl", "glama", "Sanctions MCP", repo)]
-    a = by_id(R.assign(ls))
+    # an unproven package still shows that the repo holds several servers: no other row moves to the repo
+    assert {k: x.canonical_server_id for k, x in by_id(R.assign(ls)).items()} == {"g": "g", "p": "p", "gl": "gl"}
+    a = by_id(R.assign(proven(ls, "p")))
     assert a["g"].canonical_server_id == "g" and a["p"].canonical_server_id == "p"
     assert a["gl"].canonical_server_id == "p"
 
@@ -438,7 +441,7 @@ def test_v25_library_word_siblings_stand_apart_server_words_still_merge():
                       ("https://github.com/dojops/dojops-mcp", "@dojops/api")]:
         ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="MEDIUM"),
               L("p", "npm", pkg, meta={"name": pkg, "repository": repo}, tier="HIGH")]
-        got = {x.server_id: x.canonical_server_id for x in R.assign(ls)}
+        got = _canon(ls)
         assert got == {"g": "g", "p": "p"}, (pkg, got)
     # server-generic words only -> still the owner's server
     repo = "https://github.com/railwayapp/railway-mcp-server"
@@ -448,7 +451,8 @@ def test_v25_library_word_siblings_stand_apart_server_words_still_merge():
 
 
 def _canon(ls):
-    return {a.server_id: a.canonical_server_id for a in R.assign(ls)}
+    """Name rules only: every package here is one whose repository was proven."""
+    return {a.server_id: a.canonical_server_id for a in R.assign(proven(ls, *(l.server_id for l in ls)))}
 
 
 def test_v26_owner_stem_and_cli_sdk_suffix_recover_the_repos_own_package():

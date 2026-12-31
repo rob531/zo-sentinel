@@ -301,6 +301,17 @@ repo_advisory_reader after its first tower run: stops by itself at a call-allowa
 Versions data: added npm:@antv/mcp-server-antv (MAL-2026-4068), pypi:mcp-pinot-server (GHSA-73cv-556c-w3g6) and pypi:arize-phoenix (GHSA-gfv3-m769-5xm3), first seen by the advisory reader's repository pass; @antv/mcp-server-chart was already held. Version floor refresh (dry run): both @antv packages PAST_ONLY, no floor starts. No rating changes.
 Routes: /versions/{id}
 
+## 2026-12-31T20:05:00Z
+Sign-up rules: self-service sign-up makes a member (or viewer) of a new organisation; adding someone to an existing organisation or giving a higher role takes an admin of that organisation; the OAuth test stub is dev/CI only. Tests in tests/app/test_signup_rules.py; deploy smoke updated to match.
+Routes: /auth/register, /auth/oauth/{provider}/callback
+
+## 2026-12-31T20:40:00Z
+Verdict router is read-only: the unused update route is removed (no caller in pages, services or tools; rating changes go through the decided-changes path). Added app.rbac.require_current_role (role and organisation as stored now) for admin routes. Tests in tests/test_server_verdict_read_only.py.
+Routes: PUT /servers/{id}/verdict (removed)
+
+## 2026-12-31T21:10:00Z
+Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
+Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)
 ## 2026-12-31T21:55:00Z
 Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
 Routes: none changed while the switch is off

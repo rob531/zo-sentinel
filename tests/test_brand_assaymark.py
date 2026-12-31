@@ -140,4 +140,16 @@ def test_disclaimer_covers_every_scored_protocol():
     for proto in BRAND["protocols"]:
         assert proto in s, f"disclaimer does not name {proto}"
     assert "no payments or transactions were initiated" in s
-    assert "external enumeration ONLY" in s and '"AS IS"' in s and "Assumption of Risk" in s
+    assert '"AS IS"' in s and "Assumption of Risk" in s
+    # 2026-12-31: the notice used to say nothing was inspected and no requests were sent.
+    # Active unauthenticated reads and the static code reader are live, so it must say so.
+    for gone in ("external enumeration ONLY", "software packages were inspected",
+                 "no active requests were transmitted"):
+        assert gone not in s, f"disclaimer still makes the untrue claim: {gone}"
+    for kept in ("automated static analysis only", "never installed, built or executed",
+                 "unauthenticated, non-intrusive requests", "no tools are invoked",
+                 "no exploitation or vulnerability testing is attempted",
+                 "not a penetration test"):
+        assert kept in s, f"disclaimer lost: {kept}"
+    md = _read(ROOT / "DISCLAIMER.md")
+    assert "software packages were inspected" not in md and "automated static analysis only" in md

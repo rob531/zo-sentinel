@@ -19,9 +19,9 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpServerRegistry, Perspective
 from clerk_m2m_auth import Principal, get_principal
+from perspective_model import WATCH_PREFIX as _WATCH_PREFIX
 
 router = APIRouter(tags=["watchlist"])
-_WATCH_PREFIX = "wl_"
 
 
 # --------------------------------------------------------------------------- #

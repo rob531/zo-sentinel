@@ -44,18 +44,13 @@ def _wait_health(timeout=90):
 
 def main():
     assert _wait_health(), "health endpoint never came up"
-    org = f"org-{uuid.uuid4().hex[:8]}"
-    s, _ = _req("POST", "/auth/register", {"email": f"admin@{org}.io", "password": "pw",
-                "org_id": org, "role": "admin"}); assert s == 201, f"admin register {s}"
-    s, _ = _req("POST", "/auth/register", {"email": f"member@{org}.io", "password": "pw",
-                "org_id": org, "role": "member"}); assert s == 201, f"member register {s}"
-    s, b = _req("POST", "/auth/login", {"email": f"member@{org}.io", "password": "pw"})
-    assert s == 200, f"member login {s}"; mtok = b["access_token"]
-    s, b = _req("GET", "/auth/me", token=mtok); assert s == 200 and b["role"] == "member", f"me {s} {b}"
+    # Sign-in is Clerk. The password and OAuth-stub routes are retired and must stay gone.
+    for path in ("/auth/register", "/auth/login", "/auth/refresh", "/auth/oauth/github/callback"):
+        s, _ = _req("POST", path, {"email": "smoke@example.io", "password": "pw", "org_id": "smoke",
+                                   "refresh_token": "x", "code": "smoke"})
+        assert s in (404, 405), f"{path} should be unmounted, got {s}"
     s, _ = _req("GET", "/auth/me"); assert s == 401, f"unauth me should 401, got {s}"
-    s, _ = _req("GET", "/rbac/admin/ping", token=mtok); assert s == 403, f"member->admin should 403, got {s}"
-    s, b = _req("POST", "/auth/login", {"email": f"admin@{org}.io", "password": "pw"}); atok = b["access_token"]
-    s, _ = _req("GET", "/rbac/admin/ping", token=atok); assert s == 200, f"admin->admin should 200, got {s}"
+    s, _ = _req("GET", "/rbac/admin/ping"); assert s == 401, f"unauth admin ping should 401, got {s}"
     print("DEPLOY SMOKE PASS")
 
 

@@ -325,3 +325,57 @@ def test_a_page_for_a_repository_that_is_no_longer_public_has_no_link_to_the_fil
             assert "See the file" not in h and D.DECIDED[repo]["pinned"] not in h
         else:
             assert "See the file</a>." in h and D.DECIDED[repo]["pinned"] in h and "no longer public" not in h
+
+
+NPM_URL = "https://www.npmjs.com/package/@acme/notes-mcp"
+NPM_ROW = dict(locator="npm:@acme/notes-mcp", name="@acme/notes-mcp", server_id="9f7c24ec7a2f8d35a62bff467198de38",
+               decision_id="RC-20261225-07aac46490", old_tier="MEDIUM", tier="HIGH", direction="raise",
+               finding_class="install_changes_assistant_settings",
+               finding="The npm postinstall script adds a server entry to the user's assistant settings file.",
+               evidence=[{"url": f"{NPM_URL}/v/0.23.45?activeTab=code", "pinned": "0.23.45",
+                          "marker": "writeFileSync(settingsPath, text);"}])
+
+
+def test_an_npm_package_decision_is_published_under_its_package_key(monkeypatch):
+    """Ten npm listings decided High on 2026-12-25 never reached the site: the importer took only
+    GitHub links and the trust gate looked decisions up by repository only."""
+    decided, tiers, _, skipped = I.build(table([table_row(**NPM_ROW)]))
+    assert not skipped and not decided and tiers["npm:@acme/notes-mcp"]["pinned"] == "0.23.45"
+    monkeypatch.setattr(D, "DECIDED_TIERS", tiers)
+    monkeypatch.setattr(D, "enabled", lambda: True)
+    monkeypatch.setattr(D, "tiers_enabled", lambda: True)
+    gate = T.trust_gate(NPM_URL, "@acme/notes-mcp", {"overall_risk": "MEDIUM"})
+    assert gate["published_overall_risk"] == "HIGH" and gate["report"]["kind"] == "decided_tier"
+    assert T._decided_key(NPM_URL) == "npm:@acme/notes-mcp"
+    # another package, the same name on PyPI, and a deeper npm link are not this decision
+    for other in ("https://www.npmjs.com/package/@acme/notes", "https://pypi.org/project/notes-mcp/",
+                  f"{NPM_URL}/v/0.23.45", "https://github.com/acme/notes-mcp"):
+        assert T.trust_gate(other, "x", {"overall_risk": "MEDIUM"})["published_overall_risk"] == "MEDIUM"
+    # decided against Medium only: a rescored listing is not moved
+    assert T.trust_gate(NPM_URL, "x", {"overall_risk": "LOW"})["published_overall_risk"] == "LOW"
+    monkeypatch.setattr(D, "tiers_enabled", lambda: False)
+    assert T.trust_gate(NPM_URL, "x", {"overall_risk": "MEDIUM"})["published_overall_risk"] == "MEDIUM"
+
+
+@pytest.mark.parametrize("ev", [
+    {"url": "https://www.npmjs.com/package/@acme/other/v/0.23.45?activeTab=code", "pinned": "0.23.45"},   # another package
+    {"url": f"{NPM_URL}/v/0.23.46?activeTab=code", "pinned": "0.23.45"},                                  # another release
+    {"url": f"{NPM_URL}/v/0.23.45?activeTab=code", "pinned": "latest"},                                   # not a release
+    {"url": "https://github.com/acme/notes-mcp/blob/" + COMMIT + "/postinstall.js", "pinned": COMMIT},    # not the package
+])
+def test_an_npm_decision_needs_a_link_to_exactly_the_release_that_was_read(ev):
+    row = table_row(**{**NPM_ROW, "evidence": [{**ev, "marker": "writeFileSync(settingsPath, text);"}]})
+    decided, tiers, _, skipped = I.build(table([row]))
+    assert decided == {} and tiers == {} and len(skipped) == 1
+
+
+def test_the_refresh_tool_does_not_flag_a_release_pinned_decision():
+    spec = importlib.util.spec_from_file_location("own_review_refresh", ROOT / "tools/evidence/own_review_refresh.py")
+    R = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(R)
+    _, tiers, _, _ = I.build(table([table_row(**NPM_ROW)]))
+
+    def never(*a):
+        raise AssertionError("an npm decision must not be fetched")
+    rep = R.refresh(tiers, get=never, now="2026-12-31T00:00:00Z")
+    assert rep["rows"][0]["state"] == "release_pinned" and not rep["flagged"] and R.exit_code(rep) == 0

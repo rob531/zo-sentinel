@@ -704,6 +704,17 @@ def _repo_key(url: str | None) -> str | None:
     return "/".join(parts).lower().removesuffix(".git")
 
 
+def _decided_key(url: str | None) -> str | None:
+    """The key of a rating-change gate decision for this link: owner/repo for exactly one GitHub
+    repository, "npm:<name>" for exactly one npm package page, else None."""
+    key = _repo_key(url)
+    if key:
+        return key
+    import version_floors
+    pkg = version_floors.package_of(url)
+    return f"npm:{pkg[1]}" if pkg and pkg[0] == "npm" else None
+
+
 def reported(url: str | None) -> dict | None:
     """What sets this listing's tier from outside the model: a published report that names the
     repository, a malicious-package record on the package's current release (version_floors.py,
@@ -712,13 +723,13 @@ def reported(url: str | None) -> dict | None:
     import decided_rating_changes
     import version_floors
     return (reported_repo(url) or version_floors.floor_for(url)
-            or decided_rating_changes.review_for(_repo_key(url)))
+            or decided_rating_changes.review_for(_decided_key(url)))
 
 
 def judge_decision(url: str | None) -> str | None:
     """The rating-change gate's decision id for this listing's repository, published or not."""
     import decided_rating_changes
-    return decided_rating_changes.decision_for(_repo_key(url))
+    return decided_rating_changes.decision_for(_decided_key(url))
 
 
 def reported_server_ids() -> frozenset:
@@ -847,7 +858,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
     if report is None and not masquerade and not unrecognized_label and original in RISK_ORDER:
         import decided_rating_changes
         verified = bool(trust_basis) and trust_basis.startswith("verified_publisher:")
-        decided = None if (verified and changed) else decided_rating_changes.tier_for(_repo_key(safe_url), capped)
+        decided = None if (verified and changed) else decided_rating_changes.tier_for(_decided_key(safe_url), capped)
         if decided and decided["tier"] in RISK_ORDER and decided["tier"] != REPORTED_TIER \
                 and not (verified and RISK_ORDER[decided["tier"]] > RISK_ORDER[CAP_TIER]):
             capped, changed, report = decided["tier"], False, decided

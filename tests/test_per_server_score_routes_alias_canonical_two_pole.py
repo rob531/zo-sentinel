@@ -32,7 +32,7 @@ from clerk_m2m_auth import get_principal
 
 CANON, ALIAS, SOLO, OWN = "canon_gh", "alias_glama", "solo_npm", "alias_own"
 MV = "v3.4_4971edc314ed"
-VOLATILE = {"fetched_at", "served_at", "generated_at"}
+VOLATILE = {"fetched_at", "served_at", "generated_at", "requested_server_id"}
 
 ROUTES = {
     "ass": "/servers/{}/axis-scores-summary",

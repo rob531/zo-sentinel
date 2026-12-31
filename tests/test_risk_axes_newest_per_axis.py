@@ -123,7 +123,8 @@ def test_undated_row_never_beats_a_dated_one():
 def test_shape_and_unknown_server_unchanged(client):
     r = client.get(f"/servers/{SID}/risk_axes")
     body = r.json()
-    assert set(body) == {"axes", "unauth_access", "model_overall_risk"}
+    assert set(body) == {"axes", "unauth_access", "model_overall_risk", "server_id",
+                         "requested_server_id"}
     assert set(body["axes"]["overall_risk"]) == {"label", "p_top", "p_critical", "p_danger", "escalated"}
     assert body["axes"]["overall_risk"]["escalated"] is False
     assert client.get("/servers/nope/risk_axes").status_code == 404

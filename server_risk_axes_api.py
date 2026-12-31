@@ -27,6 +27,8 @@ class AxisScore(BaseModel):
 class RiskAxesResponse(BaseModel):
     axes: Dict[str, AxisScore]
     model_overall_risk: Optional[str] = None  # the model's own label; axes carry the published tier
+    server_id: Optional[str] = None             # the listing that answers
+    requested_server_id: Optional[str] = None   # set when the requested id is an alias listing
     unauth_access: Optional[str] = None  # OPEN_EXEC/OPEN_BENIGN/OPEN/GATED/UNREACHABLE from the isolated live-probe table
 
 def get_server_risk_axes(db, server_id: str, version: Optional[str] = None) -> dict:
@@ -86,13 +88,16 @@ def read_server_risk_axes(
     # routes served the alias row's own never-scored or stale registry tier instead: 10 of 13
     # sampled aliases contradicted the canonical's served tier (e.g. CRITICAL served as
     # unassessed). Fails open to the id itself (identity off, table missing, canonical gone).
-    # (Shape pinned by test_risk_axes_newest_per_axis: no id field is added here.)
+    # requested_server_id is the id asked for when it differs, as on /verdict_summary.
+    requested_id = server_id
     canon = pool_safe_canonical(db_session, server_id)
     if canon != server_id and db_session.query(McpServerRegistry).filter(
             McpServerRegistry.server_id == canon).first() is not None:
         server_id = canon
 
     result = get_server_risk_axes(db_session, server_id, version)
+    result["server_id"] = server_id
+    result["requested_server_id"] = requested_id if requested_id != server_id else None
     # additive, fail-open: resolve_unauth_access returns None if the feature is off,
     # the table is absent, or any error -- never degrades the axes response.
     result["unauth_access"] = resolve_unauth_access(db_session, server_id)

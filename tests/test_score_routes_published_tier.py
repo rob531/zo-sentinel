@@ -171,6 +171,56 @@ def test_detail_keeps_the_critical_axis_override_and_the_withholding(client):
     assert j["risk_tier"] is None and j["axes"] == {} and "HIGH" not in json.dumps(j)
 
 
+ROUTES = {"risk_axes": "/servers/{}/risk_axes", "summary": "/axis-scores/summary/{}",
+          "axis_summary": "/servers/{}/axis-scores-summary", "export": "/export/{}"}
+
+
+def _asked(c, route, sid):
+    """The id the caller asked for, when the answer is the main listing's."""
+    r = _get(c, ROUTES[route].format(sid))
+    return r.headers.get("X-Requested-Server-Id") if route == "export" else r.json().get("requested_server_id")
+
+
+@pytest.fixture()
+def duplicates(db):
+    """dup and pay-dup are second listings of `decided`, each with a MEDIUM row of its own."""
+    for i, (sid, desc) in enumerate((("dup", "Looks up the weather."), ("pay-dup", "Agent payments for MCP"))):
+        db.add(McpServerRegistry(server_id=sid, name=sid, url=f"https://{sid}.example.net/x", description=desc,
+                                 risk_tier="MEDIUM"))
+        for j, (ax, lab) in enumerate({"overall_risk": "MEDIUM", **AXES}.items()):
+            db.add(McpLlmAxisScore(id=900 + 10 * i + j, server_id=sid, axis_name=ax, label=lab, p_top=.5,
+                                   model_version="v5", scored_at=datetime(2026, 12, 2)))
+        db.add(ServerIdentity(server_id=sid, base_key="b", identity_key=sid, identity_class="repo", rule="t",
+                              canonical_server_id="decided"))
+    db.commit()
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_duplicate_answers_the_main_listings_published_tier(client, duplicates, route):
+    dup, main = answers(client, "dup")[route], answers(client, "decided")[route]
+    assert dup == main and dup[0]["label"] == "HIGH"
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_the_requested_id_stays_visible(client, duplicates, route):
+    assert _asked(client, route, "dup") == "dup"
+    assert _asked(client, route, "decided") is None
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_held_back_duplicate_answers_as_itself(client, duplicates, route):
+    assert answers(client, "pay-dup")[route] == (None, None, 0)
+    assert _asked(client, route, "pay-dup") is None
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_identity_off_answers_per_listing(client, duplicates, monkeypatch, route):
+    monkeypatch.setenv("IDENTITY_RESOLVE", "0")
+    row, model, count = answers(client, "dup")[route]
+    assert (row["label"], model, count) == ("MEDIUM", "MEDIUM", 7)
+    assert _asked(client, route, "dup") is None
+
+
 def _tool():
     path = Path(__file__).resolve().parents[1] / "tools" / "evidence" / "published_tier_dry_run.py"
     spec = importlib.util.spec_from_file_location("published_tier_dry_run", path)
@@ -196,15 +246,18 @@ def test_dry_run_lists_exactly_the_listings_that_change(eng, db, client, tmp_pat
     score = {r["server_id"]: r for r in rows if r["surface"] == "score_routes"}
     assert {s: (r["answer_before"], r["answer_after"], r["rule"]) for s, r in score.items()} == {
         "reported": ("LOW", "CRITICAL", "public_report"),
-        "reported-alias": ("LOW", "CRITICAL", "public_report"),
+        "reported-alias": ("LOW", "CRITICAL", "duplicate_of_main"),
         "decided": ("MEDIUM", "HIGH", "decided_tier"),
         "capped": ("HIGH", "MEDIUM", "publisher_cap")}
     assert {r["server_id"] for r in rows} == set(score)
     assert score["reported-alias"]["answers_as"] == "reported"
+    assert score["reported-alias"]["main_rule"] == "public_report"
+    assert score["reported-alias"]["record"] == score["reported"]["record"]
     assert score["reported"]["record"]["source"] == "StepSecurity"
     assert score["decided"]["record"]["decision_id"] == "RC-TEST" and score["decided"]["url"] == DECIDED
     assert totals["off_record"] == 0 and totals["listings_changed"] == 4
-    assert totals["changes_per_surface_and_rule"]["score_routes|public_report"] == 2
+    assert totals["changes_per_surface_and_rule"]["score_routes|public_report"] == 1
+    assert totals["changes_per_surface_and_rule"]["score_routes|duplicate_of_main"] == 1
     assert totals["listings_read"] == len(SERVERS) + 1
     for sid, r in score.items():                  # "after" is what the routes serve
         assert {a[0]["label"] for a in answers(client, sid).values()} == {r["answer_after"]}

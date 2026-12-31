@@ -14,7 +14,8 @@ Surfaces compared, before and after:
 listed too, with `answers_as`. A null answer means the route shows no overall tier.
 
 Output: JSONL, one line per (listing, surface) that changes: server_id, name, url, surface,
-answer_before, answer_after, rule, record. The totals per rule go to stdout, with off_record: lines
+answer_before, answer_after, rule, record. A duplicate has the rule duplicate_of_main, and main_rule is
+the rule of the main listing that answers for it. The totals per rule go to stdout, with off_record: lines
 whose new answer is not the tier their record states (must be 0).
 
 The rating switches are read from the environment, and when unset from fly.toml, so the answers are the
@@ -171,12 +172,13 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
         nonlocal off
         listings.add(reg.server_id)
         for surface, before, after, rule, record in found:
-            per_rule[f"{surface}|{rule}"] += 1
+            shown_rule = "duplicate_of_main" if answers_as else rule
+            per_rule[f"{surface}|{shown_rule}"] += 1
             moves[f"{surface}|{before}->{after}"] += 1
             off += off_record(after, rule, record, surface)
             write({"server_id": reg.server_id, "name": reg.name, "url": reg.url, "surface": surface,
-                   "answer_before": before, "answer_after": after, "rule": rule, "record": record,
-                   **({"answers_as": answers_as} if answers_as else {})})
+                   "answer_before": before, "answer_after": after, "rule": shown_rule, "record": record,
+                   **({"answers_as": answers_as, "main_rule": rule} if answers_as else {})})
 
     while True:
         regs = db.execute(select(Reg).where(Reg.server_id > last).order_by(Reg.server_id)

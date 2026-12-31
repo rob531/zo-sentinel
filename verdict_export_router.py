@@ -5,6 +5,7 @@ import csv
 from datetime import datetime
 from io import StringIO
 from typing import List
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
@@ -44,7 +45,7 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = pool_safe_canonical(db, server_id)
+    requested_id, server_id = server_id, pool_safe_canonical(db, server_id)
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()
@@ -82,11 +83,10 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
             score.p_danger,
             model_overall if score.axis_name == "overall_risk" else None,
         ])
-    return Response(
-        content=output.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{server_id}.csv"'},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{server_id}.csv"'}
+    if requested_id != server_id:      # the file is the main listing's; the id asked for is a header
+        headers["X-Requested-Server-Id"] = quote(requested_id, safe="")
+    return Response(content=output.getvalue(), media_type="text/csv", headers=headers)
 
 
 @router.get("/export/{server_id}")

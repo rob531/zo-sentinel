@@ -64,6 +64,11 @@ SOURCE = "OSV advisories (including OpenSSF package reports), npm, PyPI"
 OSV_ALL = "https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
 KEY = re.compile(r"^(npm|pypi):((?:@[a-z0-9._~-]+/)?[a-z0-9._~-]+)$")
 ADVISORY_ID = re.compile(r"^[A-Za-z0-9-]{4,40}$")
+# An id written `git:<ID>` in the package list is a record that names a source repository and a
+# fixing commit, not package versions (OSV keeps these under "GIT"). See source_range_advisory().
+SOURCE_PREFIX = "git:"
+OSV_SOURCE = "https://osv-vulnerabilities.storage.googleapis.com/GIT/{id}.json"
+_REPO = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MEMBER_LIMIT = 64 * 1024 * 1024                   # no single advisory record is anywhere near this
 _NPM_TIME_META = ("created", "modified", "unpublished")
@@ -98,7 +103,8 @@ def norm_key(key: str) -> Optional[str]:
 
 
 def parse_line(line: str) -> Optional[tuple]:
-    """(key, [advisory ids]) from one `ecosystem:package=ID[+ID...][@servers]` line, or None."""
+    """(key, [advisory ids]) from one `ecosystem:package=ID[+ID...][@servers]` line, or None.
+    An id may be written `git:<ID>`: see source_range_advisory()."""
     text = line.split("#", 1)[0].strip()
     if not text:
         return None
@@ -107,7 +113,7 @@ def parse_line(line: str) -> Optional[tuple]:
     if key is None:
         raise ValueError(f"not a package key: {spec!r}")
     ids = [i.strip() for i in re.split(r"[+,]", rest.split("@", 1)[0]) if i.strip()]
-    bad = [i for i in ids if not ADVISORY_ID.match(i)]
+    bad = [i for i in ids if not ADVISORY_ID.match(i[len(SOURCE_PREFIX):] if i.startswith(SOURCE_PREFIX) else i)]
     if bad:
         raise ValueError(f"not an advisory id: {bad[0]!r}")
     return key, ids
@@ -281,6 +287,60 @@ def scan(keys: Iterable[str]) -> tuple:
     return found, failed
 
 
+def _repo_key(url) -> Optional[str]:
+    """'owner/repo' (lowercase) of a GitHub address in any of the spellings registries use, or None."""
+    m = _REPO.search(url.strip()) if isinstance(url, str) else None
+    return f"{m.group(1)}/{m.group(2)}".lower() if m else None
+
+
+def registry_repository(ecosystem: str, package: str) -> Optional[str]:
+    """The source repository the registry's own record of the package declares, as 'owner/repo'."""
+    if ecosystem != "npm":
+        return None
+    doc = fetch("https://registry.npmjs.org/" + urllib.parse.quote(package, safe="@"))
+    repo = doc.get("repository") if isinstance(doc, dict) else None
+    return _repo_key(repo.get("url") if isinstance(repo, Mapping) else repo)
+
+
+def _named_in_text(advisory: Mapping, package: str) -> bool:
+    """The record's own summary or details spell this exact package name: not as the tail of a
+    scoped name (`@scope/<name>`), and not as part of a longer name."""
+    text = " ".join(t for t in (advisory.get("summary"), advisory.get("details")) if isinstance(t, str))
+    return re.search(r"(?<![A-Za-z0-9@/._-])" + re.escape(package) + r"(?![A-Za-z0-9/_-]|\.[A-Za-z0-9])", text) is not None
+
+
+def source_range_advisory(ecosystem: str, package: str, aid: str) -> dict:
+    """A record that gives a source repository and a fixing commit, read as a record about a package.
+
+    Such a record names no package version, so by itself it would say nothing about any release.
+    It is carried over to a package only when all three hold, each checked here: the record gives a
+    commit range for a repository; the registry's own record of the package declares that same
+    repository; and the record's text spells the exact package name. What comes back names the
+    package and keeps only the commit range, which no release can be placed in: every release then
+    reads "a public advisory may concern this version; it could not be settled", with no rating.
+    It never says a release is affected and never says one is fixed."""
+    doc = fetch(OSV_SOURCE.format(id=urllib.parse.quote(aid)))
+    if not isinstance(doc, dict):
+        raise Skip(f"advisory {aid} is not in the OSV source-repository export")
+    if not _answers_to(doc, aid):
+        raise Skip(f"advisory {aid}: the record read carries another id")
+    declared = registry_repository(ecosystem, package)
+    if declared is None:
+        raise Skip(f"advisory {aid}: the registry record of this package declares no source repository")
+    ranges = [r for affected in doc.get("affected") or [] if isinstance(affected, Mapping)
+              for r in affected.get("ranges") or []
+              if isinstance(r, Mapping) and r.get("type") == "GIT" and _repo_key(r.get("repo")) == declared]
+    if not ranges:
+        raise Skip(f"advisory {aid} gives no commit range for the repository this package declares")
+    if not _named_in_text(doc, package):
+        raise Skip(f"advisory {aid} does not name this package in its text")
+    out = {k: doc[k] for k in ("id", "aliases", "published", "modified", "withdrawn", "summary") if k in doc}
+    out["affected"] = [{"package": {"ecosystem": VS.ECOSYSTEMS[ecosystem], "name": package},
+                        "ranges": [{"type": "GIT", "repo": r.get("repo"), "events": r.get("events") or []}
+                                   for r in ranges]}]
+    return out
+
+
 def advisories_for(ecosystem: str, package: str, ids: Iterable[str], found: Iterable[Mapping] = ()) -> list:
     """The OSV records for the ids given by hand, each checked against the package.
 
@@ -290,7 +350,14 @@ def advisories_for(ecosystem: str, package: str, ids: Iterable[str], found: Iter
     about this."""
     found = list(found)
     out = []
+    ids = list(ids)
+    by_source = {i[len(SOURCE_PREFIX):].upper() for i in ids if i.startswith(SOURCE_PREFIX)}
     for aid in ids:
+        if aid.startswith(SOURCE_PREFIX):
+            out.append(source_range_advisory(ecosystem, package, aid[len(SOURCE_PREFIX):]))
+            continue
+        if aid.upper() in by_source:
+            continue        # the same id a previous entry holds: read once, by its source record
         doc = next((d for d in found if _answers_to(d, aid)), None)
         if doc is None:
             doc = fetch(VSR.OSV_EXPORT.format(eco=VS.ECOSYSTEMS[ecosystem], id=urllib.parse.quote(aid)))

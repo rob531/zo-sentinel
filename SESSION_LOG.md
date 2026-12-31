@@ -338,3 +338,7 @@ Routes: POST /api/vuln/relink (response gains run_at)
 ## 2027-01-01T00:20:00Z
 Advisory links (switch still unset): a repository counts as holding several servers when the register lists two or more different folders inside it as servers, not when its listings carry different names. The dry run on the live register showed that names split one server into many (directories rename listings) and dropped right links on about 90 repositories.
 Routes: none
+
+## 2027-01-01T00:50:00Z
+tools/evidence/vuln_link_apply.py: one fetch-and-relink run of advisory links that can be undone (copies vuln_advisories first, ingests OSV zips already on disk with the switch set in-process, relinks under one run instant, --undo-links deletes exactly that run's links). Off switch tools/evidence/vuln_link_apply.txt. Also: a repository link is the listing's own when the listing is named as the package or the names differ only in - _ . spelling.
+Routes: none

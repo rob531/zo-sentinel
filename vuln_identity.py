@@ -164,7 +164,10 @@ def link_basis(advisory_keys: Set[str], package: Optional[str], key: str, source
     if not wide():
         return "repo_exact" if key.startswith("repo:") else "package_exact"
     if key.startswith("repo:"):
-        return None if shared or is_repo_folder(listing_url) else repo_basis(key, package)
+        if shared or is_repo_folder(listing_url):
+            return None
+        # the listing itself is named as the advisory's package: its own, however the repository is spelled
+        return "repo_exact" if names_package(listing_name, package) else repo_basis(key, package)
     if source == "declared" and not (listing_repo and listing_repo in advisory_keys
                                      and names_package(listing_name, package)):
         return None          # a declared package is the listing's own only when the listing is named as it
@@ -231,7 +234,8 @@ def repo_basis(key: str, package: Optional[str]) -> str:
     differently named package kept in that repository (a monorepo's sibling, for one)."""
     owner_name = key.split("/", 1)[1] if "/" in key else ""
     text = (package or "").strip().lower()
-    if not text or bare_name(text) == owner_name.rsplit("/", 1)[-1] or text.lstrip("@") == owner_name:
+    if (not text or _plain(bare_name(text)) == _plain(owner_name.rsplit("/", 1)[-1])
+            or _plain(text.lstrip("@")) == _plain(owner_name)):
         return "repo_exact"
     return "repo_other_package"
 

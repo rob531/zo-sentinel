@@ -99,6 +99,16 @@ VERIFIED_HOST_SUFFIXES = (
     ".atlassian.com", ".databricks.com",
     ".twilio.com", ".sendgrid.com", ".shopify.com", ".paypal.com",
 )
+# Names under a verified suffix that the vendor's customers choose for their own resources (a storage
+# bucket, a virtual machine, a workspace), and two hosts whose paths customers own. Part of the list below.
+CUSTOMER_NAMED_SUFFIXES = (
+    ".storage.googleapis.com", ".commondatastorage.googleapis.com", ".firebasestorage.googleapis.com",
+    ".cloudapp.azure.com", ".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azure.com",
+    ".models.ai.azure.com", ".documents.azure.com", ".cosmos.azure.com", ".database.azure.com",
+    ".logic.azure.com", ".webpubsub.azure.com", ".communication.azure.com", ".batch.azure.com",
+    ".dev.azure.com", ".vault.azure.net", ".managedhsm.azure.net", ".redis.azure.net", ".cache.azure.net",
+    ".eventgrid.azure.net", ".cloud.databricks.com", ".gcp.databricks.com",
+)
 # Multi-tenant hosts: a verified-looking suffix here proves NOTHING about the
 # publisher (anyone can deploy). Never grant host-trust on these.
 SHARED_TENANT_SUFFIXES = (
@@ -116,6 +126,7 @@ SHARED_TENANT_SUFFIXES = (
     # identity is verified via VERIFIED_GITHUB_ORGS (aws/awslabs, supabase)
     # or their single-tenant corporate suffix (.supabase.com), not these.
     ".amazonaws.com", ".windows.net", ".supabase.co",
+    *CUSTOMER_NAMED_SUFFIXES,
 )
 
 # brand tokens we defend against impersonation (homoglyph / typosquat)
@@ -945,6 +956,10 @@ def _self_test() -> int:
 
     r_host_port = trust_gate("https://api.stripe.com:443/mcp", "Stripe", {"overall_risk": "CRITICAL"})
     check("legit_host_with_port_capped", r_host_port["trusted"] and r_host_port["trust_basis"] == "verified_publisher:host" and r_host_port["published_overall_risk"] == "MEDIUM")
+
+    for chost in ("madeup.storage.googleapis.com", "madeup.cloudapp.azure.com", "madeup.vault.azure.net",
+                  "madeup.cloud.databricks.com"):
+        check(f"customer_named_host_{chost}", not trust_gate(f"https://{chost}/mcp", "x", {"overall_risk": "HIGH"})["trusted"])
 
     r_git_plus = trust_gate("git+https://github.com/microsoft/mcp", "MS", {"overall_risk": "HIGH"})
     check("legit_git_plus_github_capped", r_git_plus["trusted"] and r_git_plus["published_overall_risk"] == "MEDIUM")

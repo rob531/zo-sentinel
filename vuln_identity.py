@@ -30,8 +30,8 @@ Two more limits under the switch, both about WHICH LISTING an advisory lands on 
   * a package a listing merely declares in its metadata (a fork keeps its parent's package name,
     a project lists a dependency) links only when the advisory's own repository is the listing's
     AND the listing is named as that package; otherwise the repository rule decides;
-  * a repository root that several differently named listings give as their link is none of
-    them, so none takes a repository link from it.
+  * a repository the register lists two or more folders of as servers of their own holds
+    several servers and is none of them, so no listing takes a repository link from it.
 """
 from __future__ import annotations
 
@@ -136,29 +136,38 @@ def names_package(listing_name: Optional[str], package: Optional[str]) -> bool:
     return bool(mine) and bool(theirs) and mine in (theirs, _plain(bare_name(package)))
 
 
+_FOLDER_PATH = re.compile(r"/(?:-/)?(?:tree|blob|src)/[^/?#]+/([^?#]+)", re.IGNORECASE)
+
+
 def shared_roots(entries) -> Set[str]:
-    """Repository keys that several differently named listings give as their link. `entries` are
-    (repo key, listing name, listing url); a folder listing does not give the root. A repository
-    that holds several servers is not any one of them, so none takes a repository link from it."""
-    names: dict = {}
-    for key, name, url in entries:
-        if key and not is_repo_folder(url):
-            names.setdefault(key, set()).add(re.sub(r"[^a-z0-9]+", "", (name or "").lower().rsplit("/", 1)[-1]))
-    return {key for key, got in names.items() if len(got) > 1}
+    """Repository keys that hold several servers: the register lists two or more different folders
+    inside them as servers of their own. `entries` are (repo key, listing name, listing url).
+    Such a repository is not any one of its servers, so no listing takes a repository link from
+    it. (Listing names do not decide this: directories give one server several names.)"""
+    folders: dict = {}
+    for key, _name, url in entries:
+        if key and is_repo_folder(url):
+            m = _FOLDER_PATH.search(url.strip())
+            if m:
+                folders.setdefault(key, set()).add(m.group(1).strip("/").lower())
+    return {key for key, got in folders.items() if len(got) > 1}
 
 
 def link_basis(advisory_keys: Set[str], package: Optional[str], key: str, source: str,
                listing_repo: Optional[str], listing_url: Optional[str],
                listing_name: Optional[str] = None, shared: bool = False) -> Optional[str]:
     """The basis a link on `key` is stored with, or None when today's rules make no link.
-    `advisory_keys` is linkable(stored identities); `shared` says the repository root is given by
-    several differently named listings. With the switch unset this is the old answer."""
+    `advisory_keys` is linkable(stored identities); `shared` says the repository holds several
+    servers (shared_roots). With the switch unset this is the old answer."""
     if key not in advisory_keys:
         return None
     if not wide():
         return "repo_exact" if key.startswith("repo:") else "package_exact"
     if key.startswith("repo:"):
-        return None if shared or is_repo_folder(listing_url) else repo_basis(key, package)
+        if shared or is_repo_folder(listing_url):
+            return None
+        # the listing itself is named as the advisory's package: its own, however the repository is spelled
+        return "repo_exact" if names_package(listing_name, package) else repo_basis(key, package)
     if source == "declared" and not (listing_repo and listing_repo in advisory_keys
                                      and names_package(listing_name, package)):
         return None          # a declared package is the listing's own only when the listing is named as it
@@ -225,7 +234,8 @@ def repo_basis(key: str, package: Optional[str]) -> str:
     differently named package kept in that repository (a monorepo's sibling, for one)."""
     owner_name = key.split("/", 1)[1] if "/" in key else ""
     text = (package or "").strip().lower()
-    if not text or bare_name(text) == owner_name.rsplit("/", 1)[-1] or text.lstrip("@") == owner_name:
+    if (not text or _plain(bare_name(text)) == _plain(owner_name.rsplit("/", 1)[-1])
+            or _plain(text.lstrip("@")) == _plain(owner_name)):
         return "repo_exact"
     return "repo_other_package"
 

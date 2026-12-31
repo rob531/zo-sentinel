@@ -64,7 +64,7 @@ def relink(db: Session, limit_advisories: int = 0) -> dict:
     Idempotent: existing (advisory,server) pairs are skipped. Every link one call writes carries
     the same linked_at, returned as run_at: that instant names the run, and deleting the links
     with that linked_at undoes it."""
-    run_at = _now()
+    run_at = _now().replace(tzinfo=None, microsecond=0)   # UTC, stored as written: the run's id
     stats = {"advisories": 0, "links_created": 0, "links_existing": 0, "run_at": run_at.isoformat()}
     index = build_server_index(db)
     shared = shared_roots((key, e[4], e[3]) for key, rows in index.items()

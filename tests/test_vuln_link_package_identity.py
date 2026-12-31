@@ -157,6 +157,7 @@ def test_a_sibling_package_in_a_repository_is_marked():
     assert V.repo_basis(key, "@n8n/n8n-nodes-langchain") == "repo_other_package"
     assert V.repo_basis("repo:github.com/samanhappy/mcphub", "@samanhappy/mcphub") == "repo_exact"
     assert V.repo_basis(key, None) == "repo_exact"
+    assert V.repo_basis("repo:github.com/o/mysql_mcp_server", "mysql-mcp-server") == "repo_exact"   # spelling only
 
 
 def test_relink_dry_run_from_osv_records(tmp_path, monkeypatch):
@@ -255,15 +256,19 @@ def test_a_sibling_package_link_does_not_keep_a_rating(monkeypatch):
     assert not RV.known_record(db, "sib") and not RV.confirmed_fault(db, "sib")
 
 
-def test_a_repository_root_shared_by_differently_named_listings_links_none_of_them(monkeypatch):
+def test_a_repository_holding_several_servers_links_none_of_them(monkeypatch):
     import vuln_identity as V
     key = "repo:github.com/modelcontextprotocol/servers"
     root = "https://github.com/modelcontextprotocol/servers"
     shared = V.shared_roots([(key, "Fetch MCP Server", root), (key, "Git MCP Server", root),
-                             ("repo:github.com/n8n-io/n8n", "n8n", "https://github.com/n8n-io/n8n"),
-                             ("repo:github.com/n8n-io/n8n", "n8n-io/N8N", "https://github.com/n8n-io/n8n/"),
+                             (key, "fetch", root + "/tree/main/src/fetch"), (key, "git", root + "/tree/main/src/git/"),
+                             # one server under several directory names is not shared
+                             ("repo:github.com/sooperset/mcp-atlassian", "MCP Atlassian", "https://github.com/sooperset/mcp-atlassian"),
+                             ("repo:github.com/sooperset/mcp-atlassian", "Atlassian Cloud", "https://github.com/sooperset/mcp-atlassian"),
+                             # one folder listed (twice) is not several servers
                              ("repo:github.com/a/b", "one", "https://github.com/a/b"),
-                             ("repo:github.com/a/b", "two", "https://github.com/a/b/tree/main/src/two")])
+                             ("repo:github.com/a/b", "two", "https://github.com/a/b/tree/main/src/two"),
+                             ("repo:github.com/a/b", "two again", "https://github.com/a/b/tree/main/src/Two/")])
     assert shared == {key}
     keys = {key, "pkg:pypi/mcp-server-git"}
     monkeypatch.setenv(V.SWITCH, "1")
@@ -290,3 +295,45 @@ def test_one_relink_writes_one_run_instant(on):
     st = L.relink(s)
     stamps = {l.linked_at for l in s.execute(select(VulnLink)).scalars()}
     assert st["links_created"] == 2 and len(stamps) == 1 and st["run_at"]
+
+
+def test_a_listing_named_as_the_package_is_its_own_whatever_the_repository_is_called(monkeypatch):
+    import vuln_identity as V
+    key = "repo:github.com/o/mcp-for-stata"
+    monkeypatch.setenv(V.SWITCH, "1")
+    assert V.link_basis({key}, "stata-mcp", key, "repo", key, "https://github.com/o/mcp-for-stata", "stata-mcp") == "repo_exact"
+    assert V.link_basis({key}, "stata-mcp", key, "repo", key, "https://github.com/o/mcp-for-stata", "Other") == "repo_other_package"
+
+
+def test_apply_writes_one_run_and_undoes_it(tmp_path, monkeypatch):
+    import json, sys, zipfile, importlib
+    from pathlib import Path
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+    from app.models import McpServerRegistry, VulnAdvisory, VulnLink
+    import vuln_identity as V
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "evidence"))
+    A = importlib.import_module("vuln_link_apply")
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    db.add_all([McpServerRegistry(server_id="kube", name="k", url="https://github.com/Flux159/mcp-server-kubernetes"),
+                McpServerRegistry(server_id="git", name="g", url="https://github.com/cyanheads/git-mcp-server"),
+                VulnAdvisory(id="GHSA-old", feed="osv", severity="LOW", source_url="https://osv.dev/old", identities=["pkg:npm/x"]),
+                VulnLink(advisory_id="GHSA-old", server_id="git", match_basis="repo_exact", match_value="x", match_confidence=1.0)])
+    db.commit()
+    z = tmp_path / "all.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("a.json", json.dumps(_kube()))
+    out = tmp_path / "out"
+    man = A.apply(db, [z], out)
+    assert man["relink"]["links_created"] == 1 and man["advisories_before"] == 1 and (out / "manifest.json").exists()
+    assert (out / "vuln_advisories_before.jsonl.gz").stat().st_size > 0
+    links = {(l.advisory_id, l.server_id, l.match_basis) for l in db.execute(select(VulnLink)).scalars()}
+    assert links == {("GHSA-old", "git", "repo_exact"), ("GHSA-gjv4", "kube", "repo_exact")}
+    assert V.SWITCH not in __import__("os").environ
+    assert A.undo_links(db, man["relink"]["run_at"]) == 1
+    assert [(l.advisory_id) for l in db.execute(select(VulnLink)).scalars()] == ["GHSA-old"]   # older links untouched
+    assert A.undo_links(db, man["relink"]["run_at"]) == 0

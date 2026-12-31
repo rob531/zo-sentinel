@@ -273,3 +273,7 @@ Routes: none
 ## 2026-12-31T13:05:00Z
 Versions data: the refresh can carry a source-repository record (OSV GIT export, id written git:<ID> in the package list) to a package when the registry declares the same repository and the record's text names the exact package. Every release then reads "may concern this version; not settled". First use: CVE-2026-81735 for @agent-infra/mcp-server-commands, @agent-infra/mcp-server-filesystem and mcp-http-server. Data refreshed (26 packages). No listing rating changes.
 Routes: /s/{id}, /versions/{id}
+
+## 2026-12-31T14:35:00Z
+Versions data: added the MCP TypeScript SDK packages (sdk, server, node, hono) and mcp-memory-service (PyPI), from the weekly CVE report. 31 packages. No listing rating changes.
+Routes: /s/{id}, /versions/{id}

@@ -30,3 +30,13 @@ npm:mem0-mcp-server=MAL-2026-20011
 npm:@agent-infra/mcp-server-commands=git:CVE-2026-81735
 npm:@agent-infra/mcp-server-filesystem=git:CVE-2026-81735
 npm:mcp-http-server=git:CVE-2026-81735
+# The MCP TypeScript SDK packages (GHSA-f897-62hf-6gxq / CVE-2026-160880 and earlier records, all
+# with version ranges) and mcp-memory-service on PyPI (four records with version ranges).
+# Not carried for mcp-memory-service: CVE-2026-157275 to CVE-2026-157293 (22 December 2026). They
+# are source-repository records; written git: they would mark every release, fixed ones too, as
+# not settled, although their own summaries give release bounds. They wait for a reader of those bounds.
+npm:@modelcontextprotocol/sdk=GHSA-f897-62hf-6gxq
+npm:@modelcontextprotocol/server=GHSA-f897-62hf-6gxq
+npm:@modelcontextprotocol/node=GHSA-f897-62hf-6gxq
+npm:@modelcontextprotocol/hono=GHSA-f897-62hf-6gxq
+pypi:mcp-memory-service=GHSA-84hp-mqvj-3p8h

@@ -189,9 +189,13 @@ def test_off_reads_nothing_and_plans_as_before(db, monkeypatch):
     assert B.plan(rows, B.withheld(cur, rows)) == B.plan(rows)
 
 
-def test_switch_env_wins_over_the_checked_in_file_which_ships_off(tmp_path, monkeypatch):
+def test_switch_env_wins_over_the_checked_in_file_which_matches_fly(tmp_path, monkeypatch):
+    """The checked-in file and fly.toml must say the same: the page reads Fly, the sync reads the file."""
+    import re
     monkeypatch.delenv(R.ENV_SWITCH, raising=False)
-    assert B.unrated_on() is False
+    fly = (B.UNRATED_FILE.resolve().parents[2] / "fly.toml").read_text(encoding="utf-8")
+    on_fly = re.search(r'^\s*%s\s*=\s*"1"\s*$' % R.ENV_SWITCH, fly, re.M) is not None
+    assert B.unrated_on() is on_fly
     f = tmp_path / "f.txt"
     f.write_text("# 1 = on\n1\n")
     assert B.unrated_on(f) is True and B.unrated_on(tmp_path / "missing") is False

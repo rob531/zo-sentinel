@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.identity import identity_ids
 from app.models import (
     McpPackageProvenance,
     McpToolListSnapshot,
@@ -419,10 +420,13 @@ def get_config_recall(
         truncated = True
     package_facts = [_serialize_provenance(row) for row in provenance_rows]
 
-    advisory_statement = (
-        select(VulnAdvisory)
-        .join(VulnLink, VulnLink.advisory_id == VulnAdvisory.id)
-        .where(VulnLink.server_id == server_id)
+    # Links are stored per listing; an advisory applies to the server, so read every listing of it.
+    advisory_statement = select(VulnAdvisory).where(
+        VulnAdvisory.id.in_(
+            select(VulnLink.advisory_id).where(
+                VulnLink.server_id.in_(identity_ids(session, server_id))
+            )
+        )
     )
     if package:
         advisory_statement = advisory_statement.where(VulnAdvisory.package == package)
@@ -490,6 +494,7 @@ def get_config_recall(
 
     return {
         "server_id": server_id,
+        "requested_server_id": server_id,
         "status": overall_status,
         "tool_status": tool_status,
         "read_dates": {

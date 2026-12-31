@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpLlmAxisScore
+from app.rating_view import shown_scores
 
 
 class AxisDelta(BaseModel):
@@ -63,6 +64,8 @@ def get_axis_score_delta(
             .limit(2)
         ).scalars().all()
 
+        # Only rows the other raw-score routes show; a delta needs two of them.
+        scores = shown_scores(db, scores)
         if len(scores) < 2:
             continue
 

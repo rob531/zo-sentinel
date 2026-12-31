@@ -850,10 +850,11 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         capped = "UNKNOWN"
         changed = False
 
-    # A named repository outranks both the model's label and any trust cap. Only a rated server is
-    # raised: no label stays no label.
+    # A named repository outranks both the model's label and any trust cap. A public report needs no
+    # model score beneath it (rating judge, 2026-12-31). A version floor or a decided review raises only
+    # a rated listing: there no label stays no label.
     report = reported(safe_url)
-    if report and original in RISK_ORDER:
+    if report and (original in RISK_ORDER or not report.get("kind")):
         capped, changed, trust_basis = REPORTED_TIER, False, None
     else:
         report = None

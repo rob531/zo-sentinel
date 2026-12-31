@@ -1,8 +1,8 @@
 """One server gives one answer: a public report, a version floor or a decided rating that stands on
 any listing of a server is what every listing of that server shows, on the page, the badge, the
 tool, the per-server routes and in the registry sync."""
+import importlib.util
 import os
-import sys
 from datetime import datetime
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
@@ -15,7 +15,6 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(_ROOT, "tools", "rescore"))
 
 import decided_rating_changes as D
 import entity_detail_view
@@ -34,6 +33,15 @@ from app import public_pages as P
 from app.db import get_session
 from app.models import Base, McpLlmAxisScore, McpServerRegistry, ServerIdentity
 from app.security import get_principal as get_app_principal
+
+def _registry_sync():
+    """tools/rescore/apply_risk_tier_backfill.py, by path: tools/ holds an older module of that name."""
+    spec = importlib.util.spec_from_file_location(
+        "rescore_tier_backfill", os.path.join(_ROOT, "tools", "rescore", "apply_risk_tier_backfill.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 GH, NPM = "https://github.com/", "https://www.npmjs.com/package/"
 PKG = next(k[1] for k in F.FLOORS if k[0] == "npm" and not k[1].startswith("@"))
@@ -75,7 +83,7 @@ class World:
 
     def sync(self):
         """What the registry sync would store for every listing."""
-        import apply_risk_tier_backfill as B
+        B = _registry_sync()
         out = {}
         for r in self.db.query(McpServerRegistry).all():
             lab = {a: b for a, b in self.db.query(McpLlmAxisScore.axis_name, McpLlmAxisScore.label)
@@ -129,6 +137,12 @@ def w(monkeypatch):
 
 
 def everywhere(w, sids, tier):
+    everywhere_but_badge(w, sids, tier)
+    for sid in sids:
+        assert "view assessment" in w.get(f"/badge/{sid}.svg").text        # never a badge with a lower tier
+
+
+def everywhere_but_badge(w, sids, tier):
     for sid in sids:
         assert set(w.live(sid).values()) == {tier}, (sid, w.live(sid))
     assert {k: v for k, v in w.sync().items() if k in sids} == dict.fromkeys(sids, tier)
@@ -136,7 +150,6 @@ def everywhere(w, sids, tier):
         assert set(w.stored(sid).values()) == {tier}, (sid, w.stored(sid))
         page = w.get(f"/s/{sid}").text
         assert f"{tier} ·" in page
-        assert "view assessment" in w.get(f"/badge/{sid}.svg").text        # never a badge with a lower tier
 
 
 def test_version_floor_holds_when_the_main_listing_is_the_repository(w):
@@ -306,3 +319,86 @@ def test_a_repository_without_a_package_listing_has_no_version_facts(w):
     assert w.tool("repo1", version="2.1.1")["version_assessment"]["answer"] == "no_version_data"
     assert w.client.get("/versions/repo1").status_code == 404
     assert 'id="versions"' not in w.get("/s/repo1").text
+
+
+# ---- a public report needs no model score beneath it
+@pytest.mark.parametrize("desc", ["Keeps project notes.", POOL_TEXT])
+@pytest.mark.parametrize("tail", ["", "/tree/main/server"])
+def test_a_reported_listing_without_a_model_score_shows_the_report(w, desc, tail):
+    w.listing("new1", GH + REPORTED + tail, tier=None, desc=desc)
+    everywhere(w, ("new1",), "CRITICAL")
+    a, page = w.tool("new1"), w.get("/s/new1").text
+    for text in (a["note"], page):
+        assert "This rating comes from that report. Our model has not rated this listing." in text
+    assert a["status"] == "assessed" and a["report"] and a["axes"] == {} and a["stale"] is False
+    assert "may be out of date" not in page and "Unassayed:" not in page
+    ev = w.get("/evidence/new1").json()
+    assert (ev["tier"], ev["axes"]) == ("CRITICAL", [])
+    assert w.get("/servers/new1/scoring-consistency").json()["status"] == "assessed"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("provenance_logic", os.path.join(
+        _ROOT, "services", "active", "score_provenance_lineage", "logic.py"))
+    logic = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(logic)
+    assert logic.score_provenance_lineage(w.db, "new1")["risk_tier"] == "CRITICAL"
+
+
+def test_a_report_shows_when_no_listing_of_the_server_has_a_score(w):
+    w.listing("np1", NPM + "made-up-notes", source="npm", tier=None)
+    w.listing("gh1", GH + REPORTED, main="np1", tier=None)
+    everywhere(w, ("np1", "gh1"), "CRITICAL")
+    assert "Our model has not rated this listing." in w.tool("np1")["note"]
+
+
+def test_only_a_public_report_needs_no_score(w):
+    for i, url in enumerate((NPM + PKG, GH + DECIDED, GH + RAISED, GH + "madeup-owner/notes")):
+        w.listing(f"n{i}", url, tier=None)
+        assert w.tool(f"n{i}")["status"] == "unassessed"
+        assert w.sync()[f"n{i}"] == "unassessed"
+    w.listing("scored", GH + REPORTED)
+    assert "Our model has not rated" not in w.get("/s/scored").text
+
+
+# ---- a decision below Critical and the cap of a verified organisation
+CAP_WORDS = "Published by a recognised official publisher, so the label is shown no higher than Medium"
+
+
+def _decide(monkeypatch, repo):
+    entry = {**D.DECIDED_TIERS[RAISED], "finding": "one tool runs any command it is given"}
+    monkeypatch.setitem(D.DECIDED_TIERS, repo, entry)
+
+
+@pytest.mark.parametrize("model", ["MEDIUM", "HIGH"])
+def test_a_decision_on_the_capped_listing_is_a_note_beside_the_cap(w, monkeypatch, model):
+    _decide(monkeypatch, "microsoft/made-up")
+    w.listing("ms1", GH + "microsoft/made-up", tier=model)
+    everywhere_but_badge(w, ("ms1",), "MEDIUM")
+    a, page = w.tool("ms1"), w.get("/s/ms1").text
+    assert "report" not in a and a["capped_decision"]["tier"] == "HIGH"
+    for text in (a["decision_note"], page):
+        assert "agreed that one tool runs any command it is given. From that reading alone the rating would be High. " \
+               + CAP_WORDS in text
+
+
+def test_a_decision_on_another_listing_does_not_lift_the_cap(w, monkeypatch):
+    w.listing("ms1", GH + "microsoft/made-up", tier="HIGH")
+    w.listing("gh1", GH + RAISED, main="ms1")
+    everywhere_but_badge(w, ("ms1",), "MEDIUM")
+    assert set(w.live("gh1").values()) == {"MEDIUM"}           # answered by its main listing
+    assert "From that reading alone the rating would be High." in w.get("/s/ms1").text
+    assert GH + RAISED in w.tool("gh1")["decision_note"]
+
+
+@pytest.mark.parametrize("other", [GH + DECIDED, GH + REPORTED, NPM + PKG])
+def test_a_critical_record_shows_through_the_cap(w, other):
+    w.listing("ms1", GH + "microsoft/made-up", tier="HIGH")
+    w.listing("x1", other, main="ms1")
+    everywhere(w, ("ms1", "x1"), "CRITICAL")
+    assert "decision_note" not in w.tool("ms1")
+
+
+def test_a_decision_the_model_has_moved_away_from_leaves_no_note(w, monkeypatch):
+    _decide(monkeypatch, "microsoft/made-up")
+    w.listing("ms1", GH + "microsoft/made-up", tier="LOW")
+    w.listing("ms2", GH + "microsoft/other", tier="HIGH")
+    assert all("decision_note" not in w.tool(s) for s in ("ms1", "ms2"))

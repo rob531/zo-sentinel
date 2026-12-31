@@ -85,6 +85,15 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
         req_out = requested if requested != sid else None
         mv = _latest_model_version(db, sid)
         reg = db.get(McpServerRegistry, sid)
+        # What a public report, version floor or decided rating states is not a model label: it shows for a
+        # held-back listing, and a public report shows for one with no score.
+        stated = _rating.record_gates(db, [sid]).get(sid) if reg and (mv is None or sid in withheld) else None
+        if stated:
+            out.append(CompareServer(
+                server_id=sid, requested_server_id=req_out, found=True, name=reg.name, url=reg.url,
+                status="scored", published_overall_risk=stated["published_overall_risk"],
+                display_label=stated["display_label"], report=stated["report"]))
+            continue
         if mv is None:
             if reg is None:
                 out.append(CompareServer(server_id=sid, requested_server_id=req_out,
@@ -99,15 +108,7 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
             continue
         if sid in withheld:
             # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
-            # (app.rating_view.tier_hidden): serve the listing, never a label. What a public report,
-            # version floor or decided rating states is not a model label, so it shows.
-            stated = _rating.record_gates(db, [sid]).get(sid)
-            if stated:
-                out.append(CompareServer(
-                    server_id=sid, requested_server_id=req_out, found=True, name=reg.name, url=reg.url,
-                    status="scored", published_overall_risk=stated["published_overall_risk"],
-                    display_label=stated["display_label"], report=stated["report"]))
-                continue
+            # (app.rating_view.tier_hidden): serve the listing, never a label.
             out.append(CompareServer(
                 server_id=sid, requested_server_id=req_out, found=True,
                 name=reg.name if reg else None, url=reg.url if reg else None,

@@ -49,10 +49,10 @@ def test_similar_repos_do_not_move(url):
     assert T.trust_gate(url, "MCP-Server-Lighter", {"overall_risk": "MEDIUM"})["published_overall_risk"] == "MEDIUM"
 
 
-def test_model_trust_cannot_cap_a_named_repo_and_no_score_stays_unassessed():
+def test_model_trust_cannot_cap_a_named_repo_and_a_report_needs_no_score():
     g = T.trust_gate(REPO, "x", {"overall_risk": "MEDIUM", "maintainer_trust": "ESTABLISHED"})
     assert g["published_overall_risk"] == "CRITICAL" and not g["trusted"] and g["original_overall_risk"] == "MEDIUM"
-    assert ST.published_tier(REPO, "x", {}) is None
+    assert ST.published_tier(REPO, "x", {}) == "CRITICAL"
 
 
 def test_removing_the_entry_restores_the_old_rating(monkeypatch):

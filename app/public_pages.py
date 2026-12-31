@@ -389,6 +389,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
         "cap_maintainer": cap_maintainer(gate),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
+        # A decision below Critical that a recognised publisher's cap keeps from setting the tier.
+        "capped_decision": gate.get("capped_decision"),
     })
     # The publisher's own trust and security pages (app/publisher_links.py). Display only.
     view["publisher_links"] = _publisher_links.for_listing(reg.url, gate)
@@ -398,6 +400,9 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         # The tier comes from the report, so the model's own overall label and certainty move to the note.
         view.update(report=gate["report"], model_tier=gate["original_overall_risk"], evidence=None)
         view["axes"].pop("overall_risk", None)
+        if not labels.get("overall_risk"):
+            # With no score of ours at all there is nothing of ours to date, or to call out of date.
+            view.update(unscored=True, scored_at=ts if rows else None)
         if view["held_back"]:
             # The hold hides our model's labels, and a record is not one: the record's tier shows, every
             # model label (its axes, its own tier, the publisher cap) stays hidden.
@@ -477,6 +482,8 @@ def _record_note(view: dict) -> str:
     own_estimate = (f" Our model's own estimate, from the public listing alone, was {tier.capitalize()}."
                     if tier else "")
     estimated = f" Our model estimated {tier.capitalize()} from the listing alone." if tier else ""
+    if view.get("unscored"):
+        own_estimate = estimated = " Our model has not rated this listing."
     day = datetime.strptime(r["date"], "%Y-%m-%d")
     if r.get("kind") == "version_floor":
         return (f"{r['source']} record {r['advisory']}, published {day.day} {day:%B %Y}, {r['finding']}. "
@@ -515,6 +522,20 @@ def _record_note(view: dict) -> str:
                 f"{r.get('basis') or 'that report'}.{own_estimate}")
     return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
             f"{r['finding']}. This rating comes from that report.{own_estimate}")
+
+
+def decision_note(view: dict) -> str:
+    """The finding of a decision that a recognised publisher's cap keeps from setting the tier, or ''."""
+    r = view.get("capped_decision")
+    if not r or view["held_back"] or view["status"] not in ("scored", "unrated"):
+        return ""
+    day = datetime.strptime(r["date"], "%Y-%m-%d")
+    where = r.get("listing_url")
+    return (f"Two different AI models, the second without seeing the first's verdict, read the linked public "
+            f"file on {day.day} {day:%B %Y} and agreed that {r['finding']}. From that reading alone the rating "
+            f"would be {r['tier'].capitalize()}. Published by a recognised official publisher, so the label is "
+            f"shown no higher than Medium."
+            + (f" The record is about another listing of this server: {where}." if where else ""))
 
 
 def indexable(view: dict) -> bool:
@@ -709,6 +730,11 @@ def render_page(view: dict) -> str:
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if cap_note(view):
             tier_html += f'<p class="note">{_esc(cap_note(view))}</p>'
+        if decision_note(view):
+            tier_html += (f'<p class="note">{_esc(decision_note(view))} '
+                          f'<a href="{_esc(view["capped_decision"]["url"])}" rel="nofollow noopener">See the file</a>. '
+                          f'<a href="/dispute?server_id={_esc(sid)}" rel="nofollow">Contest this or report a '
+                          'change</a>.</p>')
         rows = []
         basis = axis_basis(view)
         for a in AXES:
@@ -735,8 +761,9 @@ def render_page(view: dict) -> str:
                           f'behind this rating</a> (JSON).</p>')
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
-             if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
-    if view["status"] in ("scored", "unrated") and not stale:
+             if view["status"] in ("scored", "unrated") and not view.get("unscored")
+             and _is_stale(view["scored_at"]) else "")
+    if view["status"] in ("scored", "unrated") and not view.get("unscored") and not stale:
         _d = _answer_envelope.dated(view["scored_at"], lifetime_days=STALE_DAYS, now=datetime.now(timezone.utc))
         if _d.get("in_date"):
             stale = f' Treat as out of date after {_esc(_d["valid_until"][:10])}.'

@@ -17,7 +17,8 @@ from __future__ import annotations
 import re
 from typing import Mapping, Optional, Sequence
 
-from trust_gating_override import trust_gate
+import decided_rating_changes
+from trust_gating_override import CAP_TIER, _repo_key, trust_gate
 
 TIERS = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 UNASSESSED = "unassessed"          # the registry's discovery-time default; every consumer handles it
@@ -54,23 +55,39 @@ def gate(url: Optional[str], name: Optional[str], labels: Mapping, others: Seque
     server gives one answer, so the most severe public report, version floor or decided rating that
     stands on any of its listings is the answer of this one too (rating judge, 2026-12-31). Whether a
     record stands is read on the listing it is about, from that listing's own labels when it has any.
-    A record on another listing never lowers this one."""
+    A record on another listing never lowers this one.
+
+    A report, a version floor or a Critical decision shows through any cap. A decision below Critical does
+    not lift a cap that rests on a verified organisation or host (rule of 2026-12-28, kept 2026-12-31),
+    wherever the decision sits: the result then carries it as "capped_decision", for a note."""
     own = trust_gate(url, name, labels)
-    best = own
+    best, basis = own, own.get("trust_basis") or ""
+    verified = basis.startswith("verified_publisher:")
+    blocked = _capped_decision(url, own) if verified else None
     for o_url, o_name, o_labels in others:
         g = trust_gate(o_url, o_name, o_labels if (o_labels or {}).get("overall_risk") else labels)
         shown = _RANK.get(best.get("published_overall_risk"), -1)
         rank = _RANK.get(g.get("published_overall_risk"), -1)
+        if (verified and (g.get("report") or {}).get("kind") == "decided_tier" and rank > _RANK[CAP_TIER]
+                and own.get("published_overall_risk") in _RANK):
+            blocked = blocked or {**g["report"], "listing_url": o_url}
+            continue
         if g.get("report") and (rank > shown or (rank == shown and not best.get("report"))):
             best = g
     if best is own:
-        return own
-    basis = own.get("trust_basis") or ""
+        return {**own, "capped_decision": blocked} if blocked and not own.get("report") else own
     # As on a listing's own record: only a decided rating leaves the model's maintainer estimate standing.
     keep = best["report"].get("kind") == "decided_tier" and basis.startswith("model_maintainer_")
     return {**own, "published_overall_risk": best["published_overall_risk"], "capped": False,
             "trusted": keep, "trust_basis": basis if keep else None, "display_label": best["display_label"],
             "report": {**best["report"], "listing_url": best["url"]}}
+
+
+def _capped_decision(url: Optional[str], own: Mapping) -> Optional[dict]:
+    """The standing decision about this listing's own repository that a verified publisher's cap keeps from
+    setting the tier, or None."""
+    d = decided_rating_changes.tier_for(_repo_key(url), own.get("published_overall_risk"))
+    return d if d and _RANK.get(d["tier"], -1) > _RANK[CAP_TIER] else None
 
 
 def without_model_label(report: Mapping) -> dict:

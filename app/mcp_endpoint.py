@@ -125,7 +125,7 @@ def assessment_payload(view: dict) -> dict:
             model_certainty_note=P.CERTAINTY_NOTE,
             axes=_axes(view),
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
-            stale=P._is_stale(view["scored_at"]),
+            stale=not view.get("unscored") and P._is_stale(view["scored_at"]),
             # True only for an exact organisation or own-host match, never for the model's estimate of
             # the maintainer. label_capped says whether the label was actually lowered, and from what.
             official_publisher_cap=bool(view["trusted_cap"] and view.get("cap_basis") == "publisher"),
@@ -142,6 +142,8 @@ def assessment_payload(view: dict) -> dict:
                                     if a in P.AXIS_TITLES}
         if view.get("report"):
             base.update(note=P.report_note(view), report=dict(view["report"]))
+        if P.decision_note(view):
+            base.update(decision_note=P.decision_note(view), capped_decision=dict(view["capped_decision"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
     if base["status"] in ("assessed", "unrated"):
@@ -167,6 +169,8 @@ def _assessment_text(p: dict) -> str:
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
         if p.get("report"):
             lines.append(f"{p['note']} Report: {p['report']['url']}")
+        if p.get("decision_note"):
+            lines.append(f"{p['decision_note']} File: {p['capped_decision']['url']}")
         lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
         lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"
                      + (" (may be out of date)" if p.get("stale") else ""))

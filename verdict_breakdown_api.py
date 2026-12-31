@@ -266,6 +266,15 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
     return row[0] if row else None
 
 
+def _record_verdict(reg, requested: Optional[str], stated: dict) -> Verdict:
+    """The answer a standing record gives where no label of ours may show, or none is held."""
+    return Verdict(
+        server_id=reg.server_id, requested_server_id=requested, name=reg.name, url=reg.url,
+        registry_source=reg.registry_source, description=reg.description, status="scored", axes={},
+        published_overall_risk=stated["published_overall_risk"], display_label=stated["display_label"],
+        report=stated["report"])
+
+
 @router.get("/verdict/{server_id}", response_model=Verdict)
 def get_verdict(server_id: str, db: Session = Depends(get_session),
                 principal: Principal = Depends(get_principal)) -> Verdict:
@@ -287,6 +296,9 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     if mv is None:
         if reg is None:
             raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+        stated = _rating.record_gates(db, [server_id]).get(server_id)
+        if stated:                       # a public report needs no model score beneath it
+            return _record_verdict(reg, req_out, stated)
         return Verdict(
             server_id=server_id,
             requested_server_id=req_out,
@@ -314,12 +326,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         # version floor or decided rating states is not a model label, so it shows.
         stated = _rating.record_gates(db, [server_id]).get(server_id)
         if stated:
-            return Verdict(
-                server_id=server_id, requested_server_id=req_out, name=reg.name, url=reg.url,
-                registry_source=reg.registry_source, description=reg.description,
-                status="scored", axes={}, published_overall_risk=stated["published_overall_risk"],
-                display_label=stated["display_label"], report=stated["report"],
-            )
+            return _record_verdict(reg, req_out, stated)
         return Verdict(
             server_id=server_id, requested_server_id=req_out,
             name=reg.name if reg else None, url=reg.url if reg else None,

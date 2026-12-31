@@ -90,6 +90,8 @@ def score_provenance_lineage(
         result["under_recalibration"] = result["risk_tier"] is None
         return result
     if not ordered:
+        from app.rating_view import record_tier
+        result["risk_tier"] = record_tier(db, server_id)      # a public report needs no score beneath it
         return result
 
     labels = {

@@ -66,7 +66,7 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
     model_version = _latest_model_version(db, server_id)
     hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
     # The hold hides the model's labels; the tier a standing record states still shows.
-    stated = record_tier(db, server_id) if hidden else None
+    stated = record_tier(db, server_id) if hidden or model_version is None else None
     scores = []
     if model_version is not None and not hidden:
         scores = (db.query(McpLlmAxisScore)
@@ -82,7 +82,7 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
         status="assessed" if stated else "under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",
         trust_score=None if hidden else server.trust_score,
         verdict=None if hidden else server.verdict,
-        risk_tier=stated if hidden else server.risk_tier,
+        risk_tier=stated if hidden or stated else server.risk_tier,
         last_assessed=server.last_assessed,
         scan_count=server.scan_count,
         axes=[AxisScore.model_validate(s, from_attributes=True) for s in shown_scores(db, scores)],

@@ -167,12 +167,14 @@ def get_verdict_axis_detail(
     verdict = reg.risk_tier if reg else None
 
     mv = _latest_model_version(db, server_id)
-    if mv is None:
+    hidden = reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv)
+    # The tier a public report, version floor or decided rating states is not a model label: it shows for a
+    # held-back listing, and a public report shows for one with no score.
+    stated = _rating.record_tier(db, server_id) if reg is not None and (hidden or mv is None) else None
+    if mv is None and stated is None:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
-    if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
-        # Agent-payments pool under recalibration: its page shows no labels, so neither does this. The
-        # tier a public report, version floor or decided rating states is not a model label: it shows.
-        stated = _rating.record_tier(db, server_id)
+    if hidden or mv is None:
+        # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
         return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=stated, axes={},
                                          derived=DerivedFields(published_overall_risk=stated),
                                          risk_tier=stated, scored_at=None,

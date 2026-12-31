@@ -211,7 +211,7 @@ def test_first_contact_keeps_the_canonicals_own_messages(site):
 
 def test_a_date_only_another_listing_was_read_on(site):
     site.readings(CANON, days=("2026-12-10",))
-    site.readings(ALIAS, days=("2026-12-01",))
+    site.readings(ALIAS, days=("2026-12-01", "2026-12-05"))  # two readings: a comparison needs both
     for name in ("action-safety-dated", "asks-dated", "changes-since", "families-dated"):
         for sid in (CANON, ALIAS):
             assert _recorded(name, site.get(READING_ROUTES[name].format(sid))), (name, sid)

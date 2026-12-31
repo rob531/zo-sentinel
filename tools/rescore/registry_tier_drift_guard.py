@@ -20,6 +20,7 @@ Writes nothing to the database.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as _dt
 import json
 import random
@@ -35,6 +36,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 
 import served_tier as ST  # noqa: E402
 import apply_risk_tier_backfill as B  # noqa: E402
+import trust_gating_override as T  # noqa: E402
 
 ISSUE_TITLE = "[ALERT] registry tier drift"
 REPO = "rob531/zo-sentinel"
@@ -113,13 +115,72 @@ def canonical_map(cur, server_ids) -> dict:
     return m
 
 
-def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
+# ---- decided, waiting for deploy (rating judge, 2026-12-31) ----
+# The register can carry a decided rating before the site has deployed the commit that decides it. That is
+# expected, so it is counted on its own and never as drift. Fails safe: no basis = nothing is excused.
+DECIDED_FILE = "decided_rating_changes.py"
+
+
+def read_decided(source: str) -> dict:
+    """{owner/repo: (decision_id, tier, old tier or None)} from the text of decided_rating_changes.py.
+    Literals only, nothing is executed. Raises ValueError when either table is missing."""
+    got = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") in ("DECIDED", "DECIDED_TIERS"):
+            got[node.target.id] = ast.literal_eval(node.value)
+    if set(got) != {"DECIDED", "DECIDED_TIERS"}:
+        raise ValueError("decided tables not found")
+    out = {k: (e["decision_id"], e["tier"].upper(), e["old_tier"].upper()) for k, e in got["DECIDED_TIERS"].items()}
+    out.update({k: (e["decision_id"], "CRITICAL", None) for k, e in got["DECIDED"].items()})
+    return out
+
+
+def waiting_decisions(on_main: dict, served: dict) -> dict:
+    """PURE. {owner/repo: (tier, old tier)} decided on main but not (or differently) in the served commit."""
+    return {k: (tier, old) for k, (did, tier, old) in on_main.items() if served.get(k, (None,))[0] != did}
+
+
+def is_waiting(waiting: dict, url, decided_tier, other_tier) -> bool:
+    """PURE. True only when decided_tier is exactly the waiting decision for this listing's repository and
+    other_tier is exactly the tier that decision replaces. Any other difference is still drift."""
+    d = waiting.get(T._repo_key(url) or "") if waiting else None
+    return bool(d) and decided_tier == d[0] and decided_tier != other_tier and d[1] in (None, other_tier)
+
+
+def load_waiting(origin: str) -> tuple[dict, dict]:
+    """(waiting decisions, basis). Reads the served commit from /version and both tables through git."""
+    root = HERE.parents[1]
+
+    def git(*a):
+        p = subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, encoding="utf-8", timeout=180)
+        if p.returncode:
+            raise RuntimeError("git %s failed" % a[0])
+        return p.stdout
+
+    try:
+        req = urllib.request.Request(origin.rstrip("/") + "/version", headers={"User-Agent": "registry-tier-drift-guard/1"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            sha = str(json.loads(r.read()).get("git_sha") or "").strip().lower()
+        if len(sha) != 40 or set(sha) - set("0123456789abcdef"):
+            raise ValueError("the site's /version gave no commit")
+        git("fetch", "-q", "origin", "main")
+        main = git("rev-parse", "origin/main").strip()
+        w = waiting_decisions(read_decided(git("show", main + ":" + DECIDED_FILE)),
+                              read_decided(git("show", sha + ":" + DECIDED_FILE)))
+        return w, {"served_commit": sha, "main_commit": main, "repositories": len(w)}
+    except Exception as e:  # noqa: BLE001 -- no basis: every mismatch stays drift
+        return {}, {"error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def compare_live(live: dict, cmap: dict, registry: dict, planned: dict, urls=None, waiting=None) -> dict:
     """Pure core of the live sample. live = {sampled id: served tier, None = hidden}; cmap = {sampled
     id: canonical}; registry / planned = {canonical id: stored risk_tier / planner target}.
 
     The live site answers for an alias with its canonical's assessment, so each sampled id is judged
     against its CANONICAL's registry tier and planner target. Alias rows keep their own tier in the
-    registry (identity never writes risk_tier); the full recompute still checks every row on its own."""
+    registry (identity never writes risk_tier); the full recompute still checks every row on its own.
+    waiting (with urls = {canonical id: url}): decisions the site has not deployed yet, see is_waiting."""
+    urls, waiting, wait_ids = urls or {}, waiting or {}, set()
     mism, planner_mism, hidden, aliases = 0, 0, 0, 0
     examples, planner_examples = [], []
     for sid, t in live.items():
@@ -138,7 +199,9 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
                                              "planner": planned[canon], "served": "hidden"})
             continue
         reg = registry.get(canon)
-        if reg != t:                   # exact, as registry readers compare
+        if reg != t and is_waiting(waiting, urls.get(canon), reg, t):
+            wait_ids.add(sid)
+        elif reg != t:                 # exact, as registry readers compare
             mism += 1
             if len(examples) < 5:
                 examples.append({"server_id": sid, "canonical": canon, "registry": reg, "served": t})
@@ -147,7 +210,9 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
         # that server is a planner/live disagreement too: the tower's allowlist leaves out a version
         # Fly serves, so the sync never writes the row (r11-322: v6c_x402_hybrid, 966 stale rows).
         held_but_served = canon in planned and target is None
-        if held_but_served or (target is not None and target != t):
+        if target is not None and is_waiting(waiting, urls.get(canon), target, t):
+            wait_ids.add(sid)
+        elif held_but_served or (target is not None and target != t):
             planner_mism += 1
             if len(planner_examples) < 5:
                 planner_examples.append({"server_id": sid, "canonical": canon,
@@ -155,7 +220,7 @@ def compare_live(live: dict, cmap: dict, registry: dict, planned: dict) -> dict:
                                          "served": t})
     return {"mismatch": mism, "hidden_skipped": hidden, "aliases_resolved": aliases,
             "examples": examples, "planner_vs_live_mismatch": planner_mism,
-            "planner_examples": planner_examples}
+            "planner_examples": planner_examples, "decided_waiting_for_deploy": len(wait_ids)}
 
 
 # Same superset as server_registry_search_api._POOL_NEEDLES; served_tier.held_back is the exact rule.
@@ -187,7 +252,7 @@ class PoolReadFailed(RuntimeError):
     """The pool read failed; sample() records pool_error and carries on without the stratum."""
 
 
-def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
+def sample(conn, n: int, origin: str, pool_n: int = 0, waiting=None) -> dict:
     """Live sample of n uniform registry rows, plus up to pool_n agent-payments pool members."""
     cur = conn.cursor()
     cur.execute("SELECT server_id FROM mcp_server_registry TABLESAMPLE SYSTEM (0.5) LIMIT %s", (n * 3,))
@@ -230,7 +295,7 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
     # Resolve aliases first (the live lookup already did), then judge against the canonical.
     cmap = canonical_map(cur, live)
     canon_ids = sorted(set(cmap.values()))
-    registry, planned = {}, {}
+    registry, planned, urls = {}, {}, {}
     if canon_ids:
         # Planner parity (Argon cond. 2): does the tower's derivation give what Fly serves? A mismatch
         # here means the derivations differ (e.g. the serving allowlist differs between Fly and the
@@ -245,13 +310,13 @@ def sample(conn, n: int, origin: str, pool_n: int = 0) -> dict:
         rows = cur.fetchall()
         held = B.withheld(cur, rows)
         for r in rows:
-            registry[r[0]] = r[4]
+            registry[r[0]], urls[r[0]] = r[4], r[3]
             target, _ = B.plan_row(*r, withhold=r[0] in held)
             planned[r[0]] = target
     out = {"checked": len(live), "errors": errors, "pool_checked": pool_live, "pool_errors": pool_errors}
     if pool_n > 0 and (pool_error or (pool and not pool_live)):
         out["pool_error"] = pool_error or "every pool lookup failed"
-    out.update(compare_live(live, cmap, registry, planned))
+    out.update(compare_live(live, cmap, registry, planned, urls, waiting))
     return out
 
 
@@ -631,24 +696,35 @@ def main(argv=None) -> int:
         # 120s: on 2026-12-13 the live app's own count(*) scans held the DB IO-bound and one chunk of
         # the recompute (which the same day's dry-run finished) blew 120s twice -> verdict UNKNOWN.
         B.prepare_session(conn, a.full_timeout_s)
+        waiting, basis = load_waiting(a.origin)
+        summary["decided_waiting_for_deploy"] = {"basis": basis}
         if not a.skip_full:
             B.take_tier_lock(conn, a.lock_wait_s)
             from collections import Counter
             st = Counter()
-            drifted_ids = []
+            drifted_ids, wait_changes = [], []
             for batch in B.iter_rows(cur, None):
                 ch, s = B.plan(batch, B.withheld(cur, batch))
                 st.update(s)
-                drifted_ids.extend(sid for sid, _old, _new in ch)
+                url = {r[0]: r[3] for r in batch}
+                # old = the register's tier, new = what this checkout derives (the served code's answer)
+                wait = {c[0] for c in ch if is_waiting(waiting, url[c[0]], c[1], c[2])}
+                wait_changes.extend(c for c in ch if c[0] in wait)
+                drifted_ids.extend(c[0] for c in ch if c[0] not in wait)
+            for _sid, old, new in wait_changes:
+                st["changed"] -= 1
+                st[f"t:{old}->{new}"] -= 1
+            summary["decided_waiting_for_deploy"].update(rows=len(wait_changes), examples=[
+                {"server_id": s, "register": o, "served_rule": n} for s, o, n in wait_changes[:5]])
             summary["full"] = {"drift_rows": st["changed"], "unchanged": st["unchanged"],
                                "held_back_untouched": st["held_back_untouched"],
-                               "transitions": {k[2:]: v for k, v in sorted(st.items()) if k.startswith("t:")}}
+                               "transitions": {k[2:]: v for k, v in sorted(st.items()) if k.startswith("t:") and v}}
             B.release_tier_lock(conn)      # the paced live sample is light: do not hold up the sync
             # Report-only: is the drift normal sub-sync-interval lag, or a stranded tail the hourly
             # --since-hours cure can never reach? (verdict/alert below are unchanged.)
             summary["full"]["age_split"] = age_split(cur, drifted_ids, a.sync_window_hours,
                                                    a.sync_cadence_hours, since=sync_since)
-        summary["live_sample"] = sample(conn, a.sample, a.origin, a.pool_sample)
+        summary["live_sample"] = sample(conn, a.sample, a.origin, a.pool_sample, waiting)
         conn.close()
     except Exception as e:  # noqa: BLE001
         summary["error"] = f"{type(e).__name__}: {e}"[:400]

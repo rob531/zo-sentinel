@@ -73,7 +73,8 @@ class Conn:
 def srv(monkeypatch):
     s = LockServer()
     monkeypatch.setattr(B, "_connect", lambda a: s.connect())
-    monkeypatch.setattr(G, "sample", lambda conn, n, origin, pool_n=0: {
+    monkeypatch.setattr(G, "load_waiting", lambda origin: ({}, {}))     # no network, no git
+    monkeypatch.setattr(G, "sample", lambda conn, n, origin, pool_n=0, waiting=None: {
         "checked": n, "errors": 0, "mismatch": 0, "planner_vs_live_mismatch": 0,
         "locked_during_sample": s.owner is not None})
     return s

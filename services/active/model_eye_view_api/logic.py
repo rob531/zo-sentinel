@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpHandshakeReading, McpToolListSnapshot
+from app.rating_view import reading_listing
 
 __all__ = ["get_model_eye_view"]
 
@@ -133,6 +134,8 @@ def get_model_eye_view(
     and the snapshot history is evaluated as of that date.
     """
     selected_date = _validate_read_date(read_date)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(session, server_id, McpToolListSnapshot, read_date=selected_date)
 
     snapshot_exists = session.execute(
         select(McpToolListSnapshot.id)

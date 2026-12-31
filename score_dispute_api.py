@@ -6,6 +6,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpScoreDispute, McpServerRegistry
+from scoring_axis_criteria_api import AXIS_LABELS
 from verdict_breakdown_api import get_principal, require_admin, Principal
 
 router = APIRouter(prefix='/api', tags=['disputes'])
@@ -69,7 +70,8 @@ def create_dispute(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f'Invalid axis: {axis}'
                 )
-            if not isinstance(dispute.proposed_axes[axis], str) or not dispute.proposed_axes[axis].strip():
+            # A proposed value is one of the labels published for that axis.
+            if dispute.proposed_axes[axis] not in AXIS_LABELS[axis]:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f'Invalid value for axis: {axis}'

@@ -190,6 +190,41 @@ def pool_safe_canonical(db, server_id: str) -> str:
     return canon
 
 
+def reading_listing(db, server_id: str, *sources, read_date: Optional[str] = None) -> str:
+    """The listing whose recorded readings answer for `server_id`, the same one for every listing of
+    a server. Readings are stored per listing, so they may sit on any of them.
+
+    `sources` are the per-listing models the route reads, most important first; a tuple means "rows
+    in any of these". For each source in turn: the canonical if it has rows there, else the first
+    other listing (sorted) that does. With `read_date`, a listing read on that date comes before
+    one read only on other dates. No rows anywhere: the canonical.
+
+    A listing pool_safe_canonical keeps apart from its canonical answers as itself, and so does a
+    server with one listing (no reading is queried for it)."""
+    from sqlalchemy import select
+
+    from .identity import identity_ids
+
+    ids = identity_ids(db, server_id)
+    if len(ids) == 1 or pool_safe_canonical(db, server_id) != ids[0]:
+        return server_id
+    ids = ids[:1] + sorted(ids[1:])
+    for day in ((read_date, None) if read_date is not None else (None,)):
+        for source in sources:
+            have = set()
+            for model in (source if isinstance(source, tuple) else (source,)):
+                q = select(model.server_id).where(model.server_id.in_(ids)).distinct()
+                if day is not None:
+                    if not hasattr(model, "read_date"):
+                        continue
+                    q = q.where(model.read_date == day)
+                have.update(db.execute(q).scalars())
+            for sid in ids:
+                if sid in have:
+                    return sid
+    return ids[0]
+
+
 def shown_scores(db, rows) -> list:
     """Axis-score rows as a route that returns raw scores may show them.
 

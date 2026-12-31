@@ -1,12 +1,11 @@
 """r11-29: config-scan identity and org search match %, _ and \\ literally.
 
 /api/scan promises DETERMINISTIC identity ("never fuzzy; an entry we can't
-identify is reported as UNKNOWN, not guessed at"), but its exact-name fallback
-bound the caller's config key as a LIKE pattern: a key "%" matched the first
-registry row and "my_srv" matched "my-srv", so an unknown server was reported
-with another server's verdict. The candidate prefilter had the same hole: an
-"_" in a repo name widened the bounded candidate set with non-matches until the
-true server fell outside the limit and a known server read UNKNOWN.
+identify is reported as UNKNOWN, not guessed at"). The config key is a private
+label and never names the server (tests/test_scan_entry_identity.py). The
+candidate prefilter binds caller text in a LIKE pattern: unescaped, an "_" in a
+repo name widened the bounded candidate set with non-matches until the true
+server fell outside the limit and a known server read UNKNOWN.
 org_entity_search_api /servers and /users bound q the same way (r11-28 STILL_OPEN).
 """
 import os
@@ -15,6 +14,7 @@ os.environ.setdefault("APP_JWT_SECRET", "test-secret-at-least-32-bytes-long-xx")
 os.environ.setdefault("APP_ENV", "dev")
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
+import json
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
@@ -46,55 +46,28 @@ def _srv(db, sid, name, url=None, description=None):
                              risk_tier="LOW", verdict="LOW"))
 
 
-# --- /api/scan exact-name fallback --------------------------------------------
+# --- /api/scan config key -------------------------------------------------------
 
-@pytest.mark.parametrize("key", ["%", "_", "%%", "my_srv", "MY_SRV", "my%"])
-def test_wildcard_config_key_is_unknown_not_another_server(db, key):
-    _srv(db, "s-dash", "my-srv")
-    _srv(db, "s-other", "zeta")
+@pytest.mark.parametrize("key", ["%", "_", "%%", "my_srv", "MY_SRV", "my-srv", "my%", "a\\b", "", "   "])
+def test_config_key_never_names_a_server(db, key):
+    for sid, name in [("s-dash", "my-srv"), ("s-under", "my_srv"), ("s-bs", "a\\b"),
+                      ("s-blank", ""), ("s-sp", "   ")]:
+        _srv(db, sid, name)
     db.commit()
-    assert scan._resolve_registry_server(db, key, None) is None
-
-
-def test_backslash_key_matches_only_itself(db):
-    _srv(db, "s-a", "ab")
-    _srv(db, "s-bs", "a\\b")
-    db.commit()
-    row = scan._resolve_registry_server(db, "a\\b", None)
-    assert row is not None and row.server_id == "s-bs"
-    assert scan._resolve_registry_server(db, "a\\", None) is None
-
-
-@pytest.mark.parametrize("key", ["my_srv", "My_Srv", "50%off"])
-def test_literal_name_still_matches_case_insensitively(db, key):
-    _srv(db, "s-dash", "my-srv")
-    _srv(db, "s-under", "my_srv")
-    _srv(db, "s-pct", "50%OFF")
-    _srv(db, "s-50", "50xoff")
-    db.commit()
-    row = scan._resolve_registry_server(db, key, None)
-    want = "s-pct" if key == "50%off" else "s-under"
-    assert row is not None and row.server_id == want
-
-
-@pytest.mark.parametrize("key", ["", "   "])
-def test_blank_key_is_unknown(db, key):
-    _srv(db, "s-blank", "")
-    _srv(db, "s-sp", "   ")
-    db.commit()
-    assert scan._resolve_registry_server(db, key, None) is None
+    for entry in ({}, {"command": "node", "args": ["./x.js"]}):
+        out = scan.scan_config(db, json.dumps({"mcpServers": {key: entry}}))
+        assert out["results"][0]["status"] == "unknown"
 
 
 # --- /api/scan candidate prefilter crowd-out ------------------------------------
 
 def test_underscore_repo_is_not_crowded_out_of_the_candidate_limit(db):
     hint = "https://github.com/acme/my_tool"
-    assert any("_" in t for t in scan._candidate_like_tokens(hint, {scan.repo_key(hint)}))
     for i in range(scan._SCAN_CANDIDATE_LIMIT + 10):  # each matches %acme/my_tool% unescaped
         _srv(db, f"noise-{i:04d}", f"myxtool-{i}", f"https://github.com/acme/myxtool-{i}")
     _srv(db, "s-true", "acme tool", hint)
     db.commit()
-    row = scan._resolve_registry_server(db, "acme-tool-entry", hint)
+    row = scan._resolve_registry_server(db, hint)
     assert row is not None and row.server_id == "s-true"
 
 
@@ -105,7 +78,7 @@ def test_underscore_token_in_names_alone_does_not_crowd_out(db):
         _srv(db, f"noise-{i:04d}", f"acme/myxtool-{i}", f"https://gitlab.com/x/n{i}")
     _srv(db, "s-true", "acme tool", hint)
     db.commit()
-    row = scan._resolve_registry_server(db, "acme-tool-entry", hint)
+    row = scan._resolve_registry_server(db, hint)
     assert row is not None and row.server_id == "s-true"
 
 

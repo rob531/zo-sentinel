@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Query
 from app.bg_value import BackgroundValue
 from app.paging import MAX_OFFSET
 from pydantic import BaseModel
-from sqlalchemy import asc, case, func, text
+from sqlalchemy import asc, case, func, or_, text
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -49,28 +49,54 @@ _ALIAS_COUNTS = BackgroundValue(_compute_alias_tier_counts, ttl=600.0, err_ttl=6
                                 first_wait=1.5, name="ranked_by_risk_alias_counts")
 
 
+_ORDINARY_CAP = 30000  # one bind per id; Postgres refuses more than 65,535 in a statement
+
+
+def _outside_pool():
+    """SQL test for "this row is not in the held-back pool" (served_tier.held_back).
+
+    _pool_sql is a text superset ("payment", "commerce", "ap2" anywhere), so on its own it
+    also left out ordinary servers such as an e-commerce catalog. The off-request pool read
+    checks each superset match with held_back() and names the ordinary ones; they stay in.
+    A listing not checked yet (cold process, new row) is left out until the next read, so a
+    pool row is never ranked by its stored tier. The id list is only probed for superset
+    matches: on a 692k-row Postgres copy (3,460 ordinary ids) the tier-filtered list took
+    2.4 s before and after, the first unfiltered page 0.8 -> 0.9 s."""
+    from server_registry_search_api import _pool_sql
+    try:
+        ordinary = (_POOL_COUNTS.get() or {}).get("ordinary") or ()
+    except Exception:  # noqa: BLE001 -- unknown: the superset alone
+        ordinary = ()
+    if len(ordinary) > _ORDINARY_CAP:
+        log.warning("ranked-by-risk: %d ordinary matches > cap %d", len(ordinary), _ORDINARY_CAP)
+        ordinary = ()
+    if not ordinary:
+        return ~_pool_sql()
+    return or_(~_pool_sql(), McpServerRegistry.server_id.in_(ordinary))
+
+
 def _page_without_pool(session, base, order, limit, offset, n):
     """One page of `base` in `order`, agent-payments pool rows left out (r11-174).
 
     Rows are ranked by tier, and a pool row's stored tier is stale and hidden, so a pool
     row's RANK would give that tier away; the unfiltered list now leaves the pool out, as
-    the tier-filtered list (r11-170) and the sitemap already do. The pool test (_pool_sql,
-    a text superset) costs ~3 s over all 692k rows on prod, so it runs only on a sorted
+    the tier-filtered list (r11-170) and the sitemap already do. The pool test (_outside_pool,
+    a text match) costs ~3 s over all 692k rows on prod, so it runs only on a sorted
     PREFIX: the first m rows in `order`, m a little past offset+limit, widened x4 until the
     page is full or the prefix holds every row (n). Pool rows are ~1.4% of rows, so one
     pass almost always fills the page. The outer query re-applies `order`, and the prefix is
     a prefix of the same total order, so the page equals `base - pool` paged exactly."""
     from sqlalchemy import select
-    from server_registry_search_api import _pool_sql
     if offset >= n:  # no row can be there; never pay the full pool scan for an empty page
         return []
+    outside = _outside_pool()
     need = offset + limit
     m = need + max(need // 4, 200)
     while True:
         prefix = (base.with_entities(McpServerRegistry.server_id)
                       .order_by(*order).limit(m).subquery())
         rows = (session.query(McpServerRegistry)
-                .filter(McpServerRegistry.server_id.in_(select(prefix.c.server_id)), ~_pool_sql())
+                .filter(McpServerRegistry.server_id.in_(select(prefix.c.server_id)), outside)
                 .order_by(*order).limit(limit).offset(offset).all())
         if len(rows) >= limit or m >= n:
             return rows
@@ -80,7 +106,9 @@ def _page_without_pool(session, base, order, limit, offset, n):
 def _compute_pool_counts() -> dict:
     """Held-back pool rows by identity class, in ONE off-request read (one ~3 s pool scan).
 
-    {"canonical": canonical pool rows, "alias_by_tier": {raw registry tier: pool ALIAS rows}}.
+    {"canonical": canonical pool rows, "alias_by_tier": {raw registry tier: pool ALIAS rows},
+    "ordinary": ids whose text matches _pool_sql but that held_back() says are not in the pool}.
+    Counts and ids come from one read, so the rows left out and `total` agree.
     r11-215 (2026-12-26): the tier-filtered list excludes the pool in SQL, so its alias
     listings are already out of `listings`; _alias_count(tier) counts ALL alias listings of
     the tier, pool ones included, so without the pool-alias term they were subtracted twice
@@ -97,16 +125,21 @@ def pool_counts_from(db) -> dict:
     """The _compute_pool_counts read on an open session (tests run it on their own DB)."""
     from sqlalchemy import text as _text
     from app.identity import not_alias_sql
+    from served_tier import held_back
     from server_registry_search_api import _pool_sql
     canon = case((_text(not_alias_sql("mcp_server_registry.server_id")), 1), else_=0)
-    rows = (db.query(McpServerRegistry.risk_tier, canon.label("canon"), func.count())
-            .filter(_pool_sql()).group_by(McpServerRegistry.risk_tier, canon).all())
-    out = {"canonical": 0, "alias_by_tier": {}}
-    for tier, is_canon, n in rows:
-        if int(is_canon):
-            out["canonical"] += int(n)
+    out = {"canonical": 0, "alias_by_tier": {}, "ordinary": []}
+    for sid, name, description, url, tier, is_canon in (
+            db.query(McpServerRegistry.server_id, McpServerRegistry.name, McpServerRegistry.description,
+                     McpServerRegistry.url, McpServerRegistry.risk_tier, canon.label("canon"))
+            .filter(_pool_sql())):
+        if not held_back(name, description, url):
+            out["ordinary"].append(sid)
+        elif int(is_canon):
+            out["canonical"] += 1
         else:
-            out["alias_by_tier"][tier] = out["alias_by_tier"].get(tier, 0) + int(n)
+            out["alias_by_tier"][tier] = out["alias_by_tier"].get(tier, 0) + 1
+    out["ordinary"].sort()
     return out
 
 
@@ -168,7 +201,6 @@ def get_servers_ranked_by_risk(
     risk_tier: Optional[str] = None,
     session: Session = Depends(get_session),
 ):
-    from server_registry_search_api import _pool_sql
     query = session.query(McpServerRegistry)
     if risk_tier:
         # r11-170: the agent-payments pool is excluded from a tier-filtered list IN SQL,
@@ -176,8 +208,8 @@ def get_servers_ranked_by_risk(
         # pool row must never be selected by it: dropped after the LIMIT, the hole it left
         # (an empty offset with total > offset) said "a hidden server is stored CRITICAL
         # here" (red-team r11-170). Released pool rows are left out too (sitemap precedent):
-        # the list is incomplete for them, never wrong. Superset match, +0.5-0.9 s on prod.
-        query = query.filter(McpServerRegistry.risk_tier == risk_tier, ~_pool_sql())
+        # the list is incomplete for them, never wrong. Text match, +0.5-0.9 s on prod.
+        query = query.filter(McpServerRegistry.risk_tier == risk_tier, _outside_pool())
     listings = query.count()
     # r11-174 (2026-12-25): rank by TIER SEVERITY first. The list used to rank by
     # trust_score alone, a legacy column that says nothing about risk: on prod 607,526 of

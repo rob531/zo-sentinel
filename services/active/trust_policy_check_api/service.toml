@@ -1,0 +1,11 @@
+[service]
+name = "trust_policy_check_api"
+import_path = "services.active.trust_policy_check_api.router"
+prefix = "/api/policy"
+tag = "trust_policy_check_api"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Stateless customer trust-policy check (track trust_policy_check_route). Reads only the SERVED
+# tier (same derivation as /api/compare and /api/verdict/{id}); stores nothing, writes nothing.

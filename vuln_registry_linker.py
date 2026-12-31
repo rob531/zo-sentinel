@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpServerRegistry, VulnAdvisory, VulnLink
-from vuln_identity import advisory_identities, repo_key, server_identities
+from vuln_identity import advisory_identities, canonical, repo_key, server_identities
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["vuln"])
@@ -35,7 +35,7 @@ def _advisory_ids(adv: VulnAdvisory) -> Set[str]:
     # Prefer the identities persisted at ingest (includes repo refs from
     # OSV references); fall back to package identity for older rows.
     if adv.identities:
-        return set(adv.identities)
+        return {canonical(k) for k in adv.identities}
     refs = [adv.source_url] if adv.source_url else []
     return advisory_identities(adv.ecosystem, adv.package, None, refs)
 

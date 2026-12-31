@@ -312,3 +312,6 @@ Routes: PUT /servers/{id}/verdict (removed)
 ## 2026-12-31T21:10:00Z
 Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
 Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)
+## 2026-12-31T21:55:00Z
+Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
+Routes: none changed while the switch is off

@@ -559,7 +559,7 @@ def change_event_row(run_id: str, sid: str, old: Optional[str], new: str) -> tup
 
 _UPDATE_SQL = ("UPDATE mcp_server_registry AS r SET risk_tier = c.new_tier "
                "FROM (VALUES %s) AS c(server_id, old_tier, new_tier) "
-               "WHERE r.server_id = c.server_id AND r.risk_tier IS NOT DISTINCT FROM c.old_tier "
+               "WHERE r.server_id = c.server_id AND (r.risk_tier = c.old_tier OR (r.risk_tier IS NULL AND c.old_tier IS NULL)) "
                "RETURNING r.server_id, c.old_tier, c.new_tier")
 _EVENT_SQL = ("INSERT INTO score_change_events (server_id, axis_name, model_version, run_id, prev_label, "
               "prev_label_index, prev_p_top, prev_scored_at, new_label, new_label_index, new_p_top) "

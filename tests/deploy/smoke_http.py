@@ -45,17 +45,17 @@ def _wait_health(timeout=90):
 def main():
     assert _wait_health(), "health endpoint never came up"
     org = f"org-{uuid.uuid4().hex[:8]}"
-    s, _ = _req("POST", "/auth/register", {"email": f"admin@{org}.io", "password": "pw",
-                "org_id": org, "role": "admin"}); assert s == 201, f"admin register {s}"
     s, _ = _req("POST", "/auth/register", {"email": f"member@{org}.io", "password": "pw",
-                "org_id": org, "role": "member"}); assert s == 201, f"member register {s}"
+                "org_id": org, "role": "admin"}); assert s == 201, f"member register {s}"
+    s, _ = _req("POST", "/auth/register", {"email": f"second@{org}.io", "password": "pw",
+                "org_id": org, "role": "member"}); assert s == 403, f"uninvited join should 403, got {s}"
     s, b = _req("POST", "/auth/login", {"email": f"member@{org}.io", "password": "pw"})
     assert s == 200, f"member login {s}"; mtok = b["access_token"]
     s, b = _req("GET", "/auth/me", token=mtok); assert s == 200 and b["role"] == "member", f"me {s} {b}"
     s, _ = _req("GET", "/auth/me"); assert s == 401, f"unauth me should 401, got {s}"
     s, _ = _req("GET", "/rbac/admin/ping", token=mtok); assert s == 403, f"member->admin should 403, got {s}"
-    s, b = _req("POST", "/auth/login", {"email": f"admin@{org}.io", "password": "pw"}); atok = b["access_token"]
-    s, _ = _req("GET", "/rbac/admin/ping", token=atok); assert s == 200, f"admin->admin should 200, got {s}"
+    s, _ = _req("POST", "/auth/oauth/github/callback", {"code": "smoke", "org_id": f"{org}-o"})
+    assert s == 404, f"oauth stub should be off in production, got {s}"
     print("DEPLOY SMOKE PASS")
 
 

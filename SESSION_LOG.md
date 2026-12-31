@@ -334,3 +334,7 @@ Routes: /api/servers/{id}/vulns
 ## 2026-12-31T23:59:00Z
 Advisory links, the rating judge's tightenings (same switch, still unset): a package a listing declares is its own only when the listing is named as that package and the advisory's repository is the listing's; a repository root given by several differently named listings links none of them; one relink stamps every link it writes with one instant (returned as run_at), so a run can be undone by that instant.
 Routes: POST /api/vuln/relink (response gains run_at)
+
+## 2027-01-01T00:20:00Z
+Advisory links (switch still unset): a repository counts as holding several servers when the register lists two or more different folders inside it as servers, not when its listings carry different names. The dry run on the live register showed that names split one server into many (directories rename listings) and dropped right links on about 90 repositories.
+Routes: none

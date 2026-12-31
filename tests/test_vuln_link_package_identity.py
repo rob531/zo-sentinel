@@ -255,15 +255,19 @@ def test_a_sibling_package_link_does_not_keep_a_rating(monkeypatch):
     assert not RV.known_record(db, "sib") and not RV.confirmed_fault(db, "sib")
 
 
-def test_a_repository_root_shared_by_differently_named_listings_links_none_of_them(monkeypatch):
+def test_a_repository_holding_several_servers_links_none_of_them(monkeypatch):
     import vuln_identity as V
     key = "repo:github.com/modelcontextprotocol/servers"
     root = "https://github.com/modelcontextprotocol/servers"
     shared = V.shared_roots([(key, "Fetch MCP Server", root), (key, "Git MCP Server", root),
-                             ("repo:github.com/n8n-io/n8n", "n8n", "https://github.com/n8n-io/n8n"),
-                             ("repo:github.com/n8n-io/n8n", "n8n-io/N8N", "https://github.com/n8n-io/n8n/"),
+                             (key, "fetch", root + "/tree/main/src/fetch"), (key, "git", root + "/tree/main/src/git/"),
+                             # one server under several directory names is not shared
+                             ("repo:github.com/sooperset/mcp-atlassian", "MCP Atlassian", "https://github.com/sooperset/mcp-atlassian"),
+                             ("repo:github.com/sooperset/mcp-atlassian", "Atlassian Cloud", "https://github.com/sooperset/mcp-atlassian"),
+                             # one folder listed (twice) is not several servers
                              ("repo:github.com/a/b", "one", "https://github.com/a/b"),
-                             ("repo:github.com/a/b", "two", "https://github.com/a/b/tree/main/src/two")])
+                             ("repo:github.com/a/b", "two", "https://github.com/a/b/tree/main/src/two"),
+                             ("repo:github.com/a/b", "two again", "https://github.com/a/b/tree/main/src/Two/")])
     assert shared == {key}
     keys = {key, "pkg:pypi/mcp-server-git"}
     monkeypatch.setenv(V.SWITCH, "1")

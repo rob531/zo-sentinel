@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import identity_links  # noqa: E402
-from identity_rules import RULES_VERSION, SCORED_TIERS, assign, base_key, parse_listing  # noqa: E402
+from identity_rules import CLAIM, RULES_VERSION, SCORED_TIERS, assign, base_key, parse_listing  # noqa: E402
 
 DEFAULT_FLAG = os.environ.get("IDENTITY_GUARD_FLAG",
                               r"D:\zo\runs\identity\IDENTITY_GUARD_FIRE.json"
@@ -116,11 +116,12 @@ def load_incremental(con):
     # recompute the group they leave and the group they join.
     ids = sorted(links)
     for i in range(0, len(ids), 5000):
-        cur.execute(_ROW_SQL.replace("r.risk_tier", "r.risk_tier, si.base_key") + "JOIN server_identity si "
+        cur.execute(_ROW_SQL.replace("r.risk_tier", "r.risk_tier, si.base_key, si.identity_key") + "JOIN server_identity si "
                     "ON si.server_id = r.server_id WHERE r.server_id = ANY(%s)", (ids[i:i + 5000],))
-        for *row, stored in cur.fetchall():
+        for *row, stored, ikey in cur.fetchall():
             item = _listings([row], links)[0]
-            if base_key(item)[:700] != stored:
+            # an unproven package sits in the group it names: proving it changes its identity, not its base key
+            if base_key(item)[:700] != stored or (CLAIM in ikey) != item.unproven:
                 new.append(item)
                 keys |= {stored, base_key(item)}
     # Hash plan for this one query. The planner has no stats on upper(coalesce(risk_tier,'')), so

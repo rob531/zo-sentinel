@@ -15,11 +15,18 @@ from sqlalchemy.pool import StaticPool
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "canonical"))
 
+import identity_links  # noqa: E402
 import identity_rules as R  # noqa: E402
 
 
 def L(sid, src, name, url=None, meta=None, tier=None):
     return R.parse_listing(sid, src, url, name, json.dumps(meta) if meta else None, tier)
+
+
+def proven(ls, *ids):
+    """The same listings after identity_judge proved the repository these packages name (identity_links)."""
+    links = {l.server_id: l.claimed_repo for l in ls if l.server_id in ids and l.claimed_repo}
+    return [identity_links.apply(l, links) for l in ls]
 
 
 def by_id(asg):
@@ -40,7 +47,8 @@ def test_cross_directory_listings_of_one_server_merge():
         L("py", "pypi", "supabase-mcp-server", "https://pypi.org/project/supabase-mcp-server/",
           meta={"repository_url": "https://github.com/supabase-community/supabase-mcp"}, tier="MEDIUM"),
     ]
-    a = by_id(R.assign(ls))
+    assert by_id(R.assign(ls))["np"].canonical_server_id == "np"    # '@supabase' only starts like the owner
+    a = by_id(R.assign(proven(ls, "np")))
     assert len({x.identity_key for x in a.values()}) == 1
     assert {x.canonical_server_id for x in a.values()} == {"gh"}   # scored + highest-priority source
     assert a["gl"].identity_class == "merged"
@@ -391,7 +399,7 @@ def test_v24_owner_scoped_and_shared_word_packages_stay_with_their_repo():
         ls = [L("g", "github", repo.split("github.com/")[1], repo, tier="LOW"),
               L("p", "npm", pkg, meta={"name": pkg, "repository": repo}),
               L("gl", "glama", "Some Display Name", repo)]
-        assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}, pkg
+        assert {x.canonical_server_id for x in R.assign(proven(ls, "p"))} == {"g"}, pkg
 
 
 def test_v24_sitemap_fails_open_and_also_listed_honours_switch(db, monkeypatch):
@@ -436,7 +444,7 @@ def test_v25_library_word_siblings_stand_apart_server_words_still_merge():
     repo = "https://github.com/railwayapp/railway-mcp-server"
     ls = [L("g", "github", "railwayapp/railway-mcp-server", repo, tier="LOW"),
           L("p", "npm", "@railway/mcp-server", meta={"name": "@railway/mcp-server", "repository": repo})]
-    assert {x.canonical_server_id for x in R.assign(ls)} == {"g"}
+    assert {x.canonical_server_id for x in R.assign(proven(ls, "p"))} == {"g"}
 
 
 def _canon(ls):
@@ -485,8 +493,9 @@ def test_v26_ingestion_holes_closed():
     # short or fork-suffixed scope prefixes do not count as the owner
     assert not R._scope_matches_owner("ab", "abcorp")
     assert not R._scope_matches_owner("acme", "acmefork")
-    assert R._scope_matches_owner("supabase", "supabasecommunity")
-    assert R._scope_matches_owner("railway", "railwayapp")
+    # near, so worth proving; not the same name, so not a join on its own
+    for a, b in (("supabase", "supabasecommunity"), ("railway", "railwayapp")):
+        assert R._scope_near_owner(a, b) and not R._scope_matches_owner(a, b)
     # non-ASCII names do not collapse to "" (which matched every root)
     assert R.name_sig("天气助手") and R.name_sig("天气助手") != R.name_sig("翻译助手")
     assert R.RULES_VERSION.startswith("identity-v2.")

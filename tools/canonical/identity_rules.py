@@ -23,7 +23,13 @@ group only when the evidence says it is the SAME server:
                 directory lists 2+ different names there (the #1471 codespar
                 case); otherwise a differing display name is the same server.
   forks         a scoped npm package joins a repo only if its scope is the
-                repo owner's; a fork still naming the original repo stands alone.
+                repo owner's (the same name, not one that only starts like it), or the
+                repo side names the package; a fork still naming the original repo
+                stands alone.
+  unproven      a package that may well be the repo's, but whose claim nobody on the repo's
+                side backs, gets an identity of its own inside the repo's base group
+                (<repo>#claim:<package>). It still counts when deciding whether the repo
+                holds several servers, so setting it apart never pulls other rows together.
   endpoints     only real MCP endpoints (query kept), never homepages or
                 directory listing pages.
 
@@ -39,7 +45,12 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-RULES_VERSION = "identity-v2.7"
+RULES_VERSION = "identity-v2.8"
+
+# Owner rules in force, each separately decided. parse_listing(owner_rules=...) runs the grouping without
+# one of them, which is how tools/evidence/identity_owner_dry_run.py compares before and after.
+#   scope_equal    an npm scope is the repository owner's only when the names are equal
+OWNER_RULES = frozenset({"scope_equal"})
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 
@@ -72,6 +83,9 @@ _PLATFORM = re.compile(r"[-_.](?:linux|darwin|win32|windows|macos|freebsd|androi
                        r"(?:[-_.](?:gnu|musl|msvc|gnueabihf))?(?:[-_.]baseline)?$")
 
 PACKAGE_SOURCES = {"npm": "npm", "npm_official": "npm", "pypi": "pypi"}
+# The official MCP Registry: it grants the namespace io.github.<owner>/ only to that GitHub owner.
+REGISTRY_SOURCES = {"mcp_registry", "official", "mcp-registry", "registry"}
+_REGISTRY_OWNER = re.compile(r"io\.github\.([^/]+)/", re.I)
 
 _FORGE = re.compile(r"^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/#?\s]+)/([^/#?\s]+)(.*)$")
 _TREE = re.compile(r"^/(?:tree|blob|src)/[^/]+/(.+)$")
@@ -233,7 +247,8 @@ class Listing:
     package: Optional[str]       # 'npm/<name>' | 'pypi/<name>'
     mirror: bool
     endpoint: Optional[str]
-    claimed_repo: Optional[str] = None   # repo a foreign-scope package points at (detached)
+    claimed_repo: Optional[str] = None   # repo a package points at without proof (detached)
+    unproven: bool = False               # ... and proof is worth looking for (identity_judge)
 
     @property
     def scored(self) -> bool:
@@ -268,8 +283,14 @@ _FORK_MARK = re.compile(r"(fork|forked|clone|mirror|copy)")
 
 
 def _scope_matches_owner(a: str, b: str) -> bool:
-    """npm scope vs repo owner, alphanumerics only. Equal, or one a prefix of the other
-    when the shorter is >= 3 chars and the extra part is not a fork marker."""
+    """npm scope vs repo owner, alphanumerics only: the same name. Anyone may register a scope, so a
+    shared beginning says nothing about who holds it."""
+    return bool(a) and a == b
+
+
+def _scope_near_owner(a: str, b: str) -> bool:
+    """Equal, or one a prefix of the other when the shorter is >= 3 chars and the extra part is not a
+    fork marker. Never enough to join on its own: it only says which pairs are worth proving."""
     if not a or not b:
         return False
     if a == b:
@@ -279,7 +300,14 @@ def _scope_matches_owner(a: str, b: str) -> bool:
             and not _FORK_MARK.search(long_[len(short):]))
 
 
-def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=None) -> Listing:
+def registry_owner_is(source: str, name: str, repo: str) -> bool:
+    """Is this an official registry entry in the repository owner's own namespace?"""
+    m = _REGISTRY_OWNER.match(name or "") if source in REGISTRY_SOURCES else None
+    return bool(m) and repo.startswith("github.com/" + m[1].lower() + "/")
+
+
+def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=None,
+                  owner_rules=OWNER_RULES) -> Listing:
     source = (registry_source or "").strip().lower()
     meta = _meta(metadata)
     repo_field = meta.get("repository") or meta.get("repository_url") or meta.get("repo_url") \
@@ -294,19 +322,23 @@ def parse_listing(server_id, registry_source, url, name, metadata, risk_tier=Non
         if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
             repo = norm_repo("https://github.com/" + slug)
     package = _package_of(source, name or "", meta)
-    claimed = None
+    claimed, unproven = None, False
     if repo and package and package.startswith("npm/@"):
         # A scoped package joins a repo only when its scope is the repo owner's
         # (forks keep the original's repository field: identity-v1 merged them).
         scope = package[len("npm/@"):].split("/", 1)[0]
         owner = repo.split("/")[1] if repo.count("/") >= 2 else ""
         a, b = re.sub(r"[^a-z0-9]", "", scope), re.sub(r"[^a-z0-9]", "", owner)
-        if not _scope_matches_owner(a, b):
-            claimed, repo = repo, None
+        same = _scope_matches_owner(a, b)
+        if not same and _scope_near_owner(a, b):
+            same = "scope_equal" not in owner_rules or registry_owner_is(source, name, repo)
+        if not same:
+            claimed, repo, unproven = repo, None, _scope_near_owner(a, b)
     mirror = is_mirror(package.split("/", 1)[1] if package else None) or is_mirror(name)
     return Listing(server_id=str(server_id), source=source, name=name or "", url=url,
                    risk_tier=risk_tier, repo=repo, package=package, mirror=mirror,
-                   endpoint=None if repo else norm_endpoint(url), claimed_repo=claimed)
+                   endpoint=None if repo else norm_endpoint(url), claimed_repo=claimed,
+                   unproven=unproven and not mirror)
 
 
 def base_key(l: Listing) -> str:
@@ -315,6 +347,8 @@ def base_key(l: Listing) -> str:
         return ("pkg:" + l.package) if l.package else "self:" + l.server_id
     if l.repo:
         return l.repo
+    if l.unproven:
+        return l.claimed_repo       # decided with the repo's group, never joined to it (_split_group)
     if l.package:
         return "pkg:" + l.package
     if l.endpoint:
@@ -323,6 +357,9 @@ def base_key(l: Listing) -> str:
 
 
 # --------------------------------------------------------------------------- grouping
+CLAIM = "#claim:"                # identity key of an unproven package: <repo>#claim:<package>
+
+
 @dataclass(frozen=True)
 class Assignment:
     server_id: str
@@ -349,6 +386,13 @@ def _split_group(bkey: str, members: list) -> dict:
         cls[bkey] = "mirror" if any(m.mirror for m in members) else None
         return {"groups": out, "cls": cls}
     own = _owner_tokens(bkey)
+    claims = [m for m in members if m.unproven]
+    for m in claims:
+        out.setdefault(CLAIM.join((bkey, m.package)), []).append(m)
+        cls[CLAIM.join((bkey, m.package))] = None
+    placed = [m for m in members if not m.unproven]     # members (claims included) stay the evidence below
+    if not placed:
+        return {"groups": out, "cls": cls}
 
     rsig0 = _repo_sig(bkey)
 
@@ -377,7 +421,7 @@ def _split_group(bkey: str, members: list) -> dict:
     # A lone package whose name is not the repo's (a collection repo publishing one
     # child) is treated like a multi-package repo: it does not absorb the repo rows.
     if len(psigs) >= 2 or (len(psigs) == 1 and _lone_child(bkey, members, psigs[0], roots, own)):
-        for m in members:
+        for m in placed:
             sig = psig(m) if m.package else nsig(m)
             # Repo-level rows stay on the bare repo key unless a package's signature
             # equals theirs exactly; never pulled into some other child package.
@@ -406,10 +450,10 @@ def _split_group(bkey: str, members: list) -> dict:
             if not _same(sig, roots):
                 names_by_source.setdefault(m.source, set()).add(sig)
     if not any(len(v) >= 2 for v in names_by_source.values()):
-        out[bkey] = list(members)
+        out[bkey] = placed
         cls[bkey] = None
         return {"groups": out, "cls": cls}
-    for m in members:
+    for m in placed:
         sig = nsig(m)
         if m.package or _same(sig, roots):
             out.setdefault(bkey, []).append(m)
@@ -499,7 +543,7 @@ def assign(listings: Iterable[Listing], current_canonical: Optional[dict] = None
             named.setdefault(l.repo, set()).add(l.package.split("/", 1)[1])
     if named:
         from dataclasses import replace
-        listings = [replace(l, repo=l.claimed_repo, endpoint=None)
+        listings = [replace(l, repo=l.claimed_repo, endpoint=None, unproven=False)
                     if (l.claimed_repo and not l.mirror and l.package
                         and l.package.split("/", 1)[1] in named.get(l.claimed_repo, ()))
                     else l for l in listings]

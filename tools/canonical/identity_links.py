@@ -14,7 +14,7 @@ import os
 import re
 from dataclasses import replace
 
-from identity_rules import _scope_matches_owner
+from identity_rules import _scope_near_owner
 
 LINKS_FILE = os.environ.get("IDENTITY_LINKS", r"D:\zo\runs\identity\identity_links.jsonl" if os.name == "nt"
                             else "/tmp/identity_links.jsonl")
@@ -36,13 +36,14 @@ def load(path=None) -> dict:
 
 
 def apply(listing, links):
-    """The listing with its proven repository. What a listing says itself always comes first."""
+    """The listing with its proven repository. What a listing says itself always comes first: a link to
+    another repository than the one it names is not used."""
     repo = links.get(listing.server_id)
-    if not repo or listing.repo or listing.mirror or listing.claimed_repo:
+    if not repo or listing.repo or listing.mirror or listing.claimed_repo not in (None, repo):
         return listing
     pkg = listing.package or ""
     if pkg.startswith("npm/@"):          # the rules keep a scoped package apart from another owner's repository
         scope, owner = (re.sub(r"[^a-z0-9]", "", x) for x in (pkg[5:].split("/", 1)[0], repo.split("/")[1]))
-        if not _scope_matches_owner(scope, owner):
+        if not _scope_near_owner(scope, owner):
             return listing
-    return replace(listing, repo=repo, endpoint=None)
+    return replace(listing, repo=repo, claimed_repo=None, endpoint=None, unproven=False)

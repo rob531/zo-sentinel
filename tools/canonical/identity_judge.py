@@ -56,7 +56,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(os.path.dirname(HERE)), "harvest")]
 import identity_links  # noqa: E402
 import identity_switch  # noqa: E402
-from identity_rules import (PACKAGE_SOURCES, SCORED_TIERS, _scope_matches_owner, assign,  # noqa: E402
+from identity_rules import (PACKAGE_SOURCES, SCORED_TIERS, _scope_near_owner, assign,  # noqa: E402
                             norm_repo, parse_listing)
 from identity_sync import pg_conn  # noqa: E402
 from official_registry_import import norm_remote  # noqa: E402
@@ -202,7 +202,7 @@ def scope_ok(row, key):
     pkg = listing_of(row).package or ""
     if not pkg.startswith("npm/@"):
         return True
-    return _scope_matches_owner(squash(pkg[5:].split("/", 1)[0]), squash(key.split("/")[1]))
+    return _scope_near_owner(squash(pkg[5:].split("/", 1)[0]), squash(key.split("/")[1]))
 
 
 def gather(rows, reg, read=read_repos, declared=lambda p: declared_repo(p, homepage=False), size=20, workers=4, floor=1000):
@@ -344,7 +344,8 @@ def admit(picks, rows, groups, current):
     for i, k, by in picks:
         by_key[k].append((i, by))
     for k, xs in sorted(by_key.items()):
-        group = list(groups.get(k, ()))
+        mine_too = {i for i, _ in xs}        # an unproven package is already in the group it names
+        group = [m for m in groups.get(k, ()) if m.server_id not in mine_too]
         base = {a.server_id: a for a in assign(group, current)}
         tier = {m.server_id: (m.risk_tier or "").strip().upper() for m in group}
         for i, by in sorted(xs, key=lambda x: (x[1] == "model", x[0])):      # fixed proof first
@@ -401,13 +402,16 @@ def load_register(con, skip, only=None):
     cur.execute("SET statement_timeout = '600s'")
     cur.execute("SELECT r.server_id, r.registry_source, r.url, r.name, r.metadata, r.risk_tier, left(r.description, 300) "
                 "FROM server_identity si JOIN mcp_server_registry r USING (server_id) "
-                "WHERE (si.base_key LIKE 'pkg:%%' OR si.base_key LIKE 'url:%%' OR si.base_key LIKE 'self:%%')"
+                "WHERE (si.base_key LIKE 'pkg:%%' OR si.base_key LIKE 'url:%%' OR si.base_key LIKE 'self:%%' "
+                "OR si.identity_key LIKE '%%#claim:%%')"
                 + (" AND si.server_id = ANY(%s)" if only else ""), (only,) if only else ())
     rows = {}
     for x in cur.fetchall():
         r = as_row(*x)
         item = listing_of(r)
-        if r["source"] not in SKIP_SOURCES and x[0] not in skip and not (item.repo or item.claimed_repo or item.mirror):
+        # A package that names a repository without proof is looked at too: the repository's manifest settles it.
+        claim = item.claimed_repo and not (item.unproven and r["source"] in PACKAGE_SOURCES)
+        if r["source"] not in SKIP_SOURCES and x[0] not in skip and not (item.repo or claim or item.mirror):
             rows[x[0]] = r
     cur.execute("SELECT DISTINCT split_part(base_key, '//', 1) FROM server_identity WHERE base_key LIKE 'github.com/%'")
     return rows, Register([k for (k,) in cur.fetchall()])
@@ -421,7 +425,7 @@ def load_groups(con, keys):
     groups, current = defaultdict(list), {}
     for *x, bkey, ikey, canon in cur.fetchall():
         item = identity_links.apply(parse_listing(*x), links)
-        if item.repo is None and item.claimed_repo == bkey:       # rejoined by a directory row; keep it where it is
+        if item.repo is None and item.claimed_repo == bkey and not item.unproven:       # rejoined by a directory row; keep it where it is
             item = identity_links.replace(item, repo=bkey, claimed_repo=None, endpoint=None)
         groups[bkey].append(item)
         current[ikey] = canon

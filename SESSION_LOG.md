@@ -342,3 +342,7 @@ Routes: none
 ## 2027-01-01T00:50:00Z
 tools/evidence/vuln_link_apply.py: one fetch-and-relink run of advisory links that can be undone (copies vuln_advisories first, ingests OSV zips already on disk with the switch set in-process, relinks under one run instant, --undo-links deletes exactly that run's links). Off switch tools/evidence/vuln_link_apply.txt. Also: a repository link is the listing's own when the listing is named as the package or the names differ only in - _ . spelling.
 Routes: none
+
+## 2026-12-31T23:59:00Z
+Shared-ground lookup: a second listing of a server now answers with its main listing's rating, as its page does (it returned the duplicate's own stored value). New field rating_from names the listing the rating comes from.
+Routes: POST /api/shared-ground

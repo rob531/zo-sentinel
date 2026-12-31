@@ -451,6 +451,22 @@ def get_shared_dependency(
         )
     }
 
+    # A second listing of a server shows its main listing's rating on its page, so it does here
+    # too: the stored rating of a duplicate is its own, and may differ (or read UNRATED while the
+    # main listing carries a warning). rating_view.pool_safe_canonical is the id the page answers for.
+    answering_id: Dict[str, str] = {
+        server_id: rating_view.pool_safe_canonical(session, server_id) for server_id in resolved_ids
+    }
+    other_ids = sorted({a for s, a in answering_id.items() if a and a != s})
+    answering_rows: Dict[str, Any] = {}
+    if other_ids:
+        answering_rows = {
+            r.server_id: r
+            for r in session.execute(
+                select(McpServerRegistry).where(McpServerRegistry.server_id.in_(other_ids))
+            ).scalars()
+        }
+
     # ---- per server view --------------------------------------------------
     server_views: List[Dict[str, Any]] = []
     for token, row in registry_by_token.items():
@@ -474,6 +490,7 @@ def get_shared_dependency(
         handshake = latest_handshake.get(server_id)
         tool_count_known = bool(handshake and handshake.tool_count is not None)
         withheld = server_id in withheld_ids
+        rated = answering_rows.get(answering_id.get(server_id) or "", row)
         server_views.append(
             {
                 "posted_as": token,
@@ -481,11 +498,13 @@ def get_shared_dependency(
                 "name": row.name,
                 "url": row.url,
                 "tier_withheld": withheld,
-                "risk_tier": None if withheld else row.risk_tier or "unknown",
-                "verdict": None if withheld else row.verdict,
-                "verdict_reasoning": None if withheld else row.verdict_reasoning,
-                "trust_score": None if withheld else _float_or_none(row.trust_score),
-                "confidence": None if withheld else _float_or_none(row.confidence),
+                # The listing whose rating this is, when it is not the posted one.
+                "rating_from": rated.server_id if rated is not row else None,
+                "risk_tier": None if withheld else rated.risk_tier or "unknown",
+                "verdict": None if withheld else rated.verdict,
+                "verdict_reasoning": None if withheld else rated.verdict_reasoning,
+                "trust_score": None if withheld else _float_or_none(rated.trust_score),
+                "confidence": None if withheld else _float_or_none(rated.confidence),
                 "hosts": hosts,
                 "addresses": addresses_for_server,
                 "sign_in_providers": providers_for_server,

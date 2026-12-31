@@ -197,3 +197,15 @@ def test_an_asked_id_in_a_package_export_that_names_no_register_package_is_still
               | {r["id"] for r in rep["asked_ids_in_a_package_export_naming_no_register_package"]}
               | {r["id"] for r in rep["asked_ids_naming_no_register_package"]})
     assert set(rep["asked_ids"]) <= placed
+
+
+def test_a_package_the_register_has_just_learned_gets_its_old_records_reported_once(net):
+    quiet = A.run(crosswalk(), "2099-12-20", listed=set())
+    assert not any(h["id"] == "GHSA-2222-3333-4444" for h in quiet["hits"])
+    rep = A.run(crosswalk(), "2099-12-20", listed=set(), first_seen={"npm": {"@proto/sdk", "not-in-register"}, "pypi": set()})
+    old = [h for h in rep["hits"] if h["id"] == "GHSA-2222-3333-4444"]
+    assert len(old) == 1 and old[0]["found_by"] == "package_first_seen" and old[0]["package"] == "npm:@proto/sdk"
+    assert "npm:@proto/sdk=GHSA-2222-3333-4444+GHSA-f897-62hf-6gxq" in rep["proposed_lines"] or \
+           "npm:@proto/sdk=GHSA-f897-62hf-6gxq+GHSA-2222-3333-4444" in rep["proposed_lines"]
+    # recent records keep their own label
+    assert by(rep, "npm:bad-mcp")[0]["found_by"] == "changed_recently"

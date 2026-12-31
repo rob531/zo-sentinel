@@ -115,15 +115,20 @@ def _hit(doc: Mapping, eco: str, package: str, servers: list, listed: set, how: 
             "summary": (doc.get("summary") or "")[:200] if isinstance(doc.get("summary"), str) else ""}
 
 
-def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Iterable[str] = ()) -> tuple:
+def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Iterable[str] = (),
+                first_seen: Iterable[str] = ()) -> tuple:
     """(records naming a register package and changed on or after `since`, {wanted id seen: the
     packages of this ecosystem its record names}).
 
     One pass over an OSV all.zip, members read one at a time and never unpacked. A record is parsed
-    only when its `modified` day is recent or it carries a wanted id. A member that cannot be read
-    stops the scan: an incomplete read must not pass for "nothing new"."""
+    only when its `modified` day is recent, it carries a wanted id, or it spells a package in
+    `first_seen`: a package the register has only just learned the name of has every record
+    reported once, old ones too. A member that cannot be read stops the scan: an incomplete read
+    must not pass for "nothing new"."""
     want = {i.upper() for i in want_ids}
     names = set(packages)
+    fresh = {n for n in first_seen if n in names}
+    fresh_bytes = [n.encode("utf-8") for n in sorted(fresh)]
     hits, seen_ids = [], {}
     with zipfile.ZipFile(source) as archive:
         for info in archive.infolist():
@@ -135,7 +140,11 @@ def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Itera
             m = _MODIFIED.search(raw)
             recent = bool(m) and m.group(1).decode("ascii") >= since
             wanted = bool(want) and any(i.encode("ascii") in raw.upper() for i in want)
-            if not (recent or wanted):
+            maybe_fresh = False
+            if fresh_bytes:      # a cheap screen; the exact match is made on the parsed record below
+                text = raw.lower().replace(b"_", b"-").replace(b".", b"-") if eco == "pypi" else raw
+                maybe_fresh = any(n in text for n in fresh_bytes)
+            if not (recent or wanted or maybe_fresh):
                 continue
             doc = json.loads(raw)
             if not isinstance(doc, dict) or not isinstance(doc.get("id"), str):
@@ -144,10 +153,13 @@ def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Itera
             for i in mine:
                 seen_ids.setdefault(i, set()).update(R._names(doc, eco))
             day = R._day(doc.get("modified")) or ""
-            if not (day >= since or mine):
-                continue
             for name in sorted(R._names(doc, eco) & names):
-                hits.append((doc, name, "asked_by_id" if mine and day < since else "changed_recently"))
+                if day >= since:
+                    hits.append((doc, name, "changed_recently"))
+                elif mine:
+                    hits.append((doc, name, "asked_by_id"))
+                elif name in fresh:
+                    hits.append((doc, name, "package_first_seen"))
     return hits, seen_ids
 
 
@@ -185,7 +197,7 @@ def listed_keys(*files: Optional[Path]) -> set:
 
 
 def run(crosswalk: Mapping, since: str, extra_ids: Iterable[str] = (), *, listed: Optional[set] = None,
-        made_at: Optional[str] = None) -> dict:
+        made_at: Optional[str] = None, first_seen: Optional[Mapping] = None) -> dict:
     listed = listed_keys(R.PACKAGES) if listed is None else listed
     extra = [i for i in dict.fromkeys(extra_ids)]
     hits, failed, seen = [], {}, {}
@@ -196,7 +208,7 @@ def run(crosswalk: Mapping, since: str, extra_ids: Iterable[str] = (), *, listed
         try:
             path = folder / "all.zip"
             R.download(R.OSV_ALL.format(eco=VS.ECOSYSTEMS[eco]), path)
-            found, seen_ids = scan_export(path, eco, crosswalk[eco], since, extra)
+            found, seen_ids = scan_export(path, eco, crosswalk[eco], since, extra, (first_seen or {}).get(eco, ()))
             for i, named in seen_ids.items():
                 seen.setdefault(i, set()).update(f"{eco}:{n}" for n in named)
             for doc, name, how in found:
@@ -298,6 +310,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, required=True, help="folder for the three output files (outside the checkout)")
     ap.add_argument("--since-days", type=int, default=8)
     ap.add_argument("--ids", type=Path, help="a text file; every advisory id found in it is looked up by id too")
+    ap.add_argument("--first-seen", type=Path,
+                    help="crosswalk rows for packages learned since the last run: every record naming one is reported, old ones too")
     args = ap.parse_args(argv)
     if not switched_on():
         print("advisory reader is switched off (tools/evidence/advisory_reader.txt): nothing read, nothing written")
@@ -312,7 +326,9 @@ def main(argv=None) -> int:
         return 2
     since = (_dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=args.since_days)).isoformat()
     extra = ids_in(args.ids.read_text(encoding="utf-8", errors="replace")) if args.ids else []
-    report = run(read_crosswalk(args.crosswalk), since, extra)
+    learned = read_crosswalk(args.first_seen) if args.first_seen and args.first_seen.exists() else None
+    report = run(read_crosswalk(args.crosswalk), since, extra,
+                 first_seen={eco: set(learned[eco]) for eco in _ECOS} if learned else None)
     write_out(report, out)
     print(f"hits: {len(report['hits'])}  proposed lines: {len(report['proposed_lines'])}  "
           f"not in the export: {len(report['asked_ids_not_in_the_export'])}  complete: {report['complete']}")

@@ -109,6 +109,7 @@ def _latest_handshake(db: Session, server_id: str) -> Optional[Dict]:
     if row is None:
         return None
     return {
+        "read_date": row.read_date,
         "init_status": row.init_status,
         "tools_status": row.tools_status,
         "tool_count": row.tool_count,
@@ -120,6 +121,14 @@ def _latest_handshake(db: Session, server_id: str) -> Optional[Dict]:
             else str(row.observed_at)
         ),
     }
+
+
+def _tool_list_unread(handshake: Dict) -> bool:
+    """True when the handshake recorded an answer other than 200 for the tool list."""
+    answer = handshake["tools_status"]
+    if answer is None:
+        answer = handshake["init_status"]
+    return answer is not None and answer != 200
 
 
 def get_approval_change_ledger(
@@ -140,7 +149,9 @@ def get_approval_change_ledger(
         Optional YYYY‑MM‑DD string.  If supplied the diff is computed
         between the snapshot taken on that date (if it exists) and the
         most recent later snapshot.  If omitted the diff is between the
-        two most recent snapshots.
+        two most recent snapshots.  A newer handshake that recorded zero
+        tools counts as the most recent (empty) snapshot; it leaves no
+        snapshot rows of its own.
 
     Returns
     -------
@@ -151,6 +162,8 @@ def get_approval_change_ledger(
             "removed": [...],
             "changed": [...],
             "receipt": {...} | None,
+            "compared": {"earlier": date, "later": date | None},
+            "not_comparable": [...] (optional, reasons),
             "truncated": bool (optional, present only when any list was cut)
         }``
 
@@ -184,6 +197,21 @@ def get_approval_change_ledger(
     sorted_dates = sorted(snapshots_by_date.keys())
 
     # ------------------------------------------------------------------
+    # Fetch the latest handshake receipt (may be None). When it is newer than
+    # every snapshot it is the latest word on the tool list.
+    # ------------------------------------------------------------------
+    receipt = _latest_handshake(db, server_id)
+    not_comparable: List[str] = []
+    if receipt is not None and receipt["read_date"] > sorted_dates[-1]:
+        if receipt["tools_status"] == 200 and receipt["tool_count"] == 0:
+            snapshots_by_date[receipt["read_date"]] = {}
+            sorted_dates.append(receipt["read_date"])
+        elif _tool_list_unread(receipt):
+            not_comparable.append(
+                f"current tool list: it could not be read on {receipt['read_date']}"
+            )
+
+    # ------------------------------------------------------------------
     # Determine the two dates to compare.
     # ------------------------------------------------------------------
     if since:
@@ -191,15 +219,30 @@ def get_approval_change_ledger(
             # ``since`` date not present – treat as unknown.
             return {"status": "UNKNOWN"}
         earlier_date = since
-        # Find the next later date, if any.
-        later_candidates = [d for d in sorted_dates if d > since]
-        later_date = later_candidates[0] if later_candidates else since
+        # The most recent later date, if any.
+        later_date = sorted_dates[-1] if sorted_dates[-1] > since else None
     else:
         # No explicit ``since`` – compare the two most recent dates.
         if len(sorted_dates) >= 2:
             earlier_date, later_date = sorted_dates[-2], sorted_dates[-1]
         else:
-            earlier_date = later_date = sorted_dates[-1]
+            earlier_date, later_date = sorted_dates[-1], None
+
+    if later_date is None:
+        # Nothing to compare with: neither a change nor its absence is established.
+        not_comparable.append(
+            "only one reading" if len(sorted_dates) == 1
+            else "no reading later than the since date"
+        )
+        return {
+            "status": "UNKNOWN",
+            "added": [],
+            "removed": [],
+            "changed": [],
+            "receipt": receipt,
+            "compared": {"earlier": earlier_date, "later": None},
+            "not_comparable": not_comparable,
+        }
 
     earlier_snapshot = snapshots_by_date[earlier_date]
     later_snapshot = snapshots_by_date[later_date]
@@ -212,7 +255,6 @@ def get_approval_change_ledger(
     # Session repair 2026-12-30: the detailed ('mcpsec_') readings stop at 300 tools.
     # A capped baseline cannot prove an addition and a capped later reading cannot
     # prove a removal, so those sides are reported as not comparable, not as changes.
-    not_comparable: List[str] = []
     if _capped(earlier_snapshot):
         added = []
         not_comparable.append("additions: the earlier reading stops at 300 tools")
@@ -238,11 +280,6 @@ def get_approval_change_ledger(
         status = "UNKNOWN"
     else:
         status = "UNCHANGED"
-
-    # ------------------------------------------------------------------
-    # Fetch the latest handshake receipt (may be None).
-    # ------------------------------------------------------------------
-    receipt = _latest_handshake(db, server_id)
 
     # ------------------------------------------------------------------
     # Assemble response.

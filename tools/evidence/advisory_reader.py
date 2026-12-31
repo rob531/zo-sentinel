@@ -116,14 +116,15 @@ def _hit(doc: Mapping, eco: str, package: str, servers: list, listed: set, how: 
 
 
 def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Iterable[str] = ()) -> tuple:
-    """(records naming a register package and changed on or after `since`, ids from want_ids seen).
+    """(records naming a register package and changed on or after `since`, {wanted id seen: the
+    packages of this ecosystem its record names}).
 
     One pass over an OSV all.zip, members read one at a time and never unpacked. A record is parsed
     only when its `modified` day is recent or it carries a wanted id. A member that cannot be read
     stops the scan: an incomplete read must not pass for "nothing new"."""
     want = {i.upper() for i in want_ids}
     names = set(packages)
-    hits, seen_ids = [], set()
+    hits, seen_ids = [], {}
     with zipfile.ZipFile(source) as archive:
         for info in archive.infolist():
             if info.is_dir() or not info.filename.endswith(".json"):
@@ -140,7 +141,8 @@ def scan_export(source, eco: str, packages: Mapping, since: str, want_ids: Itera
             if not isinstance(doc, dict) or not isinstance(doc.get("id"), str):
                 continue
             mine = {i.upper() for i in [doc["id"], *(doc.get("aliases") or [])] if isinstance(i, str)} & want
-            seen_ids |= mine
+            for i in mine:
+                seen_ids.setdefault(i, set()).update(R._names(doc, eco))
             day = R._day(doc.get("modified")) or ""
             if not (day >= since or mine):
                 continue
@@ -186,7 +188,7 @@ def run(crosswalk: Mapping, since: str, extra_ids: Iterable[str] = (), *, listed
         made_at: Optional[str] = None) -> dict:
     listed = listed_keys(R.PACKAGES) if listed is None else listed
     extra = [i for i in dict.fromkeys(extra_ids)]
-    hits, failed, seen = [], {}, set()
+    hits, failed, seen = [], {}, {}
     for eco in _ECOS:
         if not crosswalk[eco]:
             continue
@@ -195,16 +197,21 @@ def run(crosswalk: Mapping, since: str, extra_ids: Iterable[str] = (), *, listed
             path = folder / "all.zip"
             R.download(R.OSV_ALL.format(eco=VS.ECOSYSTEMS[eco]), path)
             found, seen_ids = scan_export(path, eco, crosswalk[eco], since, extra)
-            seen |= seen_ids
+            for i, named in seen_ids.items():
+                seen.setdefault(i, set()).update(f"{eco}:{n}" for n in named)
             for doc, name, how in found:
                 hits.append(_hit(doc, eco, name, crosswalk[eco][name], listed, how))
         except Exception as exc:  # noqa: BLE001 -- that ecosystem is reported as failed, not as quiet
             failed[eco] = type(exc).__name__
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-    source_only, nowhere = [], []
+    source_only, nowhere, unlisted = [], [], []
     for aid in extra:
         if aid.upper() in seen:
+            # In a package export, so it is a real record; say so even when no package it names is
+            # in the register, or the id would be in no list at all.
+            if not any(f"{eco}:{n}" in seen[aid.upper()] for eco in _ECOS for n in crosswalk[eco]):
+                unlisted.append({"id": aid, "packages": sorted(seen[aid.upper()])[:20]})
             continue
         try:
             doc, pairs = source_record_hits(aid, crosswalk)
@@ -237,6 +244,7 @@ def run(crosswalk: Mapping, since: str, extra_ids: Iterable[str] = (), *, listed
             "export_failed": failed, "complete": not failed,
             "hits": hits, "asked_ids": extra, "asked_ids_not_in_the_export": nowhere,
             "asked_ids_naming_no_register_package": source_only,
+            "asked_ids_in_a_package_export_naming_no_register_package": unlisted,
             "proposed_lines": lines[:MAX_PROPOSED], "proposed_lines_held_back": lines[MAX_PROPOSED:],
             "rating_note": ("Nothing here changes a rating. A vulnerability record never floors a listing; "
                             "a compromise report reaches the version floor only through version_floor_refresh.py.")}
@@ -267,6 +275,10 @@ def for_the_judge(report: Mapping) -> str:
     if report["asked_ids_naming_no_register_package"]:
         out += ["", "## Asked for by id; a source-repository record that names no package we list", ""]
         out += [f"- {r['id']}: {r['summary']}" for r in report["asked_ids_naming_no_register_package"]]
+    if report.get("asked_ids_in_a_package_export_naming_no_register_package"):
+        out += ["", "## Asked for by id; a package record that names no package we list", ""]
+        out += [f"- {r['id']}: names {', '.join('`' + p + '`' for p in r['packages']) or 'no npm or PyPI package'}."
+                for r in report["asked_ids_in_a_package_export_naming_no_register_package"]]
     if report["proposed_lines_held_back"]:
         out += ["", f"{len(report['proposed_lines_held_back'])} more proposed lines were held back "
                     f"(limit {MAX_PROPOSED} a run): see report.json."]

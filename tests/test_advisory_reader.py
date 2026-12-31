@@ -179,3 +179,21 @@ def test_the_checked_in_switch_is_on_and_the_tool_edits_nothing_in_the_checkout(
     assert A.switched_on() is True
     src = (R.ROOT / "tools" / "evidence" / "advisory_reader.py").read_text(encoding="utf-8")
     assert "R.PACKAGES.write" not in src and "R.OUT" not in src and "psycopg" not in src and "duckdb" not in src
+
+
+def test_an_asked_id_in_a_package_export_that_names_no_register_package_is_still_listed(net):
+    elsewhere = {"id": "MAL-2099-9", "published": "2099-01-01T00:00:00Z", "modified": "2099-01-02T00:00:00Z",
+                 "affected": [{"package": {"ecosystem": "npm", "name": "not-ours"}, "versions": ["0.0.1"]}]}
+    net["npm"] = zipped(NEW_VULN, NEW_MAL, OLD_VULN, GONE, elsewhere)
+    rep = A.run(crosswalk(), "2099-12-20", ["MAL-2099-9", "MAL-2099-1", "CVE-2099-9999"], listed=set())
+    assert rep["asked_ids_in_a_package_export_naming_no_register_package"] == [
+        {"id": "MAL-2099-9", "packages": ["npm:not-ours"]}]
+    assert rep["asked_ids_not_in_the_export"] == ["CVE-2099-9999"]
+    assert not any(h["id"] == "MAL-2099-9" for h in rep["hits"]) and not any("not-ours" in l for l in rep["proposed_lines"])
+    note = A.for_the_judge(rep)
+    assert "MAL-2099-9: names `npm:not-ours`" in note
+    # every asked id is in exactly one place: a hit, or one of the three lists
+    placed = ({h["id"] for h in rep["hits"]} | set(rep["asked_ids_not_in_the_export"])
+              | {r["id"] for r in rep["asked_ids_in_a_package_export_naming_no_register_package"]}
+              | {r["id"] for r in rep["asked_ids_naming_no_register_package"]})
+    assert set(rep["asked_ids"]) <= placed

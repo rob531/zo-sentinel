@@ -277,3 +277,6 @@ Routes: /s/{id}, /versions/{id}
 ## 2026-12-31T14:35:00Z
 Versions data: added the MCP TypeScript SDK packages (sdk, server, node, hono) and mcp-memory-service (PyPI), from the weekly CVE report. 31 packages. No listing rating changes.
 Routes: /s/{id}, /versions/{id}
+
+## 2026-12-31T15:00:00Z
+tools/evidence/advisory_reader.py: report-only daily reader of the public OSV export for records that name register packages (crosswalk file in, three report files out, switch tools/evidence/advisory_reader.txt). Source-repository records can now be matched to PyPI packages too. No rating, page or data file changes.

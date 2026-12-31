@@ -295,6 +295,17 @@ def _repo_key(url) -> Optional[str]:
 
 def registry_repository(ecosystem: str, package: str) -> Optional[str]:
     """The source repository the registry's own record of the package declares, as 'owner/repo'."""
+    if ecosystem == "pypi":
+        doc = fetch("https://pypi.org/pypi/" + urllib.parse.quote(package) + "/json")
+        info = doc.get("info") if isinstance(doc, dict) else None
+        urls = info.get("project_urls") if isinstance(info, Mapping) else None
+        # PyPI has no single field for it: take a link labelled as the source, else the home page.
+        labelled = {str(k).strip().lower(): v for k, v in (urls.items() if isinstance(urls, Mapping) else [])}
+        for label in ("repository", "source", "source code", "homepage", "home"):
+            key = _repo_key(labelled.get(label))
+            if key:
+                return key
+        return _repo_key(info.get("home_page")) if isinstance(info, Mapping) else None
     if ecosystem != "npm":
         return None
     doc = fetch("https://registry.npmjs.org/" + urllib.parse.quote(package, safe="@"))

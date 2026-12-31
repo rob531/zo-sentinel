@@ -1,0 +1,3 @@
+# Whether tools/evidence/advisory_reader.py runs. 1 = run, 0 = exit at once and write nothing.
+# Report-only either way: it changes no rating, page or file in the checkout.
+1

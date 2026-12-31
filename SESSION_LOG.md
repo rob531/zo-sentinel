@@ -269,3 +269,7 @@ Routes: none while the switch is off
 ## 2026-12-30T21:15Z
 Observed sign-in rule: a firewall block page no longer counts as a credential check, and answering initialize no longer counts as open when the sweep also asked for the tool list. Older sweep records are classified as before, so nothing shown moves until a newer sweep is loaded.
 Routes: none
+
+## 2026-12-31T13:05:00Z
+Versions data: the refresh can carry a source-repository record (OSV GIT export, id written git:<ID> in the package list) to a package when the registry declares the same repository and the record's text names the exact package. Every release then reads "may concern this version; not settled". First use: CVE-2026-81735 for @agent-infra/mcp-server-commands, @agent-infra/mcp-server-filesystem and mcp-http-server. Data refreshed (26 packages). No listing rating changes.
+Routes: /s/{id}, /versions/{id}

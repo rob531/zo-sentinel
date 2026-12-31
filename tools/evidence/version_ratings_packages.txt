@@ -22,3 +22,11 @@ npm:postmark-mcp=MAL-2025-47604
 npm:proxy-seller-mcp=MAL-2026-10541
 npm:@bestcoolman/dev-mcp=MAL-2026-19052
 npm:mem0-mcp-server=MAL-2026-20011
+# CVE-2026-81735 (VulnCheck): a record about the source repository bytedance/UI-TARS-desktop, fixed
+# at a commit and not at a release ("the boundary is the commit rather than a release"), so each
+# release reads "may concern this version; not settled". Its text names these three packages.
+# Not listed: @agent-infra/mcp-server-browser (the record's text does not name it) and
+# @agent-infra/mcp-http-server (the record means the unscoped mcp-http-server).
+npm:@agent-infra/mcp-server-commands=git:CVE-2026-81735
+npm:@agent-infra/mcp-server-filesystem=git:CVE-2026-81735
+npm:mcp-http-server=git:CVE-2026-81735

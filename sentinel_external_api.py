@@ -393,18 +393,18 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def logging_middleware(request: Request, call_next):
     request_id = str(uuid.uuid4())
     start_time = time.time()
-    api_key_prefix = 'NONE'
+    key_state = 'NONE'
     try:
         raw_key = request.headers.get('x-api-key', '')
         if raw_key:
-            api_key_prefix = 'PRESENT'
+            key_state = 'PRESENT'
     except Exception:
         pass
     response = await call_next(request)
     duration_ms = int((time.time() - start_time) * 1000)
     logger.info(
         f'request_id={request_id} '
-        f'api_key_prefix={api_key_prefix} '
+        f'api_key={key_state} '
         f'method={request.method} '
         f'path={request.url.path} '
         f'status={response.status_code} '

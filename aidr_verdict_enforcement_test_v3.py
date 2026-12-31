@@ -219,7 +219,7 @@ def insert_test_signal(server_id, signal_name, score):
 def log_result(result):
     test_results.append(result)
     status = "PASS" if result['passed'] else "FAIL"
-    LOG.info("[%s] %s", status, result['test'])
+    LOG.info("[%s] result %d recorded", status, len(test_results))
 
 def print_summary():
     passed = sum(1 for r in test_results if r['passed'])

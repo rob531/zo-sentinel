@@ -280,3 +280,7 @@ Routes: /s/{id}, /versions/{id}
 
 ## 2026-12-31T15:00:00Z
 tools/evidence/advisory_reader.py: report-only daily reader of the public OSV export for records that name register packages (crosswalk file in, three report files out, switch tools/evidence/advisory_reader.txt). Source-repository records can now be matched to PyPI packages too. No rating, page or data file changes.
+
+## 2026-12-31T15:20:00Z
+Versions data: added @lemili9804/mcp-weather-server and n8n, proposed by the advisory reader's first run over the whole register. 33 packages. No listing rating changes.
+Routes: /s/{id}, /versions/{id}

@@ -40,3 +40,6 @@ npm:@modelcontextprotocol/server=GHSA-f897-62hf-6gxq
 npm:@modelcontextprotocol/node=GHSA-f897-62hf-6gxq
 npm:@modelcontextprotocol/hono=GHSA-f897-62hf-6gxq
 pypi:mcp-memory-service=GHSA-84hp-mqvj-3p8h
+# From the advisory reader's first run over the whole register, 2026-12-31.
+npm:@lemili9804/mcp-weather-server=MAL-2026-19085
+npm:n8n=GHSA-38c7-23hj-2wgq

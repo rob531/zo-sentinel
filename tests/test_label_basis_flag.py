@@ -94,3 +94,20 @@ def test_a_label_read_from_a_bare_name_is_not_presented_as_a_check(monkeypatch):
         assert b["capability_breadth"]["line"].startswith("Rests on: read from the public listing text")
     page = P.render_page(_view(axes=labels, tier="MEDIUM", axis_evidence={}, basis_evidence=bare))
     assert "Read from the listing&#x27;s name alone" in page or "Read from the listing's name alone" in page
+
+
+def test_a_listed_publisher_counted_as_checked_does_not_read_as_no_answer(monkeypatch):
+    """rating_view.evidence_from counts the maintainer axis for a publisher on our list; the page
+    line must say the same, and nothing changes for any other listing."""
+    monkeypatch.setenv("LABEL_BASIS", "1")
+    labels = {"overall_risk": "MEDIUM", "auth_strength": "UNKNOWN", "capability_breadth": "BROAD",
+              "data_sensitivity": "SENSITIVE", "maintainer_trust": "UNKNOWN_AUTHOR"}
+    b = P.axis_basis(_view(axes=labels, tier="MEDIUM", axis_evidence={}, cap_basis="publisher"))
+    assert b["maintainer_trust"]["line"].startswith("Counted as checked: the publisher is on our list")
+    assert b["auth_strength"]["line"].startswith("No answer held:")
+    for basis in (None, "model_estimate"):
+        b = P.axis_basis(_view(axes=labels, tier="MEDIUM", axis_evidence={}, cap_basis=basis))
+        assert b["maintainer_trust"]["line"].startswith("No answer held:")
+    answered = dict(labels, maintainer_trust="ESTABLISHED")
+    b = P.axis_basis(_view(axes=answered, tier="MEDIUM", axis_evidence={}, cap_basis="publisher"))
+    assert b["maintainer_trust"]["line"].startswith("Rests on:")

@@ -7,8 +7,9 @@ export by package, the OSV export by the package name in the repository's manife
 repository advisories. Nothing here reaches the network or a database.
 
 "keeps_rating" = the advisory names this listing's own package or its own repository, or the
-listing has the name of a package the registry removed and nobody has yet settled whether it is
-that package (rating judge, 2026-12-31). It keeps the rating whether or not the current release
+listing has the name of a package the registry removed and nobody has yet looked at whether it is
+that package (rating judge, 2026-12-31; once looked at and not tied to the listing, the builder
+files it as a name clash). It keeps the rating whether or not the current release
 is fixed; each record says which (fixed_in_current true, false, or null when it could not be
 told). "related" = an advisory about another package from the same repository, or a name clash
 with a package that points elsewhere. It is kept so a reader can see it was considered and never

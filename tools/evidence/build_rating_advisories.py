@@ -25,7 +25,18 @@ if str(ROOT) not in sys.path:
 import rating_advisories as RA  # noqa: E402
 
 
+# Removed-package name matches whose identity has been looked at and could not be tied to the
+# listing from the public record: treated as a name clash from then on (rating judge, 2026-12-31).
+# advisory id -> why.
+SETTLED_AS_NAME_CLASH = {
+    "MAL-2026-11472": "generic template name declared by several unrelated repositories; the registry "
+                      "record names no publisher or repository (looked at 2026-12-31)",
+}
+
+
 def record(a: dict) -> dict:
+    if a.get("whose") == "name_only_unproven" and str(a.get("advisory_id")) in SETTLED_AS_NAME_CLASH:
+        a = dict(a, whose="name_coincidence")
     fixed = a.get("fixed_in_current")
     out = {"id": str(a["advisory_id"]), "package": a.get("package"),
            "fixed_in_current": fixed if isinstance(fixed, bool) else None, "whose": a.get("whose")}
@@ -45,7 +56,8 @@ def build(lines, made_at: str, status_lines=()) -> dict:
         for a in row.get("advisories") or []:
             if a.get("withdrawn"):
                 continue
-            (own if a.get("whose") in RA.KEEPS else related).append(record(a))
+            rec = record(a)
+            (own if rec["whose"] in RA.KEEPS else related).append(rec)
         if own or related:
             records[str(row["server_id"])] = {"keeps_rating": sorted(own, key=lambda r: r["id"]),
                                               "related": sorted(related, key=lambda r: r["id"])}

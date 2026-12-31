@@ -71,8 +71,9 @@ Ruled by the rating judge on 2026-12-31:
 
 - Keeps its rating, fixed or not: an advisory about the listing's own package or its own
   repository. Each record carries whether the current release is fixed (true, false, or unknown).
-- Keeps its rating until identity is settled: a listing with the name of a package its registry
-  removed.
+- Keeps its rating until identity has been looked at: a listing with the name of a package its
+  registry removed. Where the public record cannot tie the listing to the package, it is then
+  treated as a name clash (the builder's `SETTLED_AS_NAME_CLASH`).
 - Does not keep it: an advisory about another package from the same repository, or a name clash
   with a package that points elsewhere. These stay in the file as "related" so a reader can see
   they were considered.

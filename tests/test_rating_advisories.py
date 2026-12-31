@@ -102,3 +102,13 @@ def test_the_page_rule_and_the_sync_both_read_it(data, monkeypatch):
             return []
     why = BF.on_file(Cur(), ["s1", "s2"])
     assert why.get("s1") == ["public_advisory"] and "s2" not in why
+
+
+def test_a_removed_package_name_looked_at_and_not_tied_is_a_name_clash(data):
+    line = json.dumps({"server_id": "tmpl", "advisories": [
+        {"advisory_id": next(iter(B.SETTLED_AS_NAME_CLASH)), "whose": "name_only_unproven", "package": "p"}]})
+    other = json.dumps({"server_id": "open", "advisories": [
+        {"advisory_id": "MAL-0000-1", "whose": "name_only_unproven", "package": "q"}]})
+    data(B.build([line, other], "x"))
+    assert not RA.keeps_rating(["tmpl"]) and RA.related(["tmpl"])[0]["whose"] == "name_coincidence"
+    assert RA.keeps_rating(["open"])          # not looked at yet: still held

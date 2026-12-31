@@ -47,8 +47,8 @@ RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of t
         "threat record on file keeps its rating. A High or Critical rating is a warning and is never withheld, also when a publisher cap shows it as "
         "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating, and so does a listing the judge holds by id. "
         "A public advisory about the listing's own package or its own repository keeps its rating, fixed or not, and "
-        "so does a listing with the name of a package its registry removed until someone settles whether it is that "
-        "package; an advisory about another package from the same repository, or a name clash, does not.")
+        "so does a listing with the name of a package its registry removed until someone has looked at whether it is that "
+        "package (if the public record cannot tie them, it is a name clash); an advisory about another package from the same repository, or a name clash, does not.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}
@@ -286,7 +286,7 @@ def main(argv=None) -> int:
                            "rating_advisories.json made " + str(advisories_made_at()) + " from three public sources "
                            "(OSV export by package; OSV export by the package name in the repository's root "
                            "manifest; GitHub repository advisories). Classes that keep a rating: own_package, "
-                           "own_repository, name_only_unproven. Classes that do not: other_package_same_repository, "
+                           "own_repository, name_only_unproven (none in this file once looked at). Classes that do not: other_package_same_repository, "
                            "name_coincidence. 'none found' can rest on the package alone when the repository could "
                            "not be read, and monorepo subfolders were not read",
         "kept_for_a_public_advisory": sum(1 for why in kept.values() if "public_advisory" in why),

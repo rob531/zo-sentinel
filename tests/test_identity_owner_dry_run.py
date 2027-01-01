@@ -144,6 +144,8 @@ def test_all_reports_each_rule_and_writes_nothing_to_the_database(tool, url, tmp
         rc, rows, s = go(tool, tmp_path, "all", "--harvest", harvest(tmp_path, 11))
     finally:
         event.remove(Engine, "before_cursor_execute", note)
-    assert rc == 0 and set(s) == {"scope-equal", "package-proof", "repository-id", "all"}
+    # no listing here holds a stored repository id, so that rule compared nothing: not measured, never zero
+    assert rc == 3 and set(s) == {"scope-equal", "package-proof", "repository-id", "all"}
+    assert s["repository-id"]["measured"] is False and s["scope-equal"]["measured"] and s["package-proof"]["measured"]
     assert set(rows["all"]) == {"near", "bare", "same", "pool"}
     assert set(sent) == {"SELECT"}

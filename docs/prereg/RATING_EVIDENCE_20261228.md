@@ -87,3 +87,31 @@ alone when the repository could not be read, and monorepo subfolders are not rea
 Refresh: re-run the tower's advisory join over the rows of a fresh dry run, then
 `tools/evidence/build_rating_advisories.py --hits ... --status ... --made-at ...`, before each
 dry run sent to the judge. Rule id `unrated-0.60-low-medium-4`. Undo: revert the commit.
+
+
+## Addition of 2027-01-01: rule version 5 (fault packets of 2026-12-31)
+
+Rule id `unrated-0.60-low-medium-5`. Each change answers one fault packet the rating judge sent
+back (ruling FAULT_PACKETS_20261231, section B). None takes effect before the judge has decided
+a dry run of all of them together.
+
+* **FL001** `rating_evidence.has_description`: both sides are compared on letters and digits only,
+  and the name also without its owner. "Acme Notes." is not a description of `acme-notes`.
+* **FL002** `rating_evidence.self_declared_risk`: the loose phrases ("malicious MCP", "MCP attack")
+  count only when nothing in the text reads as defence. The strict phrases (damn vulnerable,
+  deliberately/intentionally vulnerable, attack demo ...) are unchanged. Not solved, and said to the
+  judge: a publisher who writes "deliberately vulnerable" keeps a Low or Medium rating showing.
+* **FL003** `rating_evidence.kind_of`, `axis_evidence.listing_urls`: the kind of server is decided
+  from the listing's addresses as written. A websocket address, or one without a scheme, is a running
+  endpoint we have not reached. Probing still uses only http addresses.
+* **FB004** `rating_evidence.kind_of`: a newest handshake with no clear answer makes the server
+  "not reached", whatever an older probe said.
+* **FB002** `rating_view.package_advisory`: a listing that links to a package page whose version
+  record (app/version_ratings.json) names an advisory on any release keeps its rating. Read from the
+  shipped file, with or without the Versions section switched on.
+* **FE002** `code_signin.py`, `code_signin_observed.json`: for a repository on the reviewed list,
+  access control applies and counts as checked by us. The list ships empty; entries are added only
+  after a reader confirmed them from the pinned line.
+* **FK006** `tools/auth_obs/load_auth_observations.py`: a later probe with no clear answer does not
+  overwrite an earlier clear observation; every load saves the rows it overwrites, and `--undo`
+  deletes the sweep and puts them back.

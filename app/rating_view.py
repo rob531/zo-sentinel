@@ -8,9 +8,10 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+import code_signin
 import rating_advisories as RA
 import rating_evidence as R
-from trust_gating_override import is_masquerade, judge_decision, reported, trust_gate
+from trust_gating_override import _decided_key, is_masquerade, judge_decision, reported, trust_gate
 
 from . import axis_evidence as AE
 
@@ -98,7 +99,22 @@ def never_withheld(url, name, description=None) -> bool:
     tier, its address imitates a known brand, or the listing says of itself that it is built to be
     vulnerable or to attack. Its rating is never withheld (switch rule S1)."""
     return (reported(url) is not None or judge_decision(url) is not None or is_masquerade(url, name)
-            or R.self_declared_risk(name, description))
+            or R.self_declared_risk(name, description) or package_advisory(url))
+
+
+def package_advisory(url) -> bool:
+    """The listing links to a package page whose version record (app/version_ratings.json, the file
+    the page's Versions section reads) names an advisory or compromise report on any release. That
+    is "an advisory about the listing's own package": it keeps the rating, fixed or not. Read
+    straight from the shipped file, so it holds whether or not the Versions section is switched on."""
+    from . import version_ratings_store as VS
+    try:
+        key = VS.package_key(url)
+        record = VS.load()["packages"].get(key) if key else None
+        return bool(record) and any(v.get("advisories") for v in record.get("versions") or [])
+    except Exception:  # noqa: BLE001
+        log.warning("version record lookup failed for %s", url, exc_info=True)
+        return False
 
 
 def evidence_from(source, name, url, description, meta, labels, obs, exposure) -> dict:
@@ -112,9 +128,10 @@ def evidence_from(source, name, url, description, meta, labels, obs, exposure) -
     basis = trust_gate(url, name, {}, source)     # no labels: only the curated publisher list can match
     if AE.maintainer_from_registry(source, name) or basis.get("trusted"):
         own.append("maintainer_trust")
-    kind = R.kind_of(AE.listing_endpoints(url, meta), outcome, exposure)
-    return R.assess(labels, description, name, kind, own,
-                    ["auth_strength"] if outcome == "unclear" else [])
+    kind = R.kind_of(AE.listing_urls(url, meta), outcome, exposure)
+    in_code = ["auth_strength"] if code_signin.observed(_decided_key(url)) else []
+    return R.assess(labels, description, name, kind, own + [a for a in in_code if a not in own],
+                    ["auth_strength"] if outcome == "unclear" else [], in_code)
 
 
 def evidence_for(db, reg, labels) -> dict:

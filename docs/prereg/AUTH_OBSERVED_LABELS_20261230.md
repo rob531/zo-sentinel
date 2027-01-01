@@ -23,4 +23,4 @@ stored observation and no shown label moves with this change. Labels move only w
 is loaded, and that load goes to the rating judge as one packet. No tier is set by these labels.
 
 ## Undo
-Revert this change. Observations loaded from a newer sweep are removed by their sweep name.
+Revert this change. Observations loaded from a newer sweep are removed with the loader's own undo (`load_auth_observations.py <results> --sweep <name> --undo --apply`), which deletes that sweep's rows and puts back the rows it overwrote from the file saved at load time. Deleting by sweep name alone does not restore an overwritten row (addition of 2027-01-01). A later probe with no clear answer no longer overwrites an earlier clear observation.

@@ -211,6 +211,18 @@ def listing_endpoints(source_url: Optional[str], meta: Any) -> list:
     return [e for e in dict.fromkeys(eps) if e]
 
 
+def listing_urls(source_url: Optional[str], meta: Any) -> list:
+    """The listing's own addresses as written, whatever the scheme (wss://, or none). For deciding
+    what kind of server it is; listing_endpoints() keeps only the http ones we can probe."""
+    urls = []
+    remotes = _meta(meta).get("remotes")
+    for r in remotes if isinstance(remotes, list) else []:
+        if isinstance(r, dict):
+            urls.append(r.get("url"))
+    urls.append(source_url)
+    return [u.strip() for u in dict.fromkeys(u for u in urls if isinstance(u, str)) if u.strip()]
+
+
 def find_observation(db, server_id: str, source_url: Optional[str], meta: Any):
     """Newest observation for this server: by server_id, else by an exact listed endpoint.
     Fails open (None) if the table is missing or the query errors."""

@@ -362,3 +362,6 @@ Routes: /s/{id} (listing page text)
 ## 2027-01-02T00:40:00Z
 Hourly registry tier sync: report carries first_scores (listings rated for the first time, by tier) and writes FIRST_CRITICAL_BURST.json when one hourly pass stores more than 100 first Criticals (alarm only, asked by the rating judge).
 Routes: none (tools/rescore/apply_risk_tier_backfill.py)
+## 2027-01-01T07:55:00Z
+Unrated rule version 5 (fault packets FB002, FB004, FE002, FK006, FL001, FL002, FL003 of 2026-12-31): name-only descriptions, security tools vs self-declared, websocket and scheme-less endpoints, unclear handshake vs older probe, version-record advisories keep the rating, reviewed list for sign-in read in code (empty), auth observation loader keeps and restores overwritten rows. On a branch only: changes shown ratings, so it merges after the rating judge decides its dry run.
+Routes: /s/{id}, MCP get_assessment, registry tier sync

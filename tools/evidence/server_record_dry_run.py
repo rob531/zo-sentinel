@@ -235,7 +235,7 @@ def run(db) -> dict:
             why.append("the rating goes down")
         if capped and record and record["rule"] == "judge_decision" and record["tier"] != "CRITICAL":
             why.append("a decision below Critical lifts a verified publisher's cap")
-        rule = f"{record['rule'] if record else 'none'}/{reached_by(before, own.url, about, bool(view.get("unscored")))}"
+        rule = f"{record['rule'] if record else 'none'}/{reached_by(before, own.url, about, bool(view.get('unscored')))}"
         for i in ids:
             if i not in regs:
                 continue

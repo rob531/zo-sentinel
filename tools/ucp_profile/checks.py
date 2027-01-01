@@ -11,16 +11,18 @@ Every check answers PASS, FAIL or UNKNOWN for one saved document. UNKNOWN is a s
 text of a profile is cut at 1500 characters by the sweep, so a cut document is never graded on what it
 does not show. Checks on a cut document use only the text that is there, and FAIL only on what is visible.
 
-Checks (profile shape follows the published examples: {"ucp": {"version", "services": {name: [ {version,
-spec, transport, endpoint, schema} ]}, "capabilities", ...}, optional "signing_keys"}):
-  schema           a top-level "ucp" object with a version and a non-empty "services" object whose entries
-                   are lists of objects carrying a version, a transport and a spec/endpoint/schema.
+Checks, read against the published specification (https://ucp.dev/<version>/specification/overview/, releases
+2026-01-11, 2026-04-08 and 2026-08-25, read on 2027-01-01). FAIL is kept for what that text requires:
+  schema           a top-level "ucp" object with a version and a "services" object, which may be empty. A service is
+                   either a list of entries, each with a version, a transport and a spec/endpoint/schema, or (release
+                   2026-01-11) one object with a version and its bindings under rest / mcp / a2a / embedded.
   version          the profile version and every service version are real YYYY-MM-DD dates, none in the future.
-  endpoint_domain  every stated service endpoint is https and on the merchant's own domain (the origin
-                   or a subdomain of it). No endpoint stated -> UNKNOWN. Limit: no public-suffix list, so a
-                   merchant whose origin is itself a subdomain and whose API sits on a sibling host FAILs.
-  signing_keys     keys, when stated, are a list of JWK-shaped objects with kty and kid (no private
-                   member "d"). None stated -> UNKNOWN (the profile makes no claim to check).
+  endpoint_domain  every stated service endpoint is a valid https URL, else FAIL. On the merchant's own domain -> PASS.
+                   On another host -> UNKNOWN: the specification does not ask for the merchant's own domain, and a
+                   hosted shop is normal. No endpoint stated -> UNKNOWN.
+  signing_keys     keys, when stated, are a list of JWK-shaped objects with kty and kid and no private member "d".
+                   Read from "keys" (release 2026-08-25) and "signing_keys" (before). None stated -> UNKNOWN.
+A document with no "ucp" object fails schema only; the other three have nothing to read and answer UNKNOWN.
 """
 from __future__ import annotations
 
@@ -67,8 +69,12 @@ def _real_date(v: Any, today: _dt.date) -> str:
     return "%s is in the future" % v if d > today else ""
 
 
+BINDINGS = ("rest", "mcp", "a2a", "embedded")
+
+
 def _entries(u: dict):
-    """Yield (service_name, entry) for every service entry that is a dict."""
+    """Yield (service_name, entry) for every service entry that is a dict. A 2026-01-11 service is one
+    object holding its bindings; each binding is yielded as an entry with the service's own version."""
     svc = u.get("services")
     if isinstance(svc, dict):
         for name, lst in svc.items():
@@ -76,6 +82,12 @@ def _entries(u: dict):
                 for e in lst:
                     if isinstance(e, dict):
                         yield name, e
+            elif isinstance(lst, dict):
+                bound = [b for b in BINDINGS if isinstance(lst.get(b), dict)]
+                for b in bound:
+                    yield name, {**lst[b], "version": lst.get("version"), "transport": b}
+                if not bound:
+                    yield name, lst
 
 
 def check_schema(doc: Any, cut: bool, text: Any = "") -> dict:
@@ -87,9 +99,15 @@ def check_schema(doc: Any, cut: bool, text: Any = "") -> dict:
     if not isinstance(u.get("version"), str) or not u["version"]:
         return _r(FAIL, "ucp.version missing")
     svc = u.get("services")
-    if not isinstance(svc, dict) or not svc:
-        return _r(FAIL, "ucp.services missing or empty")
+    if not isinstance(svc, dict):
+        return _r(FAIL, "ucp.services missing or not an object")
     for name, lst in svc.items():
+        if isinstance(lst, dict):           # release 2026-01-11
+            if not lst.get("version"):
+                return _r(FAIL, "service %s has no version" % name)
+            if not any(isinstance(lst.get(b), dict) for b in BINDINGS):
+                return _r(FAIL, "service %s has no transport binding" % name)
+            continue
         if not isinstance(lst, list) or not lst or not all(isinstance(e, dict) for e in lst):
             return _r(FAIL, "service %s is not a non-empty list of objects" % name)
         for e in lst:
@@ -112,7 +130,7 @@ def check_version(doc: Any, cut: bool, text: Any = "", today: Optional[_dt.date]
         return _r(FAIL, "ucp.version " + bad) if bad else _r(UNKNOWN, "ucp.version ok, rest cut")
     u = _ucp(doc)
     if u is None:
-        return _r(FAIL, "no top-level 'ucp' object")
+        return _r(UNKNOWN, "no top-level 'ucp' object")
     bad = _real_date(u.get("version"), today)
     if bad:
         return _r(FAIL, "ucp.version " + bad)
@@ -135,41 +153,39 @@ def _own_host(host: str, origin: Any) -> bool:
     return False
 
 
-def _judge_endpoint(url: Any, origin: Any) -> str:
-    """'' when on the merchant's own domain over https, else the reason."""
+def _judge_endpoint(url: Any, origin: Any) -> tuple[str, str]:
+    """(status, why) for one stated endpoint."""
     try:
         p = urlsplit(url) if isinstance(url, str) else None
     except ValueError:
         p = None
     if p is None or not p.hostname:
-        return "%r is not a URL" % (url,)
+        return FAIL, "%r is not a URL" % (url,)
     if p.scheme != "https":
-        return "%s is not https" % url
+        return FAIL, "%s is not https" % url
     if not _own_host(p.hostname, origin):
-        return "%s is off the merchant's domain %s" % (p.hostname, origin if isinstance(origin, str) else "/".join(origin))
-    return ""
+        return UNKNOWN, "%s is not on the merchant's own domain; the specification allows that" % p.hostname
+    return PASS, ""
 
 
 def check_endpoint_domain(doc: Any, cut: bool, text: Any = "", origin: Any = "") -> dict:
     if cut:
         urls = _ENDPOINT_TEXT.findall(text if isinstance(text, str) else "")
-        for url in urls:
-            bad = _judge_endpoint(url, origin)
-            if bad:
-                return _r(FAIL, bad)
-        return _r(UNKNOWN, "document cut; %d endpoint(s) visible, all fine" % len(urls) if urls
-                  else "document cut; no endpoint visible")
-    u = _ucp(doc)
-    if u is None:
-        return _r(FAIL, "no top-level 'ucp' object")
-    urls = [e["endpoint"] for _, e in _entries(u) if "endpoint" in e]
+    else:
+        u = _ucp(doc)
+        if u is None:
+            return _r(UNKNOWN, "no top-level 'ucp' object")
+        urls = [e["endpoint"] for _, e in _entries(u) if "endpoint" in e]
+    found = [_judge_endpoint(url, origin) for url in urls]
+    for want in (FAIL, UNKNOWN):
+        for status, why in found:
+            if status == want:
+                return _r(status, why)
+    if cut:
+        return _r(UNKNOWN, "document cut; %d endpoint(s) visible, no fault seen" % len(urls))
     if not urls:
         return _r(UNKNOWN, "no service endpoint stated")
-    for url in urls:
-        bad = _judge_endpoint(url, origin)
-        if bad:
-            return _r(FAIL, bad)
-    return _r(PASS, "%d endpoint(s), all https on %s" % (len(urls), origin if isinstance(origin, str) else "/".join(origin)))
+    return _r(PASS, "%d endpoint(s), all https on the merchant's own domain" % len(urls))
 
 
 def check_signing_keys(doc: Any, cut: bool, text: Any = "") -> dict:
@@ -177,12 +193,14 @@ def check_signing_keys(doc: Any, cut: bool, text: Any = "") -> dict:
         return _r(UNKNOWN, "document cut; signing keys not gradable")
     u = _ucp(doc)
     if u is None:
-        return _r(FAIL, "no top-level 'ucp' object")
-    keys = doc.get("signing_keys") if "signing_keys" in doc else u.get("signing_keys")
-    if keys is None or keys == []:
+        return _r(UNKNOWN, "no top-level 'ucp' object")
+    stated = [(f, h[f]) for f, h in (("keys", doc), ("signing_keys", doc), ("signing_keys", u)) if h.get(f) not in (None, [])]
+    if not stated:
         return _r(UNKNOWN, "no signing keys stated")
-    if not isinstance(keys, list):
-        return _r(FAIL, "signing_keys is not a list")
+    for field, value in stated:
+        if not isinstance(value, list):
+            return _r(FAIL, "%s is not a list" % field)
+    keys = [k for _, value in stated for k in value]
     for i, k in enumerate(keys):
         if not isinstance(k, dict) or not k.get("kty") or not k.get("kid"):
             return _r(FAIL, "key %d lacks kty or kid" % i)

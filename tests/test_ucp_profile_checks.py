@@ -52,12 +52,12 @@ def test_version_bad():
 
 
 def test_endpoint_domain_bad():
-    d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "https://evil.example.org/ucp"
+    d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "not a url"
     assert status(run(d), "endpoint_domain") == C.FAIL
     d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "http://api.example.com/ucp"
     assert status(run(d), "endpoint_domain") == C.FAIL
     d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "https://notexample.com/ucp"
-    assert status(run(d), "endpoint_domain") == C.FAIL       # suffix match must be on a dot boundary
+    assert status(run(d), "endpoint_domain") == C.UNKNOWN    # another host is allowed, never a PASS; suffix match must be on a dot boundary
     d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0].pop("endpoint")
     assert status(run(d), "endpoint_domain") == C.UNKNOWN    # nothing stated is not a fail
 
@@ -81,7 +81,7 @@ def test_cut_document_is_unknown_not_graded():
 
 
 def test_cut_document_still_fails_on_visible_fault():
-    d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "https://evil.example.org/ucp"
+    d = good(); d["ucp"]["services"]["dev.ucp.shopping"][0]["endpoint"] = "http://api.example.com/ucp"
     text = json.dumps(d)[:-40]                                # cut after the endpoint
     r = C.check_profile(text, ORIGIN, TODAY)
     assert r["cut"] and status(r, "endpoint_domain") == C.FAIL
@@ -103,3 +103,29 @@ def test_checks_discriminate_on_published_shapes():
     alt = {"protocol_version": "2026-04-08", "services": {"dev.ucp.shopping": {"version": "2026-04-08"}}}
     assert status(run(alt), "schema") == C.FAIL
     assert status(run(good()), "schema") == C.PASS
+
+
+def test_shapes_the_specification_allows_do_not_fail():
+    empty = {"ucp": {"version": "2026-08-25", "services": {}, "payment_handlers": {}}}
+    assert status(run(empty), "schema") == C.PASS                # "MUST be present even when empty"
+    first = {"ucp": {"version": "2026-01-11", "services": {"dev.ucp.shopping": {
+        "version": "2026-01-11", "spec": "https://ucp.dev/2026-01-11/specification/overview",
+        "rest": {"schema": "https://ucp.dev/x.json", "endpoint": "https://example.com/ucp/v1"}}}}}
+    r = run(first)
+    assert status(r, "schema") == status(r, "version") == status(r, "endpoint_domain") == C.PASS
+    first["ucp"]["services"]["dev.ucp.shopping"]["rest"]["endpoint"] = "http://example.com/ucp/v1"
+    assert status(run(first), "endpoint_domain") == C.FAIL       # the older shape is read, not skipped
+    del first["ucp"]["services"]["dev.ucp.shopping"]["rest"]
+    assert status(run(first), "schema") == C.FAIL
+
+
+def test_keys_are_read_from_the_newer_field_too():
+    d = good(); d["keys"] = d.pop("signing_keys")
+    assert status(run(d), "signing_keys") == C.PASS
+    d["keys"][0]["d"] = "secret"
+    assert status(run(d), "signing_keys") == C.FAIL
+
+
+def test_a_document_with_no_ucp_object_fails_once():
+    r = run({"x": 1})
+    assert [status(r, c) for c in C.CHECKS] == [C.FAIL, C.UNKNOWN, C.UNKNOWN, C.UNKNOWN] and r["verdict"] == C.FAIL

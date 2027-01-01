@@ -9,7 +9,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, aliased
 
 from app.db import get_session
-from app.identity import identity_ids
+from app.identity import canonical_map, identity_ids
 from app.models import (
     McpHandshakeReading,
     McpRegistryEvent,
@@ -17,7 +17,7 @@ from app.models import (
     McpToolListSnapshot,
     McpUnauthAccess,
 )
-from app.rating_view import reading_listing
+from app.rating_view import pool_safe_canonical, reading_listing
 
 __all__ = ["get_server_alternatives"]
 
@@ -27,6 +27,8 @@ MATCHES_PER_SERVER = 3
 REGISTRY_OBSERVATIONS_PER_SERVER = 1
 CAPABILITY_KEYS_PER_SERVER = 10
 DETAILED_READ_LIMIT = 300
+# Listings are read before they are merged into servers, so read past the page size.
+CANDIDATE_READ_LIMIT = MAX_ITEMS * 2 + 1
 
 
 def _validate_read_date(read_date: Optional[str]) -> Optional[str]:
@@ -471,9 +473,29 @@ def _candidate_match_counts(
         .where(McpToolListSnapshot.server_id.not_in([server_id, *identity_ids(session, server_id)]))
         .group_by(McpToolListSnapshot.server_id)
         .order_by(match_count.desc(), McpToolListSnapshot.server_id.asc())
-        .limit(MAX_ITEMS + 1)
+        .limit(CANDIDATE_READ_LIMIT)
     ).all()
     return [(str(row[0]), int(row[1])) for row in rows]
+
+
+def _one_per_server(session: Session, rows: List[Tuple[str, int]]) -> List[Tuple[str, int]]:
+    """Merge candidate listings of one server into one row, so a server is offered once.
+
+    The listing kept is the canonical when it is a candidate, else the listing with the most
+    matches (then the lowest id). A listing that pool_safe_canonical keeps apart from its
+    canonical stays its own row. Sorted as the query sorts: matches, then id."""
+    canon = canonical_map(session, [server_id for server_id, _ in rows])
+    groups: Dict[str, List[Tuple[str, int]]] = {}
+    for server_id, count in rows:
+        key = canon.get(server_id, server_id)
+        if key != server_id and pool_safe_canonical(session, server_id) != key:
+            key = server_id
+        groups.setdefault(key, []).append((server_id, count))
+    merged = []
+    for key, members in groups.items():
+        own = [m for m in members if m[0] == key]
+        merged.append(own[0] if own else sorted(members, key=lambda m: (-m[1], m[0]))[0])
+    return sorted(merged, key=lambda m: (-m[1], m[0]))
 
 
 def _candidate_latest_detail_counts(session: Session, server_ids: List[str]) -> Dict[str, int]:
@@ -669,8 +691,9 @@ def get_server_alternatives(
             "truncated": False,
         }
 
-    candidate_rows = _candidate_match_counts(session, server_id, target_date)
-    candidates_truncated = len(candidate_rows) > MAX_ITEMS
+    listing_rows = _candidate_match_counts(session, server_id, target_date)
+    candidate_rows = _one_per_server(session, listing_rows)
+    candidates_truncated = len(candidate_rows) > MAX_ITEMS or len(listing_rows) >= CANDIDATE_READ_LIMIT
     candidate_rows = candidate_rows[:MAX_ITEMS]
     candidate_ids = [candidate_id for candidate_id, _ in candidate_rows]
     detail_counts = _candidate_latest_detail_counts(session, candidate_ids)

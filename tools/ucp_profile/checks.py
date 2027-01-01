@@ -29,7 +29,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"

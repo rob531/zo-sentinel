@@ -13,8 +13,8 @@ the one "unrated" line in app/rating_view.py; nothing here changes them):
   2. Publisher cap: when the publisher is on the verified list, or the maintainer_trust label is
      ESTABLISHED or VERIFIED, and the listing is not flagged as a possible impersonation, a tier
      above MEDIUM is shown as MEDIUM.
-  3. Named report: when a published report names the listing, a rated listing is shown as CRITICAL.
-     This outranks step 2. A listing with no tier stays with no tier.
+  3. Named report: when a published report names the listing, it is shown as CRITICAL. This
+     outranks step 2, and it needs no overall_risk label: the rating then comes from the report.
   4. Unrated bar (only when that display is switched on): when fewer than 60% of the axes that
      apply could be checked, a LOW or MEDIUM tier is replaced by UNRATED, unless the listing is
      flagged as a possible impersonation, or an advisory or threat record is on file for it. A HIGH
@@ -182,6 +182,9 @@ def recompute(record, unrated_display: bool = False) -> dict:
         tier = raw.upper() if isinstance(raw, str) and raw.upper() in ORDER else None
         if tier is None:
             steps.append("overall_risk label is missing or is not one of LOW, MEDIUM, HIGH, CRITICAL: no tier")
+            if report:
+                steps.append(f"a published report names this listing: shown as {REPORTED_TIER}")
+                tier = REPORTED_TIER
         else:
             steps.append(f"overall_risk label read as {tier}")
             first = tier

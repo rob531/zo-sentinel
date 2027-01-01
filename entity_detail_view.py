@@ -9,7 +9,7 @@ import served_tier
 from app.db import get_session
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import pool_safe_canonical
-from app.rating_view import shown_scores, stored_unrated
+from app.rating_view import record_tier, shown_scores, stored_unrated
 from verdict_breakdown_api import _latest_model_version
 
 router = APIRouter(prefix="/entity", tags=["entity"])
@@ -65,6 +65,8 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
 
     model_version = _latest_model_version(db, server_id)
     hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
+    # The hold hides the model's labels; the tier a standing record states still shows.
+    stated = record_tier(db, server_id) if hidden or model_version is None else None
     scores = []
     if model_version is not None and not hidden:
         scores = (db.query(McpLlmAxisScore)
@@ -77,10 +79,10 @@ def get_entity_detail(server_id: str, db: Session = Depends(get_session)) -> Ent
         requested_server_id=requested_id if requested_id != server_id else None,
         name=server.name,
         registry_source=server.registry_source,
-        status="under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",
+        status="assessed" if stated else "under_recalibration" if hidden else "unrated" if stored_unrated(server) else "assessed" if scores else "unassessed",
         trust_score=None if hidden else server.trust_score,
         verdict=None if hidden else server.verdict,
-        risk_tier=None if hidden else server.risk_tier,
+        risk_tier=stated if hidden or stated else server.risk_tier,
         last_assessed=server.last_assessed,
         scan_count=server.scan_count,
         axes=[AxisScore.model_validate(s, from_attributes=True) for s in shown_scores(db, scores)],

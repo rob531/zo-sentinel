@@ -361,8 +361,11 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "listing_sha256": _explain.listing_fingerprint(reg.name, reg.registry_source, reg.url,
                                                        reg.description),
     }
+    view["package_listings"] = _package_listings(db, server_id, reg.url)
+    view["package_urls"] = list(dict.fromkeys(view["package_listings"].values()))
     mv = _latest_model_version(db, server_id)
-    if mv is None:
+    others = _rating.other_records(db, [server_id]).get(server_id, ())
+    if mv is None and not _served.gate(reg.url, reg.name, {}, others).get("report"):
         return view
     if mv in HYBRID_MODEL_VERSIONS:
         view.update(held_back=False, hybrid=True)
@@ -370,7 +373,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         McpLlmAxisScore.server_id == server_id,
         McpLlmAxisScore.model_version == mv)).scalars().all()
     labels = {r.axis_name: r.label for r in rows if r.label}
-    gate = _served.gate(reg.url, reg.name, labels)
+    gate = _served.gate(reg.url, reg.name, labels, others)
     published = _served.published_tier(reg.url, reg.name, labels, gate)
     ts = max((r.scored_at for r in rows if r.scored_at), default=None) or reg.last_assessed
     overall = next((r for r in rows if r.axis_name == "overall_risk"), None)
@@ -386,6 +389,8 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
         "cap_maintainer": cap_maintainer(gate),
         "axis_certainty": {r.axis_name: r.p_top for r in rows if r.p_top is not None},
+        # A decision below Critical that a recognised publisher's cap keeps from setting the tier.
+        "capped_decision": gate.get("capped_decision"),
     })
     # The publisher's own trust and security pages (app/publisher_links.py). Display only.
     view["publisher_links"] = _publisher_links.for_listing(reg.url, gate)
@@ -395,6 +400,16 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         # The tier comes from the report, so the model's own overall label and certainty move to the note.
         view.update(report=gate["report"], model_tier=gate["original_overall_risk"], evidence=None)
         view["axes"].pop("overall_risk", None)
+        if not labels.get("overall_risk"):
+            # With no score of ours at all there is nothing of ours to date, or to call out of date.
+            view.update(unscored=True, scored_at=ts if rows else None)
+        if view["held_back"]:
+            # The hold hides our model's labels, and a record is not one: the record's tier shows, every
+            # model label (its axes, its own tier, the publisher cap) stays hidden.
+            view.update(held_back=False, labels_withheld=True, axes={}, axis_certainty={}, model_tier=None,
+                        report=_served.without_model_label(gate["report"]), trusted_cap=False,
+                        cap_basis=None, cap_lowered=False, cap_raw_tier=None, cap_maintainer=None)
+            return view
     # Too little behind the rating: show no tier (rating_evidence.py). Off unless UNRATED_DISPLAY=1.
     if not view["held_back"]:
         shown, ev = _rating.published(db, reg, labels, published)
@@ -420,6 +435,25 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     return view
 
 
+def _package_listings(db, server_id: str, url: Optional[str]) -> dict:
+    """{listing id: package page} for every listing of this server that is one, the shown listing's own
+    first, then those with a reported release. The advisory files are keyed by package page, and the
+    main listing is often the repository."""
+    from .identity import package_candidates
+    found = [(server_id, url)] + sorted(package_candidates(db, server_id),
+                                        key=lambda x: (_compromised.compromised_versions(x[1]) is None, x[0]))
+    return {sid: u for sid, u in found if _compromised.package_key(u)}
+
+
+def package_first(view: dict, asked_id: str) -> dict:
+    """The view with the package page of the listing that was asked for in front, when it is one: a
+    question about a version is about that package, whichever listing answers for the server."""
+    mine = (view.get("package_listings") or {}).get(asked_id)
+    if mine:
+        view["package_urls"] = [mine] + [u for u in view["package_urls"] if u != mine]
+    return view
+
+
 def tier_phrase(view: dict) -> str:
     if view.get("report"):
         if view["report"].get("kind") == "version_floor":
@@ -435,27 +469,38 @@ def tier_phrase(view: dict) -> str:
 
 
 def report_note(view: dict) -> str:
-    """Why the tier is what it is, for a repository a published report names. Plain text."""
+    """Why the tier is what it is, for a server with a standing record. Plain text."""
+    note = _record_note(view)
+    where = view["report"].get("listing_url")
+    return note + (f" The record is about another listing of this server: {where}." if where else "")
+
+
+def _record_note(view: dict) -> str:
     r = view["report"]
+    # No sentence about our model's own estimate where there is none, or where the hold hides it.
+    tier = view.get("model_tier")
+    own_estimate = (f" Our model's own estimate, from the public listing alone, was {tier.capitalize()}."
+                    if tier else "")
+    estimated = f" Our model estimated {tier.capitalize()} from the listing alone." if tier else ""
+    if view.get("unscored"):
+        own_estimate = estimated = " Our model has not rated this listing."
     day = datetime.strptime(r["date"], "%Y-%m-%d")
     if r.get("kind") == "version_floor":
         return (f"{r['source']} record {r['advisory']}, published {day.day} {day:%B %Y}, {r['finding']}. "
                 f"This rating comes from that record, last checked {r.get('checked') or 'recently'}, and it "
-                f"ends once a release the record does not list has stood for two weeks. Our model's own "
-                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+                f"ends once a release the record does not list has stood for two weeks.{own_estimate}")
     if r.get("kind") == "decided_tier":
         # Wording agreed with Argon on 2026-12-28 (RATING-WORDING-20261228). Still behind its own
         # switch (RATING_CHANGE_GATE_TIERS). It says who read what, never why the code is that way:
         # "as written", not "by design", because a reading cannot know the maintainer's intent.
         when = f"read the linked public file on {day.day} {day:%B %Y} and agreed that {r['finding']}."
         lasts = "This rating applies to that version until re-checked after a code or model change."
-        model = f"Our model estimated {view['model_tier'].capitalize()} from the listing alone."
         if r.get("direction") == "lower":
             return (f"Two AI models from different vendors, neither seeing the other's verdict, {when} "
-                    f"A lower rating does not mean the code is free of risk. {lasts} {model}")
+                    f"A lower rating does not mean the code is free of risk. {lasts}{estimated}")
         return (f"Two different AI models, the second without seeing the first's verdict, {when} "
                 f"{str(r.get('tier') or view['tier']).capitalize()} means the code can do consequential "
-                f"things as written, not that anyone did something wrong. {lasts} {model}")
+                f"things as written, not that anyone did something wrong. {lasts}{estimated}")
     if r.get("kind") == "own_review" and r.get("decision_id"):
         # Wording agreed with Argon on 2026-12-28 (RATING-WORDING-CRITICAL-20261228), for rows the rating
         # judge decided: two models read one pinned public file. "Public files", not "code", because the
@@ -464,22 +509,33 @@ def report_note(view: dict) -> str:
                 f"public file on {day.day} {day:%B %Y} and agreed that {r['finding']}. Critical means the "
                 f"file as written hides what it does or points to, or fetches, runs or collects something "
                 f"the listing leaves out. This rating applies to that version until re-checked after a file "
-                f"or model change. Our model estimated {view['model_tier'].capitalize()} from the listing alone."
+                f"or model change.{estimated}"
                 # Rating judge's ruling of 2026-12-30, word for word; the date is the pinned read's.
                 + (f" The repository is no longer public. This rating rests on the code as we read it "
                    f"on {day.day} {day:%B %Y}." if r.get("not_public") else ""))
     if r.get("kind") == "own_review":
         return (f"Our review of this repository's public code on {day.day} {day:%B %Y} found that "
-                f"{r['finding']}. This rating comes from that review. Our model's own "
-                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+                f"{r['finding']}. This rating comes from that review.{own_estimate}")
     if r.get("says"):
         # The report identifies the repository without printing its path, so say what it does say.
         return (f"{r['source']}'s report of {day.day} {day:%B %Y} {r['says']}. This rating comes from "
-                f"{r.get('basis') or 'that report'}. Our model's own "
-                f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+                f"{r.get('basis') or 'that report'}.{own_estimate}")
     return (f"{r['source']}'s report of {day.day} {day:%B %Y} names this repository "
-            f"{r['finding']}. This rating comes from that report. Our model's own "
-            f"estimate, from the public listing alone, was {view['model_tier'].capitalize()}.")
+            f"{r['finding']}. This rating comes from that report.{own_estimate}")
+
+
+def decision_note(view: dict) -> str:
+    """The finding of a decision that a recognised publisher's cap keeps from setting the tier, or ''."""
+    r = view.get("capped_decision")
+    if not r or view["held_back"] or view["status"] not in ("scored", "unrated"):
+        return ""
+    day = datetime.strptime(r["date"], "%Y-%m-%d")
+    where = r.get("listing_url")
+    return (f"Two different AI models, the second without seeing the first's verdict, read the linked public "
+            f"file on {day.day} {day:%B %Y} and agreed that {r['finding']}. From that reading alone the rating "
+            f"would be {r['tier'].capitalize()}. Published by a recognised official publisher, so the label is "
+            f"shown no higher than Medium."
+            + (f" The record is about another listing of this server: {where}." if where else ""))
 
 
 def indexable(view: dict) -> bool:
@@ -599,10 +655,13 @@ def _stated_purpose_html(view: dict) -> str:
 
 
 def _compromised_versions_html(view: dict) -> str:
-    """Dated line on past compromised releases of this exact package. Off unless switched on."""
-    e = _compromised.compromised_versions(view.get("url"))
-    if not e:
-        return ""
+    """Dated line on past compromised releases of each exact package this server is listed under. Off
+    unless switched on."""
+    found = [_compromised.compromised_versions(u) for u in _versions.package_urls(view)]
+    return "".join(_compromised_line(e) for e in found if e)
+
+
+def _compromised_line(e: dict) -> str:
     return (f'<p class="note"><b>{_esc(_compromised.label(e))}.</b> {_esc(_compromised.sentence(e))} '
             f'<a href="{_esc(e["advisory_url"])}" rel="nofollow noopener">Advisory {_esc(e["advisory"])}</a>. '
             f'{_esc(_compromised.NOTE)}</p>')
@@ -671,6 +730,11 @@ def render_page(view: dict) -> str:
             tier_html += f'<p class="note">{_esc(HYBRID_NOTE)}</p>'
         if cap_note(view):
             tier_html += f'<p class="note">{_esc(cap_note(view))}</p>'
+        if decision_note(view):
+            tier_html += (f'<p class="note">{_esc(decision_note(view))} '
+                          f'<a href="{_esc(view["capped_decision"]["url"])}" rel="nofollow noopener">See the file</a>. '
+                          f'<a href="/dispute?server_id={_esc(sid)}" rel="nofollow">Contest this or report a '
+                          'change</a>.</p>')
         rows = []
         basis = axis_basis(view)
         for a in AXES:
@@ -697,8 +761,9 @@ def render_page(view: dict) -> str:
                           f'behind this rating</a> (JSON).</p>')
     when = view["scored_at"].strftime("%Y-%m-%d") if view["scored_at"] else "not yet"
     stale = (' <b>This assessment may be out of date.</b>'
-             if view["status"] in ("scored", "unrated") and _is_stale(view["scored_at"]) else "")
-    if view["status"] in ("scored", "unrated") and not stale:
+             if view["status"] in ("scored", "unrated") and not view.get("unscored")
+             and _is_stale(view["scored_at"]) else "")
+    if view["status"] in ("scored", "unrated") and not view.get("unscored") and not stale:
         _d = _answer_envelope.dated(view["scored_at"], lifetime_days=STALE_DAYS, now=datetime.now(timezone.utc))
         if _d.get("in_date"):
             stale = f' Treat as out of date after {_esc(_d["valid_until"][:10])}.'
@@ -1013,8 +1078,12 @@ def versions_download(server_id: str, request: Request, version: Optional[str] =
         _arm_timeout(db, 4000)
         canon, _settled = canonical_info(db, server_id)
         if canon != server_id and _SAFE_ID.match(canon):
-            server_id = canon
+            asked, server_id = server_id, canon
+        else:
+            asked = server_id
         view = load_public_view(db, server_id)
+        if view is not None:
+            package_first(view, asked)
     if view is None:
         return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)
     if version is not None:

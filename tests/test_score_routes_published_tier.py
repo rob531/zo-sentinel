@@ -272,7 +272,13 @@ def test_the_requested_id_stays_visible(client, duplicates, route):
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_a_held_back_duplicate_answers_as_itself(client, duplicates, route):
+def test_a_held_back_duplicate_answers_as_itself(client, db, duplicates, route):
+    """The record on its main listing states its tier too; nothing of the model's shows."""
+    row, model, count = answers(client, "pay-dup")[route]
+    assert (row["label"], model, count) == ("HIGH", None, 1) and row["p_top"] in (None, "")
+    assert _asked(client, route, "pay-dup") is None
+    db.get(ServerIdentity, "pay-dup").canonical_server_id = "plain"      # a main listing without a record
+    db.commit()
     assert answers(client, "pay-dup")[route] == (None, None, 0)
     assert _asked(client, route, "pay-dup") is None
 
@@ -359,16 +365,36 @@ def test_dry_run_fails_when_an_answer_is_not_the_pages(eng, tmp_path, monkeypatc
     assert {r["server_id"] for r in rows if r.get("off_page")} == {"axis-critical"}
 
 
-def test_dry_run_flags_a_critical_record_that_is_not_shown(eng, db, tmp_path, monkeypatch, capsys):
-    """A second listing with a record of its own, behind a main listing without one; and a held-back one."""
+def test_dry_run_checks_every_critical_record_and_flags_one_that_is_not_shown(
+        eng, db, tmp_path, monkeypatch, capsys):
+    """A second listing with a record of its own, behind a main listing without one; a held-back one; and
+    one without a score."""
+    from app import rating_view
+    db.add(McpServerRegistry(server_id="unscored", name="u", url=REPORTED, risk_tier="unassessed"))
     db.add(McpServerRegistry(server_id="rec-dup", name="d", url=REPORTED, risk_tier="LOW"))
     db.add(ServerIdentity(server_id="rec-dup", base_key="b", identity_key="k", identity_class="repo", rule="t",
                           canonical_server_id="plain"))
     db.get(McpServerRegistry, "x402-pay").url = REPORTED
     db.commit()
     code, totals = _totals(_tool(), tmp_path, monkeypatch, capsys)
+    assert code == 0 and totals["critical_records"] == {"checked": 4, "not_scored": 0, "flagged": []}
+    assert totals["off_page"] == totals["off_record"] == totals["detail_fields_disagree"]["after"] == 0
+    rows = [json.loads(x) for x in (tmp_path / "o.jsonl").read_text(encoding="utf-8").splitlines()]
+    after = {}
+    for r in rows:
+        after.setdefault(r["server_id"], set()).add((r["answer_after"], r["page_tier"]))
+    for sid in ("plain", "rec-dup", "x402-pay", "unscored"):
+        assert after[sid] == {("CRITICAL", "CRITICAL")}, sid
+
+    real = rating_view.other_records
+    monkeypatch.setattr(rating_view, "other_records", lambda d, ids: {})
+    monkeypatch.setattr(rating_view, "record_row", lambda sid, overall: rating_view.published_row(
+        McpLlmAxisScore(server_id=sid, axis_name="overall_risk"), {**overall, "tier": None}))
+    code, totals = _totals(_tool(), tmp_path, monkeypatch, capsys)
+    monkeypatch.setattr(rating_view, "other_records", real)
     flagged = {r["server_id"]: r["reason"] for r in totals["critical_records"]["flagged"]}
-    assert code == 1 and flagged == {"rec-dup": "main_listing_answers", "x402-pay": "held_back"}
+    assert code == 1 and flagged == {"rec-dup": "main_listing_answers", "x402-pay": "held_back",
+                                     "unscored": "no_overall_label"}
 
 
 def test_dry_run_session_refuses_writes(eng, tmp_path):

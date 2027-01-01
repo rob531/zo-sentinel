@@ -49,8 +49,7 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()
-    if not scores:
-        raise HTTPException(status_code=404, detail="Server not found")
+    unscored = not scores
     # The SERVED row per axis, the same pick as GET /axis-scores/summary/{id}
     # (axis_scores_query_api) and /servers/{id}/axis-scores-summary: the operator serving
     # allowlist first (POSTMORTEM_20261030), then the newest scored_at per axis. This used to
@@ -68,12 +67,15 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
             newest[s.axis_name] = s
     scores = [newest[k] for k in sorted(newest)]
 
+    # overall_risk is the published tier; the model's own label for it is the last column of that row.
+    scores, model_overall = published_scores(db, server_id, scores)
+    if unscored and not scores:        # a public report states a tier without a score of ours
+        raise HTTPException(status_code=404, detail="Server not found")
+
     output = StringIO()
     writer = csv.writer(output)
     if include_headers:
         writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger", "model_overall_risk"])
-    # overall_risk is the published tier; the model's own label for it is the last column of that row.
-    scores, model_overall = published_scores(db, server_id, scores)
     for score in scores:
         writer.writerow([
             score.axis_name,

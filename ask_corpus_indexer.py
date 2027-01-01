@@ -202,6 +202,10 @@ def _served_for(db: Session, servers: Sequence[McpServerRegistry]) -> Dict[str, 
         held, pool_ok = set(ids), False
     released = {i for i in held if pool_ok and mvs.get(i) in S.HYBRID_MODEL_VERSIONS}
 
+    # A public report, version floor or decided rating is not a hidden label: its tier shows, with no axes.
+    from app.rating_view import record_gates
+    stated = record_gates(db, held - released) if pool_ok else {}
+
     out: Dict[str, tuple] = {}
     for sid in sids:
         canon = cmap.get(sid, sid)
@@ -213,6 +217,9 @@ def _served_for(db: Session, servers: Sequence[McpServerRegistry]) -> Dict[str, 
             ans = sid
         else:
             ans = canon
+        if ans in stated:
+            out[sid] = (stated[ans]["published_overall_risk"], WITHHELD, {})
+            continue
         if ans in held and ans not in released:
             out[sid] = (WITHHELD, WITHHELD, {})
             continue

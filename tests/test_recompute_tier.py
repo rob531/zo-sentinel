@@ -137,8 +137,10 @@ def test_control_impersonation_flag_blocks_the_cap():
     assert r["tier"] == "CRITICAL"
 
 
-def test_control_report_does_not_give_a_tier_to_an_unrated_label():
+def test_a_report_needs_no_overall_label():
     r = T.recompute({"labels": {"overall_risk": "UNKNOWN"}, "facts": {"named_report": True}})
+    assert r["status"] == T.RECOMPUTED and r["tier"] == "CRITICAL"
+    r = T.recompute({"labels": {"overall_risk": "UNKNOWN"}, "facts": {"named_report": False}})
     assert r["status"] == T.RECOMPUTED and r["tier"] is None
 
 

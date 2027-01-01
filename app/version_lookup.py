@@ -180,7 +180,8 @@ def answer(view: dict, version_text: str) -> Optional[dict]:
                "for the listing as a whole.")
     if requested is None:
         return {**out, "text": not_one}
-    rec = _store.for_url(view.get("url"))
+    # The first package this server is listed under: the listing that was asked for, when it is one.
+    rec = next((r for r in map(_store.for_url, _page.package_urls(view)) if r), None)
     if not rec:
         return {**out, "answer": "no_version_data",
                 "text": ("We hold no per-version record for this listing. Any rating shown is for "

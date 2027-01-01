@@ -145,12 +145,20 @@ def get_verdict_axis_detail(
     # 'unknown'): this endpoint is public/unauthenticated. The response KEY stays because an external
     # consumer may read it.
     mv = _latest_model_version(db, server_id)
-    if mv is None:
+    hidden = reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv)
+    # The tier a public report, version floor or decided rating states is not a model label: it shows for a
+    # held-back listing, and a public report shows for one with no score.
+    overall = _rating.published_overall(db, reg) if reg is not None else None
+    recorded = bool(overall and overall["gate"]["report"])
+    if mv is None and not recorded:
         raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
-    if reg is not None and _served.is_hidden(reg.name, reg.description, reg.url, mv):
+    if hidden or mv is None:
         # Agent-payments pool under recalibration: its page shows no labels, so neither does this.
-        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=None, axes={},
-                                         derived=DerivedFields(), risk_tier=None, scored_at=None,
+        stated = overall["tier"] if recorded else None
+        return VerdictAxisDetailResponse(server_id=server_id, name=name, verdict=stated,
+                                         axes={"overall_risk": AxisDetail(label=stated)} if recorded else {},
+                                         derived=DerivedFields(published_overall_risk=stated),
+                                         risk_tier=stated, scored_at=None,
                                          requested_server_id=req_out)
 
     rows = (
@@ -169,10 +177,9 @@ def get_verdict_axis_detail(
 
     # One tier: the one the page publishes (a report, floor, decision, cap or the model's label).
     model_overall, unrated = labels.get("overall_risk"), False
-    if reg is None:
+    if overall is None:
         gate = _served.gate(None, None, labels)
     else:
-        overall = _rating.published_overall(db, reg)
         gate, unrated = overall["gate"], overall["unrated"]
         rows = [_rating.published_row(r, overall) if r.axis_name == "overall_risk" else r for r in rows]
     # verdict, risk_tier and derived.published_overall_risk are this one value; None = the page shows none.
@@ -187,6 +194,8 @@ def get_verdict_axis_detail(
                                 p_danger=r.p_danger, probs=_probs(r.probs))
         for r in rows
     }
+    if recorded:                # a record sets the tier whether or not the model gave an overall label
+        axes.setdefault("overall_risk", AxisDetail(label=tier))
 
     return VerdictAxisDetailResponse(
         server_id=server_id,

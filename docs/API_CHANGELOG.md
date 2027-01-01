@@ -11,4 +11,5 @@ Dated notes on changes to what the public JSON routes answer. Newest first.
   A listing whose rating rests on a public report, a version floor or a Critical decision still answers CRITICAL.
 - `GET /export/{id}`, `/servers/{id}/risk_axes`, `/axis-scores/summary/{id}`, `/servers/{id}/axis-scores-summary`:
   `overall_risk` is the published overall rating. The model's own label is in `model_overall_risk` (last column in the
-  CSV). A second listing of a server answers with its main listing; `requested_server_id` carries the id asked for.
+  CSV). Where a public record sets the rating of a listing that has no score of ours, or whose model labels are held
+  back, the overall row carries that rating and no figures. A second listing of a server answers with its main listing; `requested_server_id` carries the id asked for.

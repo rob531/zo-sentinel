@@ -27,7 +27,7 @@ code (app.public_pages.load_public_view), never taken from the new answer. UNRAT
 score routes and the overall axis answer null for it. A line whose new answer is not page_tier has
 off_page: true and is counted in off_page (must be 0).
 
-critical_records: every scored listing with a public report, version floor or judge Critical decision is
+critical_records: every listing with a public report, version floor or judge Critical decision is
 checked, changed or not. One that does not answer CRITICAL on every surface is in `flagged`, with the reason.
 
 The exit code is 1 when off_record, off_page, the "after" disagreements or the flagged records are not 0.
@@ -167,18 +167,21 @@ def is_page_answer(surface, answer, page) -> bool:
 
 
 def critical_record(db, reg):
-    """None when this listing has no record that sets CRITICAL, else (answers, reason). answers is None
-    when the listing that answers was never scored; reason is None when every surface says CRITICAL."""
+    """None when this listing has no record that sets CRITICAL, else (answers, reason). answers is None when
+    neither it nor the listing that answers was ever scored and the record needs a score (every record but a
+    public report does); reason is None when every surface says CRITICAL."""
     from sqlalchemy import select
 
     from app import rating_view as RV
     from app.models import McpLlmAxisScore as Score
     from trust_gating_override import REPORTED_TIER, reported
-    if reported(reg.url) is None:
+    record = reported(reg.url)
+    if record is None:
         return None
     main = RV.pool_safe_canonical(db, reg.server_id)
     rows = db.execute(select(Score).where(Score.server_id == main)).scalars().all()
-    if not rows:
+    if not rows and record.get("kind") and db.execute(
+            select(Score.id).where(Score.server_id == reg.server_id).limit(1)).first() is None:
         return None, None
     answers = {SCORE: _overall(RV.published_scores(db, main, newest_per_axis(rows))[0]), **new_detail(db, main)}
     if set(answers.values()) == {REPORTED_TIER}:
@@ -190,14 +193,14 @@ def critical_record(db, reg):
     return answers, "no_overall_label" if _overall(newest_per_axis(rows)) is None else "not_critical"
 
 
-def surely_same(reg, rows) -> bool:
-    """True only when no surface can change, decided without a query: one label everywhere, no record,
-    no CRITICAL axis beside a lower tier, and enough answered axes that the Unrated rule cannot apply
+def surely_same(reg, rows, others=()) -> bool:
+    """True only when no surface can change, decided without a query: one label everywhere, no record
+    (others: those on the server's other listings), no CRITICAL axis beside a lower tier, and enough answered axes that the Unrated rule cannot apply
     whatever our own checks found."""
     import rating_evidence as R
     import served_tier as S
     from serving_version_order import serving_version_order
-    if serving_version_order() or len({r.model_version for r in rows}) != 1:
+    if others or serving_version_order() or len({r.model_version for r in rows}) != 1:
         return False
     labels = {r.axis_name: r.label for r in rows if r.label}
     gate = S.gate(reg.url, reg.name, labels)
@@ -248,6 +251,7 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
     from app.identity import canonical_map, enabled
     from app.models import McpLlmAxisScore as Score, McpServerRegistry as Reg, ServerIdentity as Ident
     import served_tier as S
+    from trust_gating_override import reported
 
     seen, scored, off, last, changed = 0, 0, 0, "", {}
     listings, per_rule, moves = set(), collections.Counter(), collections.Counter()
@@ -278,7 +282,7 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
         if not regs:
             break
         last, ids = regs[-1].server_id, [r.server_id for r in regs]
-        canon, scores = canonical_map(db, ids), collections.defaultdict(list)
+        canon, scores, others = canonical_map(db, ids), collections.defaultdict(list), RV.other_records(db, ids)
         for r in db.execute(select(Score).where(Score.server_id.in_(ids))).scalars():
             scores[r.server_id].append(r)
         for reg in regs:
@@ -291,11 +295,11 @@ def run(db, write, batch: int = 1000, progress=None) -> dict:
                     records["flagged"].append({"server_id": reg.server_id, "name": reg.name, "url": reg.url,
                                                "reason": reason, "answers": answers,
                                                "page_tier": page_tier(db, reg.server_id)})
-            rows = scores.get(reg.server_id)
-            if not rows:
-                continue
-            scored += 1
-            if surely_same(reg, rows):
+            rows = scores.get(reg.server_id, [])
+            if not rows and not others.get(reg.server_id) and reported(reg.url) is None:
+                continue                                   # no score and no record: no tier, before or after
+            scored += bool(rows)
+            if rows and surely_same(reg, rows, others.get(reg.server_id, ())):
                 continue
             if canon[reg.server_id] != reg.server_id and not (
                     S.held_back(reg.name, reg.description, reg.url)

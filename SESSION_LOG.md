@@ -312,6 +312,10 @@ Routes: PUT /servers/{id}/verdict (removed)
 ## 2026-12-31T21:10:00Z
 Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
 Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)
+
+## 2026-12-31T23:00:00Z
+One server gives one answer: a public report, version floor or decided rating on any listing of a server is what every listing of it shows (page, badge, tool, per-server routes, registry sync). A report on a repository covers links into its sub-folders. The agent-payments hold hides the model's labels, not a public record. A package listing keeps its version facts when a repository listing answers for it. Dry run for the rating judge: tools/evidence/server_record_dry_run.py. After deploy: one full tools/rescore/apply_risk_tier_backfill.py --apply. A public report needs no model score beneath it. A decision below Critical does not lift a verified publisher's cap: the page carries its finding as a note.
+Routes: /s/{id}, /badge/{id}.svg, /evidence/{id}, /versions/{id}, /mcp, /api/verdict/{id}, /api/servers, /api/compare, /api/scan, /api/ask, /api/watchlist, /verdict/{id}/detail, /verdict_summary/{id}, /entity/{id}, /servers/{id}/verdict, /servers/{id}/scoring-consistency, /servers/search, /servers
 ## 2026-12-31T21:55:00Z
 Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
 Routes: none changed while the switch is off

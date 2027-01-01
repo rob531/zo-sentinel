@@ -111,10 +111,10 @@ def _cited_tier(db: Session, server_id: str) -> Optional[str]:
     (app.rating_view.pool_safe_canonical), and a tier the held-back pool hides
     (app.rating_view.tier_hidden) is withheld (None). Any read failure withholds."""
     try:
-        from app.rating_view import pool_safe_canonical, tier_hidden
+        from app.rating_view import pool_safe_canonical, record_tier, tier_hidden
         ans = pool_safe_canonical(db, server_id)
         if tier_hidden(db, ans):
-            return None
+            return record_tier(db, ans)      # None unless a public record states a tier
         reg = db.get(McpServerRegistry, ans)
         return reg.risk_tier if reg is not None else None
     except Exception:  # noqa: BLE001 -- never cite a tier we could not check

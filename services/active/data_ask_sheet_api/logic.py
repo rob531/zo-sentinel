@@ -189,30 +189,17 @@ def get_data_ask_sheet(
             }
             tools_by_kind[kind] = "UNKNOWN"
 
-    handshake_row = None
-    if selected_date is not None:
-        handshake_row = session.execute(
-            select(McpHandshakeReading)
-            .where(
-                McpHandshakeReading.server_id == server_id,
-                McpHandshakeReading.read_date <= selected_date,
-            )
-            .order_by(
-                McpHandshakeReading.read_date.desc(),
-                McpHandshakeReading.id.desc(),
-            )
-            .limit(1)
-        ).scalars().first()
-    else:
-        handshake_row = session.execute(
-            select(McpHandshakeReading)
-            .where(McpHandshakeReading.server_id == server_id)
-            .order_by(
-                McpHandshakeReading.read_date.desc(),
-                McpHandshakeReading.id.desc(),
-            )
-            .limit(1)
-        ).scalars().first()
+    # The handshake is the newest reading the caller asked for: the newest of all when no date was
+    # given (tool rows can lag a newer sign-in-required reading), else the newest on or before it.
+    handshake_query = select(McpHandshakeReading).where(McpHandshakeReading.server_id == server_id)
+    if read_date is not None:
+        handshake_query = handshake_query.where(McpHandshakeReading.read_date <= read_date)
+    handshake_row = session.execute(
+        handshake_query.order_by(
+            McpHandshakeReading.read_date.desc(),
+            McpHandshakeReading.id.desc(),
+        ).limit(1)
+    ).scalars().first()
 
     if handshake_row is None:
         handshake = _unknown_handshake()

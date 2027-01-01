@@ -231,7 +231,7 @@ def test_alternatives_do_not_offer_the_same_server(site):
         site.readings(sid)
     for sid in (CANON, ALIAS):
         assert [a["server_id"] for a in site.get("/api/alternatives/" + sid)["alternatives"]] == [SOLO]
-    assert [a["server_id"] for a in site.get("/api/alternatives/" + SOLO)["alternatives"]] == [ALIAS, CANON]
+    assert [a["server_id"] for a in site.get("/api/alternatives/" + SOLO)["alternatives"]] == [CANON]
 
 
 # ---- scores ----

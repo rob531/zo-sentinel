@@ -4,6 +4,9 @@ Dated notes on changes to what the public JSON routes answer. Newest first.
 
 ## 2027-01-01
 
+- `GET /api/alternatives/{server_id}`: a server that is listed under several directories is offered once, not once per
+  listing. The listing shown is the server's main one when it has a tool list, otherwise the listing with the most
+  matching tools; `matching_tool_count` is that listing's count.
 - `GET /api/action-safety/{server_id}`: `handshake.sign_in_required` is `false` only when the server gave its tool list
   without sign-in, and `"UNKNOWN"` when the tool list was not asked for or nothing was established. Without `read_date`
   the answer joins the newest detailed read with the newest names-only read; each tool carries `read_date` and

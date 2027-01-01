@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from url_host_match import host_is
 import sys
 sys.path.insert(0, '/home/workspace')
 import os
@@ -189,7 +190,7 @@ def enrich_with_external_metadata(server_id: str, url: str, current_metadata: Di
     enriched = dict(current_metadata)
     if not url:
         return enriched
-    if 'npmjs.com' in url or 'npmjs.org' in url:
+    if host_is(url, 'npmjs.com', 'npmjs.org'):
         parts = url.split('/')
         if 'package' in parts:
             idx = parts.index('package')

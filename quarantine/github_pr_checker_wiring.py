@@ -4,6 +4,7 @@ github_pr_checker_wiring.py -- GitHub PR Checker Webhook Wiring Daemon.
 Listens for GitHub webhook events, extracts MCP server identifiers,
 queries mcp_server_registry, and posts status checks back to GitHub.
 """
+from url_host_match import host_is
 import os
 import json
 import hmac
@@ -177,7 +178,7 @@ def parse_npm_identifier(identifier: str) -> Optional[Dict[str, str]]:
             return {"name": parts[1], "scope": parts[0], "source": "npm"}
     
     # Handle github.com/repo format
-    if "github.com" in identifier:
+    if host_is(identifier, "github.com"):
         match = re.search(r"github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)", identifier)
         if match:
             return {"name": match.group(2), "owner": match.group(1), "source": "github"}

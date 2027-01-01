@@ -4,6 +4,7 @@ mcp_profiler.py -- ZO-SENTINEL MCP server profiling utility.
 Profiles MCP servers by fetching manifest/package.json and extracting metadata.
 Used as pre-assessment enrichment before signal scoring.
 """
+from url_host_match import host_is
 import requests
 import json
 import logging
@@ -62,21 +63,21 @@ def determine_server_type(url: str, manifest: Optional[Dict] = None) -> str:
     domain = parsed.netloc.lower()
     path = parsed.path.lower()
     
-    if "github.com" in domain:
+    if host_is(domain, "github.com"):
         return "github"
-    if "npmjs.com" in domain or "registry.npmjs.org" in domain:
+    if host_is(domain, "npmjs.com"):
         return "npm"
-    if "vercel.com" in domain or "now.sh" in domain:
+    if host_is(domain, "vercel.com", "now.sh"):
         return "vercel"
-    if "fly.dev" in domain or "fly.io" in domain:
+    if host_is(domain, "fly.dev", "fly.io"):
         return "fly"
-    if "railway.app" in domain:
+    if host_is(domain, "railway.app"):
         return "railway"
-    if "render.com" in domain:
+    if host_is(domain, "render.com"):
         return "render"
-    if "heroku.com" in domain:
+    if host_is(domain, "heroku.com"):
         return "heroku"
-    if "docker.io" in domain or "ghcr.io" in domain:
+    if host_is(domain, "docker.io", "ghcr.io"):
         return "docker"
     if path.endswith(".json") or (manifest and "version" in manifest and "name" in manifest):
         if "npm" in str(manifest) or "node" in str(manifest):
@@ -390,7 +391,7 @@ def profile_mcp(url: str, timeout: float = DEFAULT_TIMEOUT) -> Dict[str, Any]:
     
     parsed = urlparse(url)
     
-    if "github.com" in parsed.netloc:
+    if host_is(parsed.netloc, "github.com"):
         manifest = fetch_package_json_from_github(url, timeout)
         if manifest:
             manifest_source = "github_package_json"
@@ -453,9 +454,9 @@ def profile_mcp(url: str, timeout: float = DEFAULT_TIMEOUT) -> Dict[str, Any]:
         if not profile.get("github_info") and manifest.get("repository"):
             repo = manifest["repository"]
             if isinstance(repo, str):
-                if repo.startswith("https://github.com"):
+                if host_is(repo, "github.com") and repo.startswith("https://"):
                     profile["github_info"] = {"url": repo}
-                elif repo.startswith("github.com"):
+                elif host_is(repo, "github.com") and not repo.startswith(("http://", "https://")):
                     profile["github_info"] = {"url": f"https://{repo}"}
     
     profile["profile_hash"] = compute_profile_hash(profile)

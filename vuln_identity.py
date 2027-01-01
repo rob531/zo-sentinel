@@ -34,6 +34,7 @@ Two more limits under the switch, both about WHICH LISTING an advisory lands on 
     several servers and is none of them, so no listing takes a repository link from it.
 """
 from __future__ import annotations
+from url_host_match import host_is
 
 import os
 import re
@@ -187,8 +188,8 @@ def server_identities(url: Optional[str], name: Optional[str],
     if page:
         ids.add(page)
     # A bare github.com/owner/name in the NAME field (some registries store it).
-    if name and ("github.com" in name.lower() or "/" in name):
-        rk2 = repo_key(name if "github.com" in name.lower()
+    if name and (host_is(name, "github.com") or "/" in name):
+        rk2 = repo_key(name if host_is(name, "github.com")
                        else f"github.com/{name}")
         if rk2:
             ids.add(rk2)

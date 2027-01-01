@@ -290,7 +290,8 @@ def test_a_repository_that_is_no_longer_public_keeps_its_rating_and_says_so(monk
     # the date of the pinned read. Every other decided row is worded exactly as before.
     monkeypatch.setenv(D.ENV_SWITCH, "1")
     import datetime as _dt
-    assert D.NOT_PUBLIC == {"crngo/mcp-cli", "tradingai-pro/trading-agent-skills"} and D.NOT_PUBLIC <= set(D.DECIDED)
+    assert D.NOT_PUBLIC == {"crngo/mcp-cli", "tradingai-pro/trading-agent-skills", "samihalawa/brevo-mcp"}
+    assert D.NOT_PUBLIC <= set(D.DECIDED) | set(D.DECIDED_TIERS)
     for repo in sorted(D.DECIDED):
         url = "https://github.com/" + repo
         for model in ("LOW", "MEDIUM", "HIGH"):
@@ -393,3 +394,31 @@ def test_a_row_decided_while_unrated_needs_the_tier_underneath():
         assert I.entry_from(r)[0] is None
     finally:
         I.MODEL_TIERS.clear()
+
+
+def test_a_decided_tier_whose_repository_is_no_longer_public_keeps_its_rating_and_says_so(monkeypatch):
+    # Rating judge, 2027-01-01: samihalawa/brevo-mcp (decided High) answers not found. The rating stays
+    # on the code as read; the page gains the same fixed line and loses the link to the file.
+    monkeypatch.setenv(D.ENV_SWITCH, "1")
+    monkeypatch.setenv(D.ENV_TIERS, "1")
+    from tests.test_public_pages import _view
+    gone = sorted(D.NOT_PUBLIC & set(D.DECIDED_TIERS))
+    assert gone == ["samihalawa/brevo-mcp"]
+    still = next(r for r in sorted(D.DECIDED_TIERS) if r not in D.NOT_PUBLIC)
+    for repo in gone + [still]:
+        e = D.DECIDED_TIERS[repo]
+        url = "https://github.com/" + repo
+        g = T.trust_gate(url, "x", {"overall_risk": e["old_tier"]})
+        assert g["published_overall_risk"] == e["tier"] and g["report"]["kind"] == "decided_tier"
+        note = P.report_note({"report": g["report"], "model_tier": e["old_tier"], "tier": e["tier"]})
+        h = P.render_page(_view(url=url, tier=e["tier"], model_tier=e["old_tier"], report=g["report"],
+                                server_id=e["server_id"]))
+        if repo in D.NOT_PUBLIC:
+            assert g["report"]["not_public"] is True
+            assert note.endswith(" The repository is no longer public. This rating rests on the code as we "
+                                 "read it on 1 January 2027.") and note.count("no longer public") == 1
+            assert "See the file" not in h and e["pinned"] not in h and "no longer public" in h
+        else:
+            assert "not_public" not in g["report"] and "no longer public" not in note
+            assert "See the file</a>." in h
+        assert not any(w in note.lower() for w in I.BANNED)

@@ -495,12 +495,15 @@ def _record_note(view: dict) -> str:
         # "as written", not "by design", because a reading cannot know the maintainer's intent.
         when = f"read the linked public file on {day.day} {day:%B %Y} and agreed that {r['finding']}."
         lasts = "This rating applies to that version until re-checked after a code or model change."
+        # Rating judge's ruling of 2026-12-30, word for word, as for own_review rows below.
+        gone = (f" The repository is no longer public. This rating rests on the code as we read it "
+                f"on {day.day} {day:%B %Y}." if r.get("not_public") else "")
         if r.get("direction") == "lower":
             return (f"Two AI models from different vendors, neither seeing the other's verdict, {when} "
-                    f"A lower rating does not mean the code is free of risk. {lasts}{estimated}")
+                    f"A lower rating does not mean the code is free of risk. {lasts}{estimated}{gone}")
         return (f"Two different AI models, the second without seeing the first's verdict, {when} "
                 f"{str(r.get('tier') or view['tier']).capitalize()} means the code can do consequential "
-                f"things as written, not that anyone did something wrong. {lasts}{estimated}")
+                f"things as written, not that anyone did something wrong. {lasts}{estimated}{gone}")
     if r.get("kind") == "own_review" and r.get("decision_id"):
         # Wording agreed with Argon on 2026-12-28 (RATING-WORDING-CRITICAL-20261228), for rows the rating
         # judge decided: two models read one pinned public file. "Public files", not "code", because the

@@ -111,7 +111,7 @@ def compute_risk_tier(server_id: str, db: Session) -> dict:
     reg = db.get(McpServerRegistry, server_id)
     name = reg.name if reg else None
     url = reg.url if reg else None
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
 
     published_tier = gate.get("published_overall_risk")
     if published_tier:

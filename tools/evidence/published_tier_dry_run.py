@@ -135,7 +135,7 @@ def old_detail(db, reg, rows) -> dict:
     if RV.published(db, reg, labels, tier)[0] == RV.R.UNRATED:
         return {TIER: RV.R.UNRATED, VERDICT: RV.R.UNRATED, AXIS: None, DERIVED: RV.R.UNRATED}
     return {TIER: tier, VERDICT: reg.risk_tier, AXIS: labels.get("overall_risk"),
-            DERIVED: S.gate(reg.url, reg.name, labels).get("published_overall_risk")}
+            DERIVED: S.gate(reg.url, reg.name, labels, source=reg.registry_source).get("published_overall_risk")}
 
 
 def new_detail(db, sid) -> dict:
@@ -203,7 +203,7 @@ def surely_same(reg, rows, others=()) -> bool:
     if others or serving_version_order() or len({r.model_version for r in rows}) != 1:
         return False
     labels = {r.axis_name: r.label for r in rows if r.label}
-    gate = S.gate(reg.url, reg.name, labels)
+    gate = S.gate(reg.url, reg.name, labels, source=reg.registry_source)
     tier = S.published_tier(reg.url, reg.name, labels, gate)
     if not tier or gate["report"] or not (tier == labels.get("overall_risk") == reg.risk_tier):
         return False

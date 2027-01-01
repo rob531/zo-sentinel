@@ -148,7 +148,7 @@ def get_recommendations(
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     published_risk = gate.get("published_overall_risk") or labels.get("overall_risk") or "UNKNOWN"
 
     # CRITICAL override: if any axis has p_critical > 0.7, that axis is CRITICAL regardless

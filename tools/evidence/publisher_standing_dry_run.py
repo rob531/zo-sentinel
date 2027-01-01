@@ -12,8 +12,12 @@ is withheld stays withheld here: neither side names a tier.
 
     DATABASE_URL=<url> python tools/evidence/publisher_standing_dry_run.py --rule all --out <dir>
 
+Every row says in `evidence` what shows that the publisher is not the one its link or name suggests,
+read from the listing that gives the answer. Nothing shown against a publisher must mean no row: a row
+without evidence is a fault in the rule, is counted in `rows_without_evidence`, and the exit code is 3.
+
 Writes <out>/<rule>.jsonl (only listings whose answer changes) and <out>/<rule>.summary.json. Prints
-the summaries, which hold totals only. Exit 0 = measured; 2 = a named rule is not in this checkout.
+the summaries, which hold totals only. Exit 0 = measured; 2 = a named rule is not in this checkout; 3 = a row has no evidence.
 """
 from __future__ import annotations
 
@@ -32,7 +36,7 @@ import trust_gating_override as T  # noqa: E402
 
 # rule -> (the name in trust_gating_override that carries it, that name's value with the rule off)
 RULES = {
-    "registry_namespace": ("_namespace_differs", lambda: lambda org, name: False),
+    "registry_namespace": ("_other_account", lambda: lambda org, name, source: None),
     "customer_named_hosts": ("CUSTOMER_NAMED_SUFFIXES", tuple),
     "dot_segments": ("_has_dot_segment", lambda: lambda path: False),
     "brand_in_name_part": ("_label_parts", lambda: lambda label: [label]),
@@ -48,15 +52,13 @@ def available() -> list:
 @contextlib.contextmanager
 def in_force(*rules):
     """trust_gating_override with only these rules in force. Restored on exit."""
-    saved = {"SHARED_TENANT_SUFFIXES": T.SHARED_TENANT_SUFFIXES}
+    saved = {}
     try:
         for rule in available():
             if rule in rules:
                 continue
             attr, off = RULES[rule]
             saved[attr] = getattr(T, attr)
-            if rule == "customer_named_hosts":     # the shared list holds these suffixes too
-                T.SHARED_TENANT_SUFFIXES = tuple(s for s in T.SHARED_TENANT_SUFFIXES if s not in saved[attr])
             setattr(T, attr, off())
         yield
     finally:
@@ -64,20 +66,20 @@ def in_force(*rules):
             setattr(T, attr, value)
 
 
-def _standing(url, name) -> tuple:
+def _standing(url, name, source) -> tuple:
     """Everything these rules can move, before any label is read."""
-    g = T.trust_gate(url, name, {})
-    return g["trust_basis"], g["masquerade_flag"], T._repo_key(url)
+    g = T.trust_gate(url, name, {}, source)
+    return g["trust_basis"], g["standing_org"], g["masquerade_flag"], T._repo_key(url)
 
 
 def _registry(db):
-    """(server_id, name, url) of every listing, in pages, so no cursor stays open."""
+    """(server_id, name, url, source) of every listing, in pages, so no cursor stays open."""
     from sqlalchemy import select
 
     from app.models import McpServerRegistry as Reg
     last = ""
     while True:
-        rows = db.execute(select(Reg.server_id, Reg.name, Reg.url).where(Reg.server_id > last)
+        rows = db.execute(select(Reg.server_id, Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id > last)
                           .order_by(Reg.server_id).limit(5000)).all()
         if not rows:
             return
@@ -92,10 +94,10 @@ def touched(db, rules) -> tuple:
 
     def flush():
         with in_force():
-            old = [_standing(u, n) for _, n, u in page]
+            old = [_standing(u, n, s) for _, n, u, s in page]
         for rule in rules:
             with in_force(*(available() if rule == "all" else [rule])):
-                out[rule] |= {sid for (sid, n, u), was in zip(page, old) if _standing(u, n) != was}
+                out[rule] |= {sid for (sid, n, u, s), was in zip(page, old) if _standing(u, n, s) != was}
 
     for row in _registry(db):
         page.append(tuple(row))
@@ -107,16 +109,24 @@ def touched(db, rules) -> tuple:
     return out, total
 
 
-def _with_aliases(db, ids) -> list:
-    """These listings and every listing they answer for."""
+def _families(db, ids) -> dict:
+    """{server_id: every listing of its server} for these listings and all others of the same servers. One
+    server gives one answer, and a record on any listing of it counts, so a rule that moves one listing can
+    change what the others show."""
     from sqlalchemy import select
 
     from app.models import ServerIdentity as SI
-    ids, out = sorted(ids), set(ids)
+    ids, main = sorted(ids), {}
     for i in range(0, len(ids), CHUNK):
-        out |= set(db.execute(select(SI.server_id).where(
-            SI.canonical_server_id.in_(ids[i:i + CHUNK]))).scalars())
-    return sorted(out)
+        main.update((s, m) for s, m in db.execute(select(SI.server_id, SI.canonical_server_id).where(
+            SI.server_id.in_(ids[i:i + CHUNK]))))
+    servers = {m: {m} for m in (main.get(s, s) for s in ids)}
+    mains = sorted(servers)
+    for i in range(0, len(mains), CHUNK):
+        for sid, m in db.execute(select(SI.server_id, SI.canonical_server_id).where(
+                SI.canonical_server_id.in_(mains[i:i + CHUNK]))):
+            servers[m].add(sid)
+    return {s: members for members in servers.values() for s in members}
 
 
 def answer(db, sid) -> dict:
@@ -128,17 +138,50 @@ def answer(db, sid) -> dict:
     flag = T.is_masquerade(v["url"], v["name"])
     if v["held_back"]:
         return {"status": "withheld", "tier": None, "impersonation_flag": flag}
-    rep = v.get("report")
+    rep, whose = v.get("report"), f" ({v['cap_org']})" if v.get("cap_org") else ""
     if rep:
         record = "decision " + str(rep.get("decision_id") or rep.get("date")) if rep.get("decision_id") \
             or rep.get("kind") == "decided_tier" else f"{rep.get('kind') or 'report'}: {rep.get('source')}"
     elif v["trusted_cap"] and v.get("cap_lowered"):
-        record = "cap: " + str(v.get("cap_basis"))
+        record = "cap: " + str(v.get("cap_basis")) + whose
     else:
         record = "rule: unrated" if v["status"] == "unrated" else "model label"
     return {"status": v["status"], "tier": v["tier"], "model_tier": v.get("cap_raw_tier"),
-            "standing": v.get("cap_basis") if v["trusted_cap"] else None,
+            "standing": str(v.get("cap_basis")) + whose if v["trusted_cap"] else None,
             "impersonation_flag": flag, "record": record}
+
+
+def evidence(rules, url, name, source) -> list:
+    """Plain sentences: what in this listing shows that the publisher is not the one suggested."""
+    out, org, host = [], T.github_org(url), T.host_of(url) or ""
+    if "registry_namespace" in rules and org in T.VERIFIED_GITHUB_ORGS:
+        account = T._other_account(org, name, source)
+        if account:
+            out.append(f"The official MCP Registry verified that the GitHub account '{account}' listed this entry; "
+                       f"the repository it names belongs to the organisation '{org}'. " +
+                       (f"'{account}' is itself a verified organisation, so the entry has the standing of "
+                        f"'{account}', not of '{org}'." if account in T.VERIFIED_GITHUB_ORGS else
+                        f"'{account}' is not a verified organisation, so the entry has no organisation standing."))
+    if "customer_named_hosts" in rules:
+        out += [f"The host's first label '{host.split('.')[0]}' is a name chosen by a customer of the service "
+                f"at '{s.lstrip('.')}'; the host is the customer's." for s in T.CUSTOMER_NAMED_SUFFIXES
+                if host.endswith(s)]
+    if "dot_segments" in rules:
+        with in_force(*(r for r in available() if r != "dot_segments")):
+            named = T.github_org(url)
+        opened = T._opened_owner(url)
+        if named and org is None and named != opened:
+            out.append(f"The link's first path part is '{named}', but its path has dot segments and opens "
+                       f"'{opened or 'the home page'}'.")
+    if "brand_in_name_part" in rules:
+        with in_force(*(r for r in available() if r != "brand_in_name_part")):
+            whole = T.is_masquerade(url, name)
+        if not whole and T.is_masquerade(url, name):
+            for label in [org or "", *host.split(".")]:
+                out += [f"The part '{p}' of '{label}' is a changed spelling of the brand '{T._fold(p)}'."
+                        for p in T._label_parts(label)
+                        if T._fold(p) in T.WELL_KNOWN_BRANDS and T._plain(p) != T._fold(p)]
+    return out
 
 
 def directions(was: dict, now: dict) -> list:
@@ -162,7 +205,8 @@ def measure(db, rule, moved) -> tuple:
     from app import rating_view as RV
     from app.models import McpServerRegistry as Reg
     on = available() if rule == "all" else [rule]
-    ids = _with_aliases(db, moved)
+    family = _families(db, moved)
+    ids = sorted(family)
     basis = {s: RV.pool_safe_canonical(db, s) for s in ids}
     before, after = {}, {}
     with in_force():
@@ -172,7 +216,7 @@ def measure(db, rule, moved) -> tuple:
         for b in set(basis.values()):
             after[b] = answer(db, b)
     rows, count, moves = [], collections.Counter(), collections.Counter()
-    still_capped = 0
+    still_capped = unproven = 0
     for sid in ids:
         was, now = before[basis[sid]], after[basis[sid]]
         if was == now:
@@ -180,19 +224,26 @@ def measure(db, rule, moved) -> tuple:
         reg = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id == sid)).first()
         if reg is None:
             continue
+        why = []                        # from the listing that answers, else from the one the rule moved
+        for s in [basis[sid], *sorted(family[sid] & set(moved))]:
+            src = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id == s)).first()
+            why = why or (evidence(on, src[1], src[0], src[2]) if src else [])
+        unproven += not why
         way = directions(was, now)
         count.update(way)
         moves[f"{was.get('tier') or was['status']}->{now.get('tier') or now['status']}"] += 1
         still_capped += now.get("record") == "cap: model_estimate"
         rows.append({"rule": rule, "server_id": sid, "name": reg[0], "url": reg[1], "source": reg[2],
                      "answered_by": basis[sid], "directions": way, "answer_before": was, "answer_after": now,
-                     "states_the_answer": now.get("record")})
+                     "states_the_answer": now.get("record"), "evidence": " ".join(why) or None})
     return rows, {
         "rule": rule, "listings_whose_standing_or_flag_moves": len(moved), "listings_looked_at": len(ids),
         "answers_changed": len(rows), "directions": dict(sorted(count.items())),
         "tiers": dict(sorted(moves.items())),
         "still_lowered_by_the_model_maintainer_label": still_capped,
-        "next_step": "zero live changes" if not rows else "packet to the judge"}
+        "rows_without_evidence": unproven,
+        "next_step": "zero live changes" if not rows else
+                     "rework the rule: a row has no evidence" if unproven else "packet to the judge"}
 
 
 def run(db, rules) -> dict:
@@ -272,6 +323,8 @@ def main(argv=None) -> int:
         db.close()
     write(results, a.out)
     print(json.dumps([s for _, s in results.values()], indent=1))
+    if any(s.get("rows_without_evidence") for _, s in results.values()):
+        return 3
     return 2 if any(rows is None for rows, _ in results.values()) else 0
 
 

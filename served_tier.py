@@ -47,11 +47,13 @@ def is_hidden(name, description, url, model_version: Optional[str]) -> bool:
 _RANK = {t: i for i, t in enumerate(TIERS)}
 
 
-def gate(url: Optional[str], name: Optional[str], labels: Mapping, others: Sequence[tuple] = ()) -> dict:
+def gate(url: Optional[str], name: Optional[str], labels: Mapping, others: Sequence[tuple] = (),
+         source: Optional[str] = None) -> dict:
     """trust_gate over the newest model_version's axis labels (trust_gate reads overall_risk and
     maintainer_trust only), then the records that stand on the server's other listings.
 
-    others: (url, name, labels) of the other listings of the same server that carry a record. One
+    source: the listing's registry_source, which decides whose standing a registry entry has.
+    others: (url, name, labels, source) of the other listings of the same server that carry a record. One
     server gives one answer, so the most severe public report, version floor or decided rating that
     stands on any of its listings is the answer of this one too (rating judge, 2026-12-31). Whether a
     record stands is read on the listing it is about, from that listing's own labels when it has any.
@@ -60,12 +62,12 @@ def gate(url: Optional[str], name: Optional[str], labels: Mapping, others: Seque
     A report, a version floor or a Critical decision shows through any cap. A decision below Critical does
     not lift a cap that rests on a verified organisation or host (rule of 2026-12-28, kept 2026-12-31),
     wherever the decision sits: the result then carries it as "capped_decision", for a note."""
-    own = trust_gate(url, name, labels)
+    own = trust_gate(url, name, labels, source)
     best, basis = own, own.get("trust_basis") or ""
     verified = basis.startswith("verified_publisher:")
     blocked = _capped_decision(url, own) if verified else None
-    for o_url, o_name, o_labels in others:
-        g = trust_gate(o_url, o_name, o_labels if (o_labels or {}).get("overall_risk") else labels)
+    for o_url, o_name, o_labels, *o_source in others:
+        g = trust_gate(o_url, o_name, o_labels if (o_labels or {}).get("overall_risk") else labels, *o_source)
         shown = _RANK.get(best.get("published_overall_risk"), -1)
         rank = _RANK.get(g.get("published_overall_risk"), -1)
         if (verified and (g.get("report") or {}).get("kind") == "decided_tier" and rank > _RANK[CAP_TIER]
@@ -79,7 +81,7 @@ def gate(url: Optional[str], name: Optional[str], labels: Mapping, others: Seque
     # As on a listing's own record: only a decided rating leaves the model's maintainer estimate standing.
     keep = best["report"].get("kind") == "decided_tier" and basis.startswith("model_maintainer_")
     return {**own, "published_overall_risk": best["published_overall_risk"], "capped": False,
-            "trusted": keep, "trust_basis": basis if keep else None, "display_label": best["display_label"],
+            "trusted": keep, "trust_basis": basis if keep else None, "standing_org": None, "display_label": best["display_label"],
             "report": {**best["report"], "listing_url": best["url"]}}
 
 
@@ -97,9 +99,10 @@ def without_model_label(report: Mapping) -> dict:
 
 
 def published_tier(url: Optional[str], name: Optional[str], labels: Mapping,
-                   gate_result: Optional[dict] = None, others: Sequence[tuple] = ()) -> Optional[str]:
+                   gate_result: Optional[dict] = None, others: Sequence[tuple] = (),
+                   source: Optional[str] = None) -> Optional[str]:
     """The tier the public page shows for these labels, or None (no publishable tier)."""
-    g = gate_result if gate_result is not None else gate(url, name, labels, others)
+    g = gate_result if gate_result is not None else gate(url, name, labels, others, source)
     p = (g.get("published_overall_risk") or labels.get("overall_risk") or "")
     p = p.upper() if isinstance(p, str) else ""
     return p if p in TIERS else None
@@ -107,8 +110,8 @@ def published_tier(url: Optional[str], name: Optional[str], labels: Mapping,
 
 def registry_target(model_version: Optional[str], labels: Mapping, url: Optional[str],
                     name: Optional[str], description: Optional[str],
-                    others: Sequence[tuple] = ()) -> Optional[str]:
-    """What mcp_server_registry.risk_tier must hold for this server. others: see gate().
+                    others: Sequence[tuple] = (), source: Optional[str] = None) -> Optional[str]:
+    """What mcp_server_registry.risk_tier must hold for this server. others, source: see gate().
 
     * a public report, version floor or decided rating stands on any listing -> the tier it states,
       held back or not: the hold hides the model's labels, never a record.
@@ -120,7 +123,7 @@ def registry_target(model_version: Optional[str], labels: Mapping, url: Optional
     * otherwise                            -> the published tier, or 'unassessed' when the newest
       model_version has no publishable overall label.
     """
-    g = gate(url, name, labels, others)
+    g = gate(url, name, labels, others, source)
     if g.get("report"):
         return published_tier(url, name, labels, g)
     if is_hidden(name, description, url, model_version):

@@ -71,6 +71,14 @@ VERIFIED_HOST_SUFFIXES = (
     ".atlassian.com", ".databricks.com",
     ".twilio.com", ".sendgrid.com", ".shopify.com", ".paypal.com",
 )
+# Under these verified suffixes the left-most label is a name the vendor's customer chose for a resource of
+# their own: <bucket>, <machine>.<region>, <resource>, <account>, <vault>. Such a host is the customer's. The
+# vendor's exact host (storage.googleapis.com) is the vendor's and keeps its standing, so these are matched as
+# suffixes only, apart from SHARED_TENANT_SUFFIXES. Add one only when the vendor documents the form.
+CUSTOMER_NAMED_SUFFIXES = (
+    ".storage.googleapis.com", ".cloudapp.azure.com", ".openai.azure.com", ".documents.azure.com",
+    ".vault.azure.net",
+)
 # Multi-tenant hosts: a verified-looking suffix here proves NOTHING about the
 # publisher (anyone can deploy). Never grant host-trust on these.
 SHARED_TENANT_SUFFIXES = (
@@ -788,7 +796,38 @@ def _host_verified(host: str | None) -> bool:
         return False
     if any(host == s.lstrip(".") or host.endswith(s) for s in SHARED_TENANT_SUFFIXES):
         return False
+    if any(host.endswith(s) for s in CUSTOMER_NAMED_SUFFIXES):
+        return False
     return any(host == s.lstrip(".") or host.endswith(s) for s in VERIFIED_HOST_SUFFIXES)
+
+
+# registry_source of a listing read from the official MCP Registry. That registry lets a GitHub account list
+# only under io.github.<its own login>, so on such a listing, and only there, the name proves the account.
+OFFICIAL_REGISTRY_SOURCE = "mcp_registry"
+_ACCOUNT_NAMESPACE = re.compile(r"io\.github\.([a-z0-9][a-z0-9-]*)/[^/\s]+")
+
+
+def _other_account(org: str, name: str | None, source: str | None) -> str | None:
+    """The GitHub account that listed this official-registry entry, when it is not org; else None.
+
+    None means nothing shows that org is not the publisher, so the answer stays as it is: a listing from any
+    other source, or a domain namespace (it proves a domain, and says nothing against the organisation)."""
+    if source != OFFICIAL_REGISTRY_SOURCE or not isinstance(name, str):
+        return None
+    m = _ACCOUNT_NAMESPACE.fullmatch(name.strip().lower())
+    return m.group(1) if m and m.group(1) != org else None
+
+
+def _standing_org(org: str | None, name: str | None, source: str | None) -> str | None:
+    """The verified organisation whose standing a listing has through the repository of org, or None.
+
+    Standing follows the account that published the entry: where the registry shows that another account
+    did, the entry has that account's own standing if it is itself a verified organisation, else none.
+    It never has the standing of the organisation it only links to."""
+    if org not in VERIFIED_GITHUB_ORGS:
+        return None
+    publisher = _other_account(org, name, source) or org
+    return publisher if publisher in VERIFIED_GITHUB_ORGS else None
 
 
 def is_masquerade(url: str | None, name: str | None) -> bool:
@@ -823,9 +862,11 @@ def _label_parts(label: str) -> list[str]:
     return [label, *(p for p in re.split(r"[-_]", label) if p and p != label)]
 
 
-def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -> dict:
+def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
+               source: str | None = None) -> dict:
     """Calibrate the published verdict. axis_labels: {axis_name: LABEL} incl.
-    'overall_risk' and (ideally) 'maintainer_trust'. Returns the override record."""
+    'overall_risk' and (ideally) 'maintainer_trust'. source: the listing's registry_source,
+    when the caller holds it. Returns the override record."""
     safe_url = url if isinstance(url, str) else None
     safe_name = name if isinstance(name, str) else None
 
@@ -854,9 +895,10 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
     host = host_of(safe_url)
 
     masquerade = is_masquerade(safe_url, safe_name)
-    trust_basis = None
+    trust_basis = standing_org = None
     if not masquerade:
-        if org and org in VERIFIED_GITHUB_ORGS:
+        standing_org = _standing_org(org, safe_name, source)
+        if standing_org:
             trust_basis = "verified_publisher:github_org"
         elif _host_verified(host):
             trust_basis = "verified_publisher:host"
@@ -933,6 +975,8 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
         "capped": changed,
         "trusted": bool(trust_basis),
         "trust_basis": trust_basis,
+        # whose standing it is, for a github_org basis: the publishing account's, not always the linked owner's
+        "standing_org": standing_org if trust_basis == "verified_publisher:github_org" else None,
         "masquerade_flag": masquerade,
         "display_label": display,
         "report": report,
@@ -952,8 +996,23 @@ def _self_test() -> int:
     r_host_port = trust_gate("https://api.stripe.com:443/mcp", "Stripe", {"overall_risk": "CRITICAL"})
     check("legit_host_with_port_capped", r_host_port["trusted"] and r_host_port["trust_basis"] == "verified_publisher:host" and r_host_port["published_overall_risk"] == "MEDIUM")
 
+    for chost in ("madeup.storage.googleapis.com", "madeup.cloudapp.azure.com", "madeup.vault.azure.net"):
+        check(f"customer_named_host_{chost}", not trust_gate(f"https://{chost}/mcp", "x", {"overall_risk": "HIGH"})["trusted"])
+
+    check("vendor_exact_host_keeps_standing", trust_gate("https://storage.googleapis.com/x/mcp", "x", {"overall_risk": "HIGH"})["trusted"])
+
     r_git_plus = trust_gate("git+https://github.com/microsoft/mcp", "MS", {"overall_risk": "HIGH"})
     check("legit_git_plus_github_capped", r_git_plus["trusted"] and r_git_plus["published_overall_risk"] == "MEDIUM")
+
+    # An official-registry entry listed by another GitHub account has no standing from the organisation
+    for rname, rsource, held in (("io.github.microsoft/mcp", "mcp_registry", True), ("com.madeup/mcp", "mcp_registry", True),
+                                 ("io.github.madeup-owner/mcp", "glama", True), ("io.github.madeup-owner/mcp", None, True),
+                                 ("io.github.madeup-owner/mcp", "mcp_registry", False)):
+        rn = trust_gate("https://github.com/microsoft/mcp", rname, {"overall_risk": "CRITICAL"}, rsource)
+        check(f"registry_account_{rname}_{rsource}", rn["trusted"] is held)
+    for raccount, rorg in (("stripe", "microsoft"), ("microsoft", "stripe"), ("stripe", "stripe")):
+        rn = trust_gate(f"https://github.com/{rorg}/mcp", f"io.github.{raccount}/mcp", {"overall_risk": "HIGH"}, "mcp_registry")
+        check(f"standing_of_{raccount}_linking_{rorg}", rn["standing_org"] == raccount)
 
     # Control-(b): URL authority & GitHub org spoofing vectors MUST NOT grant trust
     spoofs = [

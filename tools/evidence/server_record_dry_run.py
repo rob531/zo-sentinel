@@ -121,7 +121,8 @@ def answer_before(db, server_id: str) -> str:
         labels = RV._served_labels(db, server_id)
         if (labels.get("overall_risk") or "").upper() not in RANK:      # no label stayed no label
             return ST.UNASSESSED
-        tier = ST.published_tier(reg.url, reg.name, labels, T.trust_gate(reg.url, reg.name, labels))
+        tier = ST.published_tier(reg.url, reg.name, labels, T.trust_gate(reg.url, reg.name, labels,
+                                                                                reg.registry_source))
         return RV.published(db, reg, labels, tier)[0] or ST.UNASSESSED
 
 

@@ -145,6 +145,7 @@ def export_verdicts_csv(
                 reg.url,
                 reg.name,
                 {"overall_risk": overall_label} if overall_label else {},
+                reg.registry_source,
             )
             published_risk = gate.get("published_overall_risk", overall_label)
 

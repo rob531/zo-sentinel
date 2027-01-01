@@ -359,7 +359,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels)
+    gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels, None)
 
     trusted = bool(gate.get("trusted"))
     trust_basis = gate.get("trust_basis")
@@ -504,7 +504,8 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
                         "trusted": None, "hidden": False, "tier_withheld": True})
             continue
         lab = by_sid.get(a, {})
-        gate = _served.gate(src.url, src.name, {k: lab.get(k) for k in lab}, others.get(a, ()))
+        gate = _served.gate(src.url, src.name, {k: lab.get(k) for k in lab}, others.get(a, ()),
+                            src.registry_source)
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,

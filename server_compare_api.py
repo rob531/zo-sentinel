@@ -123,7 +123,7 @@ def compare_servers(ids: str = Query(..., description="comma-separated server_id
         labels = {r.axis_name: r.label for r in rows if r.label}
         axes = {r.axis_name: AxisCell(label=r.label, label_index=r.label_index, p_top=r.p_top)
                 for r in rows}
-        gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels)
+        gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels, None)
         shown, _ev = _rating.published(db, reg, labels,
                                        gate.get("published_overall_risk") or labels.get("overall_risk"))
         if shown == UNRATED:

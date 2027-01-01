@@ -69,9 +69,9 @@ def _risk_tier_counts(session: Session) -> dict:
     """Published (trust-gated) risk tier histogram over the registry."""
     out: dict = {}
     rows = session.execute(select(McpServerRegistry.url, McpServerRegistry.name,
-                                  McpServerRegistry.risk_tier)).all()
-    for url, name, tier in rows:
-        gate = trust_gate(url, name, {"overall_risk": (tier or "").upper()})
+                                  McpServerRegistry.risk_tier, McpServerRegistry.registry_source)).all()
+    for url, name, tier, source in rows:
+        gate = trust_gate(url, name, {"overall_risk": (tier or "").upper()}, source)
         published = (gate.get("published_overall_risk") or tier or "UNKNOWN").upper()
         out[published] = out.get(published, 0) + 1
     return dict(sorted(out.items()))

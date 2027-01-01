@@ -49,7 +49,7 @@ def served_state(db: Session, requested: List[str]) -> List[dict]:
                 McpLlmAxisScore.server_id == sid,
                 McpLlmAxisScore.model_version == mv)).scalars().all()
             labels = {r.axis_name: r.label for r in rows if r.label}
-            gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels)
+            gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels, getattr(reg, "registry_source", None))
             shown, _ev = _rating.published(
                 db, reg, labels, gate.get("published_overall_risk") or labels.get("overall_risk"))
             shown_u = str(shown).upper() if shown else ""

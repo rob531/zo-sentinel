@@ -36,12 +36,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from trust_gating_override import trust_gate  # noqa: E402
 
 
-def cap_for(url, name, tier):
+def cap_for(url, name, tier, source=None):
     """(published_tier, trust_basis) if the trust cap changes `tier`, else None.
     Pure -- unit-tested without a DB."""
     if tier not in ("HIGH", "CRITICAL"):
         return None
-    r = trust_gate(url, name, {"overall_risk": tier, "maintainer_trust": None})
+    r = trust_gate(url, name, {"overall_risk": tier, "maintainer_trust": None}, source)
     pub = r.get("published_overall_risk")
     if r.get("capped") and pub and pub != tier:
         return pub, r.get("trust_basis")
@@ -50,13 +50,13 @@ def cap_for(url, name, tier):
 
 def apply_trust_cap(cur, apply_writes):
     """Pass every HIGH/CRITICAL registry row through the cap. Returns stats."""
-    cur.execute("""select server_id, url, name, risk_tier, metadata
+    cur.execute("""select server_id, url, name, risk_tier, metadata, registry_source
                    from mcp_server_registry where risk_tier in ('HIGH','CRITICAL')""")
     stats = {"checked": 0, "capped": 0}
     now = datetime.datetime.utcnow().isoformat()
-    for sid, url, name, tier, meta_raw in cur.fetchall():
+    for sid, url, name, tier, meta_raw, source in cur.fetchall():
         stats["checked"] += 1
-        capped = cap_for(url, name, tier)
+        capped = cap_for(url, name, tier, source)
         if not capped:
             continue
         stats["capped"] += 1

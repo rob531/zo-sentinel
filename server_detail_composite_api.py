@@ -158,7 +158,7 @@ def get_server_detail_summary(
             scored_at = r.scored_at.isoformat()
 
     # Apply trust gating to the published risk_tier
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     published_risk = gate.get("published_overall_risk") or labels.get("overall_risk")
     if gate.get("trusted") and risk_tier in ("HIGH", "CRITICAL"):
         # Override registry risk_tier with the capped trust-gated value

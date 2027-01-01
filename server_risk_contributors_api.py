@@ -124,7 +124,7 @@ def get_server_risk_contributors(
     reg = db.get(McpServerRegistry, server_id)
     url = reg.url if reg else None
     name = reg.name if reg else None
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     published_overall_risk = (
         gate.get("published_overall_risk") or model_overall_risk
     )

@@ -121,7 +121,7 @@ def get_risk_tier_readback(
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels)
+    gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels, getattr(reg, "registry_source", None))
 
     last_scanned_iso = None
     if reg and reg.last_scanned:

@@ -34,7 +34,7 @@ async def get_trust_gating_status(server_id: str, session=Depends(get_session)):
         "transparency": axis_scores.transparency_label
     }
 
-    gate_result = trust_gate(server.url, server.name, axis_labels)
+    gate_result = trust_gate(server.url, server.name, axis_labels, getattr(server, "registry_source", None))
 
     return {
         "server_id": server_id,

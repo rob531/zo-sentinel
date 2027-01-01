@@ -138,7 +138,7 @@ def get_risk_contributors(
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
 
     # Compute contributions
     raw_scores: Dict[str, float] = {}

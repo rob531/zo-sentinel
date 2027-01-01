@@ -228,7 +228,7 @@ def build_server_brief(db: Session, server_id: str) -> str:
     reg = load_registry_row(db, server_id) or {"server_id": server_id}
     rows = load_axis_rows(db, server_id)
     labels = {r["axis_name"]: r["label"] for r in rows if r.get("label")}
-    gate = trust_gate(reg.get("url"), reg.get("name"), labels)
+    gate = trust_gate(reg.get("url"), reg.get("name"), labels, reg.get("registry_source"))
     published = gate.get("published_overall_risk") or labels.get("overall_risk")
     if published:
         reg["published_risk_tier"] = published

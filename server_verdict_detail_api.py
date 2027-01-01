@@ -115,7 +115,7 @@ def get_verdict_detail(server_id: str, db: Session = Depends(get_session)) -> Ve
     risk_tier = reg.risk_tier if reg else None
 
     # 4. apply trust gating (capped published overall_risk)
-    gate = trust_gate(url, server_name, labels)
+    gate = trust_gate(url, server_name, labels, getattr(reg, "registry_source", None))
 
     # scored_at: use the latest axis scored_at
     scored_at = _latest_scored_at(db, server_id)

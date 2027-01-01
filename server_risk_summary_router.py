@@ -119,7 +119,7 @@ def get_risk_summary(server_id: str, db: Session = Depends(get_session)) -> Risk
             risk_tier = "UNKNOWN"
 
     # Apply trust gating (official publishers capped to MEDIUM)
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     if gate.get("trusted"):
         # Override risk tier for trusted publishers
         published_risk = gate.get("published_overall_risk")

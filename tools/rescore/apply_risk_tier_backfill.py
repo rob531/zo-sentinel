@@ -76,7 +76,7 @@ class TierLockBusy(RuntimeError):
 # ---------------------------------------------------------------------------- pure core (unit-tested)
 def plan_row(server_id: str, name, description, url, current: Optional[str],
              model_version: Optional[str], overall: Optional[str], maintainer: Optional[str],
-             withhold: bool = False, others: tuple = ()):
+             source: Optional[str] = None, withhold: bool = False, others: tuple = ()):
     """(target, change) for one registry row. target None = held back (leave untouched);
     change is (server_id, old, new) when the stored value must change, else None.
     withhold: this server is in withheld(), so a tier becomes UNRATED.
@@ -86,7 +86,7 @@ def plan_row(server_id: str, name, description, url, current: Optional[str],
         labels["overall_risk"] = overall
     if maintainer:
         labels["maintainer_trust"] = maintainer
-    target = ST.registry_target(model_version, labels, url, name, description, others)
+    target = ST.registry_target(model_version, labels, url, name, description, others, source)
     if target is None:
         return None, None
     if withhold and target in ST.TIERS:
@@ -102,7 +102,7 @@ def transition(old: Optional[str], new: str) -> str:
 
 def plan(rows: Iterable[tuple], held: frozenset = frozenset(),
          records: Optional[dict] = None) -> tuple[list, Counter]:
-    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer).
+    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer, source).
     held: the ids withheld() returned for these rows; records: what other_records() returned."""
     changes, stats = [], Counter()
     for r in rows:
@@ -294,30 +294,30 @@ fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS can
 mem AS (SELECT server_id, canon AS member FROM fam WHERE canon <> server_id
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon
         WHERE m.server_id <> f.server_id)
-SELECT mem.server_id, mem.member, r.url, r.name FROM mem
+SELECT mem.server_id, mem.member, r.url, r.name, r.registry_source FROM mem
 JOIN mcp_server_registry r ON r.server_id = mem.member
 ORDER BY mem.server_id, mem.member
 """
 
 
 def other_records(cur, rows: Iterable[tuple]) -> dict:
-    """{server_id: ((url, name, labels), ...)}: the other listings of each server in `rows` that a public
+    """{server_id: ((url, name, labels, source), ...)}: the other listings of each server in `rows` that a public
     report, a version floor or a decided rating names, for served_tier.registry_target. The same answer
     as app/rating_view.other_records gives the page."""
     from trust_gating_override import judge_decision, reported
     ids, named = sorted({r[0] for r in rows}), {}
     for i in range(0, len(ids), _BATCH):
         cur.execute(_OTHERS_SQL, (ids[i:i + _BATCH],))
-        for sid, member, url, name, *_ in cur.fetchall():
+        for sid, member, url, name, *source in cur.fetchall():
             if member != sid and (reported(url) or judge_decision(url)):
-                named.setdefault(sid, []).append((member, url, name))
-    members = sorted({m for found in named.values() for m, _, _ in found})
+                named.setdefault(sid, []).append((member, url, name, source[0] if source else None))
+    members = sorted({m for found in named.values() for m, *_ in found})
     if not members:
         return {}
     labels = {}
     for r in _rows_by_id(cur, members):
         labels[r[0]] = {k: v for k, v in (("overall_risk", r[6]), ("maintainer_trust", r[7])) if v}
-    return {sid: tuple((u, n, labels.get(m, {})) for m, u, n in found) for sid, found in named.items()}
+    return {sid: tuple((u, n, labels.get(m, {}), src) for m, u, n, src in found) for sid, found in named.items()}
 
 
 def on_file(cur, ids) -> dict:
@@ -421,14 +421,14 @@ def _new_evidence_ids(cur, since: _dt.datetime) -> set:
 
 _SELECT = """
 WITH reg AS (
-  SELECT server_id, name, description, url, risk_tier FROM mcp_server_registry WHERE {where}),
+  SELECT server_id, name, description, url, risk_tier, registry_source FROM mcp_server_registry WHERE {where}),
 lm AS (
   SELECT DISTINCT ON (s.server_id) s.server_id, s.model_version
   FROM mcp_llm_axis_scores s JOIN reg USING (server_id)
   {mv_filter}
   ORDER BY s.server_id, {rank}s.scored_at DESC NULLS LAST, s.model_version DESC)
 SELECT reg.server_id, reg.name, reg.description, reg.url, reg.risk_tier, lm.model_version,
-       o.label, m.label
+       o.label, m.label, reg.registry_source
 FROM reg
 LEFT JOIN lm ON lm.server_id = reg.server_id
 LEFT JOIN mcp_llm_axis_scores o ON o.server_id = lm.server_id AND o.model_version = lm.model_version

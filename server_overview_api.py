@@ -103,7 +103,7 @@ def get_server_overview(server_id: str, db: Session = Depends(get_session)) -> S
             overall_label = r.label
             overall_p_top = r.p_top
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     published_label = gate.get("published_overall_risk") or overall_label
     overall_risk = _axis_score_to_float(published_label)
 

@@ -45,7 +45,7 @@ for i in range(0, len(regs), 1000):
         cur_rows = {r[2]: (r[3], r[4]) for r in rs if r[1] == mv}
         lab = {k: v[0] for k, v in cur_rows.items() if v[0]}
         if ST.is_hidden(name, desc, url, mv): st["held_back"] += 1; continue
-        g = ST.gate(url, name, lab); pub = ST.published_tier(url, name, lab, g)
+        g = ST.gate(url, name, lab, source=src); pub = ST.published_tier(url, name, lab, g)
         if not pub: st["no_tier"] += 1; continue
         st["rated"] += 1
         known = [k for k, u in UNK.items() if (lab.get(k) or u).upper() != u]

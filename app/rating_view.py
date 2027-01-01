@@ -109,7 +109,7 @@ def evidence_from(source, name, url, description, meta, labels, obs, exposure) -
     current = bool(signin) or bool(obs and obs[0] == "unclear")
     outcome = obs[0] if current else None
     own = ["auth_strength"] if signin else []
-    basis = trust_gate(url, name, {})     # no labels: only the curated publisher list can match
+    basis = trust_gate(url, name, {}, source)     # no labels: only the curated publisher list can match
     if AE.maintainer_from_registry(source, name) or basis.get("trusted"):
         own.append("maintainer_trust")
     kind = R.kind_of(AE.listing_endpoints(url, meta), outcome, exposure)
@@ -146,22 +146,22 @@ def _served_labels(db, server_id: str) -> dict:
 # One statement for a whole batch: first each asked listing with its server's main listing, then every
 # other listing of those servers. A main listing counts only while its registry row exists (app/identity.py).
 _LISTINGS_SQL = """
-SELECT a.server_id AS asked, m.server_id AS main, m.server_id AS listing, m.url, m.name
+SELECT a.server_id AS asked, m.server_id AS main, m.server_id AS listing, m.url, m.name, m.registry_source
   FROM server_identity a JOIN mcp_server_registry m ON m.server_id = a.canonical_server_id
  WHERE a.server_id IN :ids
 UNION ALL
-SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name, r.registry_source
   FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
  WHERE s.canonical_server_id IN :ids AND s.server_id <> s.canonical_server_id
 UNION ALL
-SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name, r.registry_source
   FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
  WHERE s.canonical_server_id IN (SELECT a.canonical_server_id FROM server_identity a WHERE a.server_id IN :ids)
    AND s.server_id <> s.canonical_server_id"""
 
 
 def other_records(db, ids) -> dict:
-    """{server_id: [(url, name, labels)]}: the OTHER listings of each server that a public report, a
+    """{server_id: [(url, name, labels, source)]}: the OTHER listings of each server that a public report, a
     version floor or a decided rating names, for served_tier.gate. A server without one is left out.
     Fails open to {} (each listing then answers from its own records), like app/identity.py."""
     from sqlalchemy import bindparam, text
@@ -176,11 +176,11 @@ def other_records(db, ids) -> dict:
             sql = text(_LISTINGS_SQL).bindparams(bindparam("ids", expanding=True))
             main, named = {}, {}
             for i in range(0, len(ids), 1000):
-                for asked, canon, sid, url, name in db.execute(sql, {"ids": ids[i:i + 1000]}).all():
+                for asked, canon, sid, url, name, source in db.execute(sql, {"ids": ids[i:i + 1000]}).all():
                     if asked:
                         main[asked] = canon
                     if reported(url) or judge_decision(url):
-                        named.setdefault(canon, {})[sid] = (url, name)
+                        named.setdefault(canon, {})[sid] = (url, name, source)
             for sid in ids:
                 canon = main.get(sid, sid)
                 found = named.get(canon, {})
@@ -188,7 +188,7 @@ def other_records(db, ids) -> dict:
                     if other != sid:
                         if other not in labels:
                             labels[other] = _served_labels(db, other)
-                        out.setdefault(sid, []).append((*found[other], labels[other]))
+                        out.setdefault(sid, []).append((*found[other][:2], labels[other], found[other][2]))
     except Exception:  # noqa: BLE001 -- an overlay, never a reason to fail a read
         log.warning("records on other listings could not be read", exc_info=True)
         return {}
@@ -198,7 +198,8 @@ def other_records(db, ids) -> dict:
 def gate_for(db, reg, labels) -> dict:
     """served_tier.gate for one registry row, with the records on the server's other listings."""
     import served_tier as S
-    return S.gate(reg.url, reg.name, labels, other_records(db, [reg.server_id]).get(reg.server_id, ()))
+    return S.gate(reg.url, reg.name, labels, other_records(db, [reg.server_id]).get(reg.server_id, ()),
+                  reg.registry_source)
 
 
 def record_gates(db, ids) -> dict:
@@ -217,10 +218,10 @@ def record_gates(db, ids) -> dict:
         with db.begin_nested():
             others = other_records(db, ids)
             for i in range(0, len(ids), 1000):
-                for sid, url, name in db.execute(select(Reg.server_id, Reg.url, Reg.name)
+                for sid, url, name, source in db.execute(select(Reg.server_id, Reg.url, Reg.name, Reg.registry_source)
                                                  .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
                     if sid in others or reported(url) or judge_decision(url):
-                        g = S.gate(url, name, _served_labels(db, sid), others.get(sid, ()))
+                        g = S.gate(url, name, _served_labels(db, sid), others.get(sid, ()), source)
                         if g.get("report"):
                             out[sid] = {**g, "report": S.without_model_label(g["report"]),
                                         "original_overall_risk": None}

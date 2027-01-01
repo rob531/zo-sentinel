@@ -91,7 +91,7 @@ def _assess(server: McpServerRegistry, all_scores: list, others=(), stated=None)
         scores = []
 
     labels = {s.axis_name: s.label for s in scores if s.label}
-    gate = served_tier.gate(server.url, server.name, labels, others)
+    gate = served_tier.gate(server.url, server.name, labels, others, server.registry_source)
     published = None if unrated else served_tier.published_tier(server.url, server.name, labels, gate)
     if hidden:
         published = stated

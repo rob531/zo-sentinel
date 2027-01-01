@@ -365,7 +365,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
     view["package_urls"] = list(dict.fromkeys(view["package_listings"].values()))
     mv = _latest_model_version(db, server_id)
     others = _rating.other_records(db, [server_id]).get(server_id, ())
-    if mv is None and not _served.gate(reg.url, reg.name, {}, others).get("report"):
+    if mv is None and not _served.gate(reg.url, reg.name, {}, others, reg.registry_source).get("report"):
         return view
     if mv in HYBRID_MODEL_VERSIONS:
         view.update(held_back=False, hybrid=True)
@@ -373,7 +373,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         McpLlmAxisScore.server_id == server_id,
         McpLlmAxisScore.model_version == mv)).scalars().all()
     labels = {r.axis_name: r.label for r in rows if r.label}
-    gate = _served.gate(reg.url, reg.name, labels, others)
+    gate = _served.gate(reg.url, reg.name, labels, others, reg.registry_source)
     published = _served.published_tier(reg.url, reg.name, labels, gate)
     ts = max((r.scored_at for r in rows if r.scored_at), default=None) or reg.last_assessed
     overall = next((r for r in rows if r.axis_name == "overall_risk"), None)
@@ -384,7 +384,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
         # What the cap rests on: an exact organisation or own-host match, or only the model's estimate
         # of the maintainer. The page and the tool answer say which (cap_note).
-        "cap_basis": cap_basis(gate),
+        "cap_basis": cap_basis(gate), "cap_org": gate.get("standing_org"),
         # Whether the gate actually lowered the label, and from what (cap_note says nothing otherwise).
         "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
         "cap_maintainer": cap_maintainer(gate),

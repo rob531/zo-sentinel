@@ -87,6 +87,7 @@ def build_axis_escalation_report(
                 McpLlmAxisScore.scored_at,
                 McpServerRegistry.name,
                 McpServerRegistry.url,
+                McpServerRegistry.registry_source,
             )
             .outerjoin(
                 McpServerRegistry,
@@ -99,10 +100,10 @@ def build_axis_escalation_report(
         ).all()
 
     rows: List[dict] = []
-    for server_id, axis_name, p_top, escalated_to, scored_at, name, url in raw:
+    for server_id, axis_name, p_top, escalated_to, scored_at, name, url, source in raw:
         # trust_gate annotates verified publishers so an official server's
         # escalation is never read as a false positive against its maintainer.
-        gate = trust_gate(url, name, {})
+        gate = trust_gate(url, name, {}, source)
         rows.append({
             "server_id": str(server_id) if server_id is not None else None,
             "axis_name": str(axis_name),

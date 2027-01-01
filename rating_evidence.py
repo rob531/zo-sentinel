@@ -185,8 +185,10 @@ def has_description(description: Optional[str], name: Optional[str] = None) -> b
 
 
 def _bare(text: Any) -> str:
-    """Letters and digits only, lower case: "Acme Notes." and "acme-notes" say the same thing."""
-    return re.sub(r"[^0-9a-z]+", "", str(text or "").lower())
+    """Letters and digits only, in any script, case folded: "Acme Notes." and "acme-notes" say the
+    same thing, and a description written in Chinese or Russian is still a description."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKC", str(text or "")).casefold() if c.isalnum())
 
 
 def assess(labels: Mapping[str, Any], description: Optional[str], name: Optional[str] = None,

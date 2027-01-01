@@ -18,6 +18,14 @@ def test_a_description_that_only_repeats_the_name_is_no_description():          
     assert R.has_description("owner", "owner/acme-notes")       # the owner alone is not the name
 
 
+def test_a_description_in_another_script_is_a_description():
+    for text in ("每日AI热点新闻聚合服务", "Сервер для работы с заметками", "노트 관리 서버", "ノート管理サーバー",
+                 "เซิร์ฟเวอร์จัดการบันทึก", "AIHOT 每日热点"):
+        assert R.has_description(text, "AIHOT"), text
+    assert not R.has_description("ＡＩＨＯＴ。", "aihot")            # full-width letters are the same name
+    assert not R.has_description("Straße", "STRASSE")
+
+
 def test_a_security_tool_is_not_self_declared_malicious():                      # FL002
     for text in ("Detects malicious MCP servers before your agent connects.",
                  "Scans for MCP attacks and tool poisoning.",

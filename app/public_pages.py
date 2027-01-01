@@ -554,6 +554,18 @@ def _answered(axis: str, shown) -> bool:
     return (str(label or "").strip().upper() or _RE.NO_ANSWER.get(axis)) != _RE.NO_ANSWER.get(axis)
 
 
+# A description of this many words or fewer, links aside, is too short to say that a label rests on it.
+THIN_WORDS = 3
+_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\W_]+(?:['\u2019.-][^\W_]+)*")
+
+
+def thin_description(description) -> bool:
+    """A description that is there but is only a link or a few words ("MCP server"). Scripts written
+    without spaces are counted by character, so a full Chinese or Japanese sentence is not thin."""
+    text = str(description or "").strip()
+    return bool(text) and len(_WORD.findall(re.sub(r"https?://\S+", " ", text))) <= THIN_WORDS
+
+
 def axis_basis(view: dict) -> dict:
     """{axis: {"basis", "unknown_reason", "line"}} for the axes on the page, or {} when off or unusable.
     Reads only what the view already holds; changes no label."""
@@ -573,7 +585,12 @@ def axis_basis(view: dict) -> dict:
         # while this is on (render_page) and the page cannot say two things about one label.
         own = r.get("basis") in (_basis.OBSERVED, _basis.VERIFIED)    # the evidence line has its own date
         when = "" if own else (f" Read {ts:%Y-%m-%d}." if ts else " The read date was not recorded.")
-        if r.get("state") == _basis.ANSWERED:
+        if (r.get("state") == _basis.ANSWERED and r.get("basis") == _basis.LISTING
+                and thin_description(view.get("description"))
+                and not (a == "maintainer_trust" and view.get("cap_basis") == "publisher")):   # our list, not the text
+            # The evidence count still counts this axis, so the line must not say that it does not.
+            line = f"Read from a listing text of only a few words, which says little about this.{when}"
+        elif r.get("state") == _basis.ANSWERED:
             line = f"Rests on: {_basis.BASIS_WORDS[r['basis']]}.{when}"
         elif missing.get(a) == _RE.NO_DESCRIPTION and _answered(a, (view.get("axes") or {}).get(a)):
             line = ("Read from the listing's name alone: it has no description, so we do not count "

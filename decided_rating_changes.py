@@ -8038,12 +8038,14 @@ DECIDED_TIERS: dict = {'0x8687/mcp-gmail-v1': {'date': '2026-12-31',
                         'url': 'https://github.com/zzr767299/UnityMCP/blob/a117113eb19973cd56ae55c0ba3448c355c5964d/com.coplaydev.unity-mcp/Editor/Tools/ExecuteCode.cs#L117'}}
 # END GENERATED
 
-# Repositories in DECIDED that are no longer public, by the rating judge's ruling (hand-kept, not
-# generated; ruling of 2026-12-30, digest note in zo-fleet-tools PR 1557). The rating stays: it rests
+# Repositories in DECIDED or DECIDED_TIERS that are no longer public, by the rating judge's ruling
+# (hand-kept, not generated; ruling of 2026-12-30, digest note in zo-fleet-tools PR 1557; the decided
+# High samihalawa/brevo-mcp added 2027-01-01). The rating stays: it rests
 # on the pinned read. The page says so in one fixed line (app/public_pages.report_note). This moves
 # no rating and has no switch. Remove a name here if the repository is
 # public again.
-NOT_PUBLIC: frozenset = frozenset({"crngo/mcp-cli", "tradingai-pro/trading-agent-skills"})
+NOT_PUBLIC: frozenset = frozenset({"crngo/mcp-cli", "tradingai-pro/trading-agent-skills",
+                                   "samihalawa/brevo-mcp"})
 
 
 def _switch(env_name: str, path: Path) -> bool:
@@ -8078,7 +8080,8 @@ def tier_for(repo: Optional[str], model_tier: Optional[str]) -> Optional[dict]:
         return None
     return {"kind": "decided_tier", "source": SOURCE, "date": entry["date"], "url": entry["url"],
             "finding": entry["finding"], "decision_id": entry["decision_id"], "pinned": entry["pinned"],
-            "tier": entry["tier"], "old_tier": entry["old_tier"], "direction": entry["direction"]}
+            "tier": entry["tier"], "old_tier": entry["old_tier"], "direction": entry["direction"],
+            **({"not_public": True} if repo in NOT_PUBLIC else {})}
 
 
 def review_for(repo: Optional[str]) -> Optional[dict]:

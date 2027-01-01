@@ -354,3 +354,7 @@ Routes: POST /api/shared-ground
 ## 2027-01-01T00:10:00Z
 Identity rule: a main listing shown as Unrated keeps its place instead of giving way to another listing of the same server (rating judge's ruling after the first Unrated write re-picked 130 main listings). The hourly identity check no longer counts an Unrated main with a rated member as a fault.
 Routes: none directly; which listing answers for a server
+
+## 2027-01-01T23:40:00Z
+Decided ratings: the "repository is no longer public" page line now also covers decided tiers (DECIDED_TIERS), and samihalawa/brevo-mcp (decided High, RC-20270101-8ba2ec813a) is on the hand-kept NOT_PUBLIC list by the rating judge's ruling. The rating stays; the page says it rests on the code as read on the decision date and drops the link to the file.
+Routes: /s/{id} (listing page text)

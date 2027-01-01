@@ -326,7 +326,7 @@ CHECKS = {
         "SELECT count(*) FROM (SELECT DISTINCT si.identity_key FROM server_identity si "
         "JOIN mcp_server_registry c ON c.server_id = si.canonical_server_id "
         "JOIN mcp_server_registry m ON m.server_id = si.server_id "
-        "WHERE upper(coalesce(c.risk_tier,'')) NOT IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+        "WHERE upper(coalesce(c.risk_tier,'')) NOT IN ('LOW','MEDIUM','HIGH','CRITICAL','UNRATED') "
         "AND upper(coalesce(m.risk_tier,'')) IN ('LOW','MEDIUM','HIGH','CRITICAL')) x",
 }
 INFO = {

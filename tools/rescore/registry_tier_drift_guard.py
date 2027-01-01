@@ -406,15 +406,23 @@ def _naive_utc(d):
     return d.astimezone(_dt.timezone.utc).replace(tzinfo=None) if d.tzinfo else d
 
 
-def _is_lock_skip(row) -> bool:
+def _is_lock_skip(row, now=None) -> bool:
     """PURE. A runs.jsonl row the hourly sync wrote when it found the tier lock busy and did NOT run
-    (report.mode == 'skipped', rc 0). It offered no row to the cure, so it is not a cure run."""
-    rep = row.get("report") if isinstance(row, dict) else None
-    return isinstance(rep, dict) and rep.get("mode") == "skipped" and row.get("rc") == 0 \
-        and not isinstance(row.get("rc"), bool)
+    (report.mode == 'skipped', rc exactly int 0, a parseable tz-designated `at`, no error, nothing
+    written). It offered no row to the cure, so it is not a cure run. Anything short of that is
+    kept as the last run, so page_decision judges it (Argon R1 QA-20270101T134050Z-21116 C2/C3)."""
+    if not isinstance(row, dict):
+        return False
+    rep, rc, at = row.get("report"), row.get("rc"), _parse_utc(row.get("at"))
+    now = _naive_utc(now or _dt.datetime.now(_dt.timezone.utc))
+    return (isinstance(rep, dict) and rep.get("mode") == "skipped"
+            and isinstance(rc, int) and not isinstance(rc, bool) and rc == 0
+            and at is not None and at <= now + _dt.timedelta(minutes=5)      # not in the future
+            and not row.get("error") and not rep.get("error")
+            and not rep.get("written") and not rep.get("changed"))
 
 
-def last_cure_run(lines):
+def last_cure_run(lines, now=None):
     """PURE (self-tested). The newest row of the hourly sync's runs.jsonl lines that is a real cure
     run, passing over lock-skip rows (r12-173: on 2027-01-01 the 11:17Z and 12:17Z cures were
     skipped while ZoTierSyncFollowMain held tier lock 7270019, and the 11:50Z guard read the 11:17Z
@@ -427,7 +435,7 @@ def last_cure_run(lines):
             row = json.loads(ln)
         except ValueError:
             return None
-        if _is_lock_skip(row):
+        if _is_lock_skip(row, now):
             continue
         return row
     return None
@@ -667,6 +675,28 @@ def _self_test_skip_rows() -> None:
     fresh = [skip % "2027-01-01T10:17:03Z", apply_ % "2027-01-01T11:17:02Z"]
     assert last_cure_run(fresh)["at"] == "2027-01-01T11:17:02Z"                 # apply newest: unchanged
     assert page_decision(s, "stranded", last_cure_run(fresh), now)[0] is False  # proven case still silent
+    fresh_apply = apply_ % "2027-01-01T11:17:03Z"                                # C2/C3: not a clean skip
+    for bad, pages_too in [('{"at": "2027-01-01T11:30:00Z", "rc": 0.0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "garbage", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2027-01-01T11:30:00", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2099-01-01T00:00:00Z", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "error": "x", "report": {"mode": "skipped"}}', None),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "report": {"mode": "skipped", "written": 5}}', None),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "report": {"mode": "skipped", "changed": 5}}', None)]:
+        kept = last_cure_run([fresh_apply, bad], now)
+        assert kept == json.loads(bad), bad                                     # kept, judged as last run
+        if pages_too:                                                           # (the last three are as
+            assert page_decision(s, "stranded", kept, now)[0] is True, bad      #  page_decision always read)
+    import tempfile, os                                                         # the file-tail path
+    fd, p = tempfile.mkstemp(suffix=".jsonl")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join([apply_ % "2026-12-31T00:17:03Z"] * 200 + tail) + "\n")
+        assert os.path.getsize(p) > 16384
+        assert read_last_sync_run(p)["at"] == "2027-01-01T10:17:03Z"           # skip passed over in file
+        assert read_last_sync_run(p, tail_bytes=len(skip % "x") + 40) is None   # tail = fragment + skip only
+    finally:
+        os.remove(p)
 
 
 def _self_test() -> int:

@@ -11,7 +11,7 @@ from .logic import get_data_ask_sheet
 router = APIRouter(prefix="/api/asks", tags=["data-ask-sheet"])
 
 
-@router.get("/{server_id}")
+@router.get("/{server_id:path}")
 def get_ask_sheet(
     server_id: str,
     read_date: str | None = Query(default=None),

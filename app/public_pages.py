@@ -370,7 +370,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         McpLlmAxisScore.server_id == server_id,
         McpLlmAxisScore.model_version == mv)).scalars().all()
     labels = {r.axis_name: r.label for r in rows if r.label}
-    gate = _served.gate(reg.url, reg.name, labels)
+    gate = _served.gate(reg.url, reg.name, labels, reg.registry_source)
     published = _served.published_tier(reg.url, reg.name, labels, gate)
     ts = max((r.scored_at for r in rows if r.scored_at), default=None) or reg.last_assessed
     overall = next((r for r in rows if r.axis_name == "overall_risk"), None)

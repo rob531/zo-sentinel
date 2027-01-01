@@ -74,7 +74,7 @@ class TierLockBusy(RuntimeError):
 # ---------------------------------------------------------------------------- pure core (unit-tested)
 def plan_row(server_id: str, name, description, url, current: Optional[str],
              model_version: Optional[str], overall: Optional[str], maintainer: Optional[str],
-             withhold: bool = False):
+             source: Optional[str] = None, withhold: bool = False):
     """(target, change) for one registry row. target None = held back (leave untouched);
     change is (server_id, old, new) when the stored value must change, else None.
     withhold: this server is in withheld(), so a tier becomes UNRATED."""
@@ -83,7 +83,7 @@ def plan_row(server_id: str, name, description, url, current: Optional[str],
         labels["overall_risk"] = overall
     if maintainer:
         labels["maintainer_trust"] = maintainer
-    target = ST.registry_target(model_version, labels, url, name, description)
+    target = ST.registry_target(model_version, labels, url, name, description, source)
     if target is None:
         return None, None
     if withhold and target in ST.TIERS:
@@ -98,7 +98,7 @@ def transition(old: Optional[str], new: str) -> str:
 
 
 def plan(rows: Iterable[tuple], held: frozenset = frozenset()) -> tuple[list, Counter]:
-    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer).
+    """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer, source).
     held: the ids withheld() returned for these rows."""
     changes, stats = [], Counter()
     for r in rows:
@@ -381,14 +381,14 @@ def _new_evidence_ids(cur, since: _dt.datetime) -> set:
 
 _SELECT = """
 WITH reg AS (
-  SELECT server_id, name, description, url, risk_tier FROM mcp_server_registry WHERE {where}),
+  SELECT server_id, name, description, url, risk_tier, registry_source FROM mcp_server_registry WHERE {where}),
 lm AS (
   SELECT DISTINCT ON (s.server_id) s.server_id, s.model_version
   FROM mcp_llm_axis_scores s JOIN reg USING (server_id)
   {mv_filter}
   ORDER BY s.server_id, {rank}s.scored_at DESC NULLS LAST, s.model_version DESC)
 SELECT reg.server_id, reg.name, reg.description, reg.url, reg.risk_tier, lm.model_version,
-       o.label, m.label
+       o.label, m.label, reg.registry_source
 FROM reg
 LEFT JOIN lm ON lm.server_id = reg.server_id
 LEFT JOIN mcp_llm_axis_scores o ON o.server_id = lm.server_id AND o.model_version = lm.model_version

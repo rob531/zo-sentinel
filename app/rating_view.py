@@ -104,7 +104,7 @@ def evidence_from(source, name, url, description, meta, labels, obs, exposure) -
     current = bool(signin) or bool(obs and obs[0] == "unclear")
     outcome = obs[0] if current else None
     own = ["auth_strength"] if signin else []
-    basis = trust_gate(url, name, {})     # no labels: only the curated publisher list can match
+    basis = trust_gate(url, name, {}, source)     # no labels: only the curated publisher list can match
     if AE.maintainer_from_registry(source, name) or basis.get("trusted"):
         own.append("maintainer_trust")
     kind = R.kind_of(AE.listing_endpoints(url, meta), outcome, exposure)

@@ -32,7 +32,7 @@ import trust_gating_override as T  # noqa: E402
 
 # rule -> (the name in trust_gating_override that carries it, that name's value with the rule off)
 RULES = {
-    "registry_namespace": ("_namespace_differs", lambda: lambda org, name: False),
+    "registry_namespace": ("_other_account", lambda: lambda org, name, source: None),
     "customer_named_hosts": ("CUSTOMER_NAMED_SUFFIXES", tuple),
     "dot_segments": ("_has_dot_segment", lambda: lambda path: False),
     "brand_in_name_part": ("_label_parts", lambda: lambda label: [label]),
@@ -64,20 +64,20 @@ def in_force(*rules):
             setattr(T, attr, value)
 
 
-def _standing(url, name) -> tuple:
+def _standing(url, name, source) -> tuple:
     """Everything these rules can move, before any label is read."""
-    g = T.trust_gate(url, name, {})
+    g = T.trust_gate(url, name, {}, source)
     return g["trust_basis"], g["masquerade_flag"], T._repo_key(url)
 
 
 def _registry(db):
-    """(server_id, name, url) of every listing, in pages, so no cursor stays open."""
+    """(server_id, name, url, source) of every listing, in pages, so no cursor stays open."""
     from sqlalchemy import select
 
     from app.models import McpServerRegistry as Reg
     last = ""
     while True:
-        rows = db.execute(select(Reg.server_id, Reg.name, Reg.url).where(Reg.server_id > last)
+        rows = db.execute(select(Reg.server_id, Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id > last)
                           .order_by(Reg.server_id).limit(5000)).all()
         if not rows:
             return
@@ -92,10 +92,10 @@ def touched(db, rules) -> tuple:
 
     def flush():
         with in_force():
-            old = [_standing(u, n) for _, n, u in page]
+            old = [_standing(u, n, s) for _, n, u, s in page]
         for rule in rules:
             with in_force(*(available() if rule == "all" else [rule])):
-                out[rule] |= {sid for (sid, n, u), was in zip(page, old) if _standing(u, n) != was}
+                out[rule] |= {sid for (sid, n, u, s), was in zip(page, old) if _standing(u, n, s) != was}
 
     for row in _registry(db):
         page.append(tuple(row))

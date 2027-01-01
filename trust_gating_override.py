@@ -63,35 +63,6 @@ VERIFIED_GITHUB_ORGS = frozenset({
     "jetbrains", "postmanlabs", "neo4j", "pinecone-io", "qdrant", "weaviate-io",
 })
 
-# --- each publisher's organisations above, with the domains it owns ---
-# The official MCP Registry lets an account list only under a namespace it has proved: io.github.<account>,
-# or a domain in reverse (com.example, com.example.sub). An entry has an organisation's standing only when
-# its namespace belongs to that organisation's publisher.
-PUBLISHER_DOMAINS = (
-    (("microsoft", "azure", "azure-samples", "mssql", "dotnet"), ("microsoft.com", "azure.com", "dot.net")),
-    (("google", "googleapis", "googlecloudplatform", "google-gemini", "google-ai-edge"),
-     ("google.com", "googleapis.com", "google.dev")),
-    (("aws", "awslabs", "amazon-web-services", "aws-samples"), ("amazon.com", "aws.dev")),
-    (("stripe",), ("stripe.com",)), (("cloudflare",), ("cloudflare.com",)),
-    (("supabase",), ("supabase.com",)), (("vercel",), ("vercel.com",)), (("netlify",), ("netlify.com",)),
-    (("anthropics",), ("anthropic.com", "claude.com")), (("openai",), ("openai.com",)),
-    (("modelcontextprotocol",), ("modelcontextprotocol.io",)), (("huggingface",), ("huggingface.co",)),
-    (("slackapi",), ("slack.com", "slack.dev")), (("atlassian",), ("atlassian.com",)),
-    (("notionhq",), ("notion.com", "notion.so")), (("linear",), ("linear.app",)), (("asana",), ("asana.com",)),
-    (("elastic",), ("elastic.co",)), (("grafana",), ("grafana.com",)), (("hashicorp",), ("hashicorp.com",)),
-    (("redis",), ("redis.io", "redis.com")), (("mongodb", "mongodb-developer"), ("mongodb.com",)),
-    (("docker",), ("docker.com",)), (("getsentry",), ("sentry.io", "sentry.dev")),
-    (("datadog",), ("datadoghq.com",)), (("twilio", "sendgrid"), ("twilio.com", "sendgrid.com")),
-    (("github",), ("github.com",)), (("gitlab",), ("gitlab.com",)), (("paypal",), ("paypal.com",)),
-    (("shopify",), ("shopify.com", "shopify.dev")), (("heroku",), ("heroku.com",)),
-    (("digitalocean",), ("digitalocean.com",)), (("oracle",), ("oracle.com",)), (("ibm",), ("ibm.com",)),
-    (("salesforce",), ("salesforce.com",)), (("confluentinc",), ("confluent.io",)),
-    (("snowflakedb",), ("snowflake.com",)), (("databricks",), ("databricks.com",)),
-    (("jetbrains",), ("jetbrains.com",)), (("postmanlabs",), ("postman.com",)),
-    (("neo4j",), ("neo4j.com", "neo4j.io")), (("pinecone-io",), ("pinecone.io",)),
-    (("qdrant",), ("qdrant.tech",)), (("weaviate-io",), ("weaviate.io",)),
-)
-
 # --- verified official hosts (EXACT host or dotted-suffix match) ---
 VERIFIED_HOST_SUFFIXES = (
     ".stripe.com", ".googleapis.com", ".cloud.google.com", ".microsoft.com",
@@ -799,24 +770,23 @@ def _host_verified(host: str | None) -> bool:
     return any(host == s.lstrip(".") or host.endswith(s) for s in VERIFIED_HOST_SUFFIXES)
 
 
-# A registry name is <reverse domain>/<name>. Account names on GitHub hold no dot, so owner/repo never matches.
-_REGISTRY_NAME = re.compile(r"([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)/[^/\s]+")
+# registry_source of a listing read from the official MCP Registry. That registry lets a GitHub account list
+# only under io.github.<its own login>, so on such a listing, and only there, the name proves the account.
+OFFICIAL_REGISTRY_SOURCE = "mcp_registry"
+_ACCOUNT_NAMESPACE = re.compile(r"io\.github\.([a-z0-9][a-z0-9-]*)/[^/\s]+")
 
 
-def _namespace_differs(org: str, name: str | None) -> bool:
-    """True when name is an official-registry name whose namespace is not the publisher of org.
-    False for any other kind of name: it says nothing about who listed the server."""
-    m = _REGISTRY_NAME.fullmatch(name.strip().lower()) if isinstance(name, str) else None
-    if not m:
-        return False
-    orgs, domains = next(((o, d) for o, d in PUBLISHER_DOMAINS if org in o), ((org,), ()))
-    labels = m.group(1).split(".")
-    if len(labels) == 3 and labels[:2] in (["io", "github"], ["com", "github"]):
-        return labels[2] not in orgs
-    host = ".".join(reversed(labels))
-    if any(host.endswith(s) for s in SHARED_TENANT_SUFFIXES):
-        return True
-    return not any(host == d or host.endswith("." + d) for d in domains)
+def _other_account(org: str, name: str | None, source: str | None) -> str | None:
+    """The GitHub account that listed this official-registry entry, when it is not org; else None.
+
+    None means nothing shows that org is not the publisher, so the answer stays as it is: a listing from any
+    other source, a domain namespace (it proves a domain, and says nothing against the organisation), or an
+    account that is itself a verified publisher (one publisher can have several organisations)."""
+    if source != OFFICIAL_REGISTRY_SOURCE or not isinstance(name, str):
+        return None
+    m = _ACCOUNT_NAMESPACE.fullmatch(name.strip().lower())
+    account = m.group(1) if m else None
+    return None if account == org or account in VERIFIED_GITHUB_ORGS else account
 
 
 def is_masquerade(url: str | None, name: str | None) -> bool:
@@ -851,9 +821,11 @@ def _label_parts(label: str) -> list[str]:
     return [label, *(p for p in re.split(r"[-_]", label) if p and p != label)]
 
 
-def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -> dict:
+def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
+               source: str | None = None) -> dict:
     """Calibrate the published verdict. axis_labels: {axis_name: LABEL} incl.
-    'overall_risk' and (ideally) 'maintainer_trust'. Returns the override record."""
+    'overall_risk' and (ideally) 'maintainer_trust'. source: the listing's registry_source,
+    when the caller holds it. Returns the override record."""
     safe_url = url if isinstance(url, str) else None
     safe_name = name if isinstance(name, str) else None
 
@@ -884,7 +856,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None) -
     masquerade = is_masquerade(safe_url, safe_name)
     trust_basis = None
     if not masquerade:
-        if org and org in VERIFIED_GITHUB_ORGS and not _namespace_differs(org, safe_name):
+        if org and org in VERIFIED_GITHUB_ORGS and not _other_account(org, safe_name, source):
             trust_basis = "verified_publisher:github_org"
         elif _host_verified(host):
             trust_basis = "verified_publisher:host"
@@ -986,11 +958,12 @@ def _self_test() -> int:
     r_git_plus = trust_gate("git+https://github.com/microsoft/mcp", "MS", {"overall_risk": "HIGH"})
     check("legit_git_plus_github_capped", r_git_plus["trusted"] and r_git_plus["published_overall_risk"] == "MEDIUM")
 
-    # An official-registry entry has an organisation's standing only under that publisher's namespace
-    for rname, held in (("io.github.microsoft/mcp", True), ("com.microsoft/mcp", True), ("Microsoft MCP", True),
-                        ("io.github.madeup-owner/mcp", False), ("com.madeup/mcp", False)):
-        rn = trust_gate("https://github.com/microsoft/mcp", rname, {"overall_risk": "CRITICAL"})
-        check(f"registry_namespace_{rname}", rn["trusted"] is held)
+    # An official-registry entry listed by another GitHub account has no standing from the organisation
+    for rname, rsource, held in (("io.github.microsoft/mcp", "mcp_registry", True), ("com.madeup/mcp", "mcp_registry", True),
+                                 ("io.github.madeup-owner/mcp", "glama", True), ("io.github.madeup-owner/mcp", None, True),
+                                 ("io.github.madeup-owner/mcp", "mcp_registry", False)):
+        rn = trust_gate("https://github.com/microsoft/mcp", rname, {"overall_risk": "CRITICAL"}, rsource)
+        check(f"registry_account_{rname}_{rsource}", rn["trusted"] is held)
 
     # Control-(b): URL authority & GitHub org spoofing vectors MUST NOT grant trust
     spoofs = [

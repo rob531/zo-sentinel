@@ -42,23 +42,24 @@ def is_hidden(name, description, url, model_version: Optional[str]) -> bool:
     return held_back(name, description, url) and model_version not in HYBRID_MODEL_VERSIONS
 
 
-def gate(url: Optional[str], name: Optional[str], labels: Mapping) -> dict:
+def gate(url: Optional[str], name: Optional[str], labels: Mapping, source: Optional[str] = None) -> dict:
     """trust_gate over the newest model_version's axis labels (trust_gate reads overall_risk and
-    maintainer_trust only)."""
-    return trust_gate(url, name, labels)
+    maintainer_trust only). source: the listing's registry_source."""
+    return trust_gate(url, name, labels, source)
 
 
 def published_tier(url: Optional[str], name: Optional[str], labels: Mapping,
-                   gate_result: Optional[dict] = None) -> Optional[str]:
+                   gate_result: Optional[dict] = None, source: Optional[str] = None) -> Optional[str]:
     """The tier the public page shows for these labels, or None (no publishable tier)."""
-    g = gate_result if gate_result is not None else gate(url, name, labels)
+    g = gate_result if gate_result is not None else gate(url, name, labels, source)
     p = (g.get("published_overall_risk") or labels.get("overall_risk") or "")
     p = p.upper() if isinstance(p, str) else ""
     return p if p in TIERS else None
 
 
 def registry_target(model_version: Optional[str], labels: Mapping, url: Optional[str],
-                    name: Optional[str], description: Optional[str]) -> Optional[str]:
+                    name: Optional[str], description: Optional[str],
+                    source: Optional[str] = None) -> Optional[str]:
     """What mcp_server_registry.risk_tier must hold for this server.
 
     * held-back payments pool (not hybrid) -> None: LEAVE THE CURRENT VALUE UNTOUCHED. The pool is
@@ -73,7 +74,7 @@ def registry_target(model_version: Optional[str], labels: Mapping, url: Optional
         return None
     if model_version is None:
         return UNASSESSED
-    return published_tier(url, name, labels) or UNASSESSED
+    return published_tier(url, name, labels, source=source) or UNASSESSED
 
 
 def norm_registry_tier(value: Optional[str]) -> str:

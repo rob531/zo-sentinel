@@ -203,7 +203,7 @@ def get_verdict_axis_detail(
         if r.scored_at and scored_at is None:
             scored_at = r.scored_at
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
 
     published, tier = gate.get("published_overall_risk"), _compute_risk_tier(labels)
     if _rating.published(db, reg, labels, tier)[0] == UNRATED:

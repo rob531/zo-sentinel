@@ -192,16 +192,16 @@ def load_escalation_rows(db: Session, model_version: Optional[str] = None,
     if server_ids:
         for reg in db.execute(
             select(McpServerRegistry.server_id, McpServerRegistry.name,
-                   McpServerRegistry.url)
+                   McpServerRegistry.url, McpServerRegistry.registry_source)
             .where(McpServerRegistry.server_id.in_(server_ids))
         ).all():
-            registry[reg[0]] = (reg[1], reg[2])
+            registry[reg[0]] = (reg[1], reg[2], reg[3])
 
     out: List[Dict[str, Any]] = []
     for r in score_rows:
         sid, axis, label, esc, esc_to, p_top, mv, drv = r
-        name, url = registry.get(sid, (None, None))
-        gate = trust_gate(url, name, {"overall_risk": label or ""})
+        name, url, source = registry.get(sid, (None, None, None))
+        gate = trust_gate(url, name, {"overall_risk": label or ""}, source)
         out.append({
             "server_id": sid,
             "axis_name": axis,

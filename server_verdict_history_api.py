@@ -139,7 +139,7 @@ def get_verdict_history(
             if current_rows:
                 # Apply trust-gating override to the overall_risk axis for this round.
                 labels = {row.axis_name: row.label for row in current_rows if row.label}
-                gate = trust_gate(url, name, labels)
+                gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
                 override = gate.get("published_overall_risk")
                 tier = _tier(None)
                 if override:
@@ -157,7 +157,7 @@ def get_verdict_history(
 
     if current_rows:
         labels = {row.axis_name: row.label for row in current_rows if row.label}
-        gate = trust_gate(url, name, labels)
+        gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
         override = gate.get("published_overall_risk")
         tier = _tier(None)
         if override:

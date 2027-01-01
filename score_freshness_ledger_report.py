@@ -174,7 +174,8 @@ def _published_tier(row: Any) -> str:
         label = _row_get(row, axis)
         if label:
             labels[axis] = label
-    gate = trust_gate(_row_get(row, "url"), _row_get(row, "name"), labels)
+    gate = trust_gate(_row_get(row, "url"), _row_get(row, "name"), labels,
+                      _row_get(row, "registry_source"))
     published = (gate.get("published_overall_risk") or "").upper()
     if gate.get("capped") and published and str(tier).upper() in ("HIGH", "CRITICAL"):
         return published

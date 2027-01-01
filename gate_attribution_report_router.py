@@ -91,7 +91,7 @@ def get_gate_attribution_report(gate_id: str, db: Session = Depends(get_session)
         if r.decision_rule_version:
             criteria_version = r.decision_rule_version
 
-    gate = trust_gate(reg.url, reg.name, labels)
+    gate = trust_gate(reg.url, reg.name, labels, getattr(reg, "registry_source", None))
     overall_risk = gate.get("published_overall_risk") or labels.get("overall_risk")
     risk_tier = reg.risk_tier or overall_risk
 

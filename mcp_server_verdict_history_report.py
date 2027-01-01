@@ -42,7 +42,8 @@ def _published_tier(reg: Optional[McpServerRegistry], labels: Dict[str, Optional
     """Published (post trust-gate) overall tier for one scoring event."""
     url = reg.url if reg is not None else None
     name = reg.name if reg is not None else None
-    gate = trust_gate(url, name, {k: v for k, v in labels.items() if v})
+    gate = trust_gate(url, name, {k: v for k, v in labels.items() if v},
+                      getattr(reg, "registry_source", None))
     tier = gate.get("published_overall_risk") or labels.get("overall_risk")
     if not tier and reg is not None:
         tier = reg.risk_tier

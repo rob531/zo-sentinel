@@ -99,6 +99,7 @@ def list_high_risk_servers(
             srv.url,
             srv.name,
             {"overall_risk": overall_label, "maintainer_trust": maintainer_label},
+            srv.registry_source,
         )
         published_overall_risk = gated.get("published_overall_risk")
         trusted = gated.get("trusted", False)

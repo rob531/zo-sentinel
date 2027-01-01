@@ -191,7 +191,8 @@ def _payments_pool_tiers(db_session, servers) -> dict:
                 labels[row.server_id][row.axis_name] = row.label
         for sid, found in labels.items():
             tiers[sid] = (UNRATED if stored_unrated(pool[sid]) else
-                          published_tier(pool[sid].url, pool[sid].name, found))
+                          published_tier(pool[sid].url, pool[sid].name, found,
+                                         source=pool[sid].registry_source))
     return tiers
 
 

@@ -148,7 +148,7 @@ def tier_for_server(server_id: str, axes: Dict[str, float],
 
     labels = {ax: _label_for_p_top(axes.get(ax)) for ax in axes}
     try:
-        gate = trust_gate(url, name, labels)
+        gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     except Exception:
         return tier
     if gate.get("trusted") or gate.get("masquerade_flag"):

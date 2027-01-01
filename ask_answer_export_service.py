@@ -68,7 +68,8 @@ def _rows(db: Session, q: str, tier: str, limit: int) -> Generator[dict, None, N
 
         overall_risk = _resolve_overall_risk(server_id, db)
         if overall_risk:
-            gate = trust_gate(url, name, {"overall_risk": overall_risk})
+            gate = trust_gate(url, name, {"overall_risk": overall_risk},
+                              getattr(reg_row, "registry_source", None))
             overall_risk = gate.get("published_overall_risk") or overall_risk
         else:
             overall_risk = ""

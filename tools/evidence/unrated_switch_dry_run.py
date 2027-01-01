@@ -231,7 +231,7 @@ def main(argv=None) -> int:
         flagged += bool(prot)
         ev = detail.get(main_id) or {}
         own_meta, main_meta = AE._meta(meta), AE._meta(m_meta)
-        official = bool(trust_gate(m_url, m_name, {}).get("trusted") or AE.maintainer_from_registry(m_source, m_name)
+        official = bool(trust_gate(m_url, m_name, {}, m_source).get("trusted") or AE.maintainer_from_registry(m_source, m_name)
                         or m_source == "curated_hosted")
         row = {"server_id": sid, "old": was, "new": now, "protected": prot, "official": official,
                "lookups_30d": lookups.get(sid, 0) + (lookups.get(main_id, 0) if main_id != sid else 0),

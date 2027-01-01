@@ -82,7 +82,7 @@ def _build_compared_server(db: Session, sid: str, mv: Optional[str]) -> Compared
     else:
         axes = [AxisCell(axis_name=ax) for ax in AXES]
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     return ComparedServer(
         server_id=sid,
         found=True,

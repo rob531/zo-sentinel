@@ -116,7 +116,7 @@ def get_risk_tier(server_id: str, db: Session) -> RiskTierResponse:
     overall_risk = sum(p_tops) / len(p_tops) if p_tops else 0.0
 
     # Apply trust gate
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     model_overall_risk = gate.get("original_overall_risk") or labels.get("overall_risk")
     published_overall_risk = gate.get("published_overall_risk") or labels.get("overall_risk")
 

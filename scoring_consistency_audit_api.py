@@ -89,7 +89,7 @@ def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyRe
         scores = []
 
     labels = {s.axis_name: s.label for s in scores if s.label}
-    gate = served_tier.gate(server.url, server.name, labels)
+    gate = served_tier.gate(server.url, server.name, labels, server.registry_source)
     published = None if unrated else served_tier.published_tier(server.url, server.name, labels, gate)
     override_tier = published if gate["capped"] and not unrated else None
     derived_tier = convert_to_tier(published)

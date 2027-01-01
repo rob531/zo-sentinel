@@ -75,7 +75,7 @@ def get_risk_tier(server_id: str, db: Session = Depends(get_session)) -> RiskTie
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
 
     # published_overall_risk is the trust-gated tier (capped for verified publishers)
     published = gate.get("published_overall_risk") or labels.get("overall_risk")

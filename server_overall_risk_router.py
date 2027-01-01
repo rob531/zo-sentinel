@@ -90,7 +90,7 @@ def get_overall_risk(server_id: str, db: Session = Depends(get_session)) -> Over
 
     # Apply trust-gating override
     labels = {"overall_risk": row.label} if row.label else {}
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     published_tier = gate.get("published_overall_risk") or row.label or raw_tier
 
     return OverallRiskResponse(

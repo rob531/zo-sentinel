@@ -85,7 +85,7 @@ def get_axis_top_labels(server_id: str, db: Session = Depends(get_session)) -> A
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     overall_top = labels.get("overall_risk")
 
     return AxisTopLabelsResponse(

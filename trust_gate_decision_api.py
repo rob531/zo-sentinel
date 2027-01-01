@@ -163,7 +163,7 @@ def get_trust_gate(
         row_map[r.axis_name] = r
 
     # Call trust_gate for the full record (handles overall_risk + maintainer_trust context)
-    gate = trust_gate(reg.url, reg.name, axis_labels)
+    gate = trust_gate(reg.url, reg.name, axis_labels, getattr(reg, "registry_source", None))
 
     # Build per-axis decision dict
     decisions: Dict[str, AxisDecision] = {}

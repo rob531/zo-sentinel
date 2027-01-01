@@ -78,7 +78,7 @@ def _get_server_scores(db: Session, server_id: str) -> Optional[dict]:
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels)
+    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
     return {
         "server_id": server_id,
         "name": name,

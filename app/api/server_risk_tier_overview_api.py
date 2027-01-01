@@ -67,7 +67,7 @@ def get_risk_tier_overview(db: Session = Depends(get_session)) -> RiskTierOvervi
         reg = db.get(McpServerRegistry, sid)
         name = reg.name if reg else None
         url = reg.url if reg else None
-        gate = trust_gate(url, name, {"overall_risk": raw_label})
+        gate = trust_gate(url, name, {"overall_risk": raw_label}, getattr(reg, "registry_source", None))
         published = gate.get("published_overall_risk") or raw_label
         tier = published.upper()
         tier_counter[tier] += 1
@@ -109,7 +109,7 @@ if __name__ == "__main__":  # CI-safe self-test
             db.close()
 
     # Monkey‑patch trust_gate to be identity for the test
-    def _identity_gate(url, name, labels):
+    def _identity_gate(url, name, labels, source=None):
         return {"published_overall_risk": labels.get("overall_risk")}
 
     app.dependency_overrides[get_session] = _override_session

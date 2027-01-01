@@ -84,7 +84,7 @@ def get_server_risk_overview(server_id: str, db: Session) -> dict:
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels)
+    gate = trust_gate(reg.url if reg else None, reg.name if reg else None, labels, getattr(reg, "registry_source", None))
     published_overall_risk = gate.get("published_overall_risk") or labels.get("overall_risk")
 
     return {

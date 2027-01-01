@@ -82,10 +82,10 @@ def get_server_trust_gating(server_id: str, db: Session = Depends(get_session)) 
         all_labels[r.axis_name] = r.label or ""
 
     # Call trust_gate once with all labels to get overall verdict
-    gate = trust_gate(url, name, all_labels)
+    gate = trust_gate(url, name, all_labels, getattr(reg, "registry_source", None))
 
     for r in rows:
-        axis_gate = trust_gate(url, name, {r.axis_name: r.label or ""})
+        axis_gate = trust_gate(url, name, {r.axis_name: r.label or ""}, getattr(reg, "registry_source", None))
         axes[r.axis_name] = AxisTrust(
             label=r.label,
             published_overall_risk=axis_gate.get("published_overall_risk"),

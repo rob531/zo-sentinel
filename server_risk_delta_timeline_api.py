@@ -132,7 +132,7 @@ def get_risk_delta_timeline(
 
         risk_tier = _calculate_risk_tier(p_top)
 
-        gate = trust_gate(reg.url, reg.name, labels)
+        gate = trust_gate(reg.url, reg.name, labels, getattr(reg, "registry_source", None))
         published_overall = gate.get("published_overall_risk") or overall_label
 
         timeline.append(

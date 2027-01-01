@@ -114,7 +114,7 @@ def get_verdict(server_id: str, trust_override: bool = True,
     final_overall_label = overall_label
 
     if trust_override:
-        gate = trust_gate(reg.url, reg.name, labels)
+        gate = trust_gate(reg.url, reg.name, labels, getattr(reg, "registry_source", None))
         trust_override_applied = bool(gate.get("trusted") or gate.get("masquerade_flag"))
         if gate.get("trusted"):
             # Trusted publisher: cap published overall_risk, but keep the

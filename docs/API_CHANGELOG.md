@@ -4,6 +4,10 @@ Dated notes on changes to what the public JSON routes answer. Newest first.
 
 ## 2027-01-01
 
+- `GET /api/action-safety/{server_id}`: `handshake.sign_in_required` is `false` only when the server gave its tool list
+  without sign-in, and `"UNKNOWN"` when the tool list was not asked for or nothing was established. Without `read_date`
+  the answer joins the newest detailed read with the newest names-only read; each tool carries `read_date` and
+  `in_latest_read`. `tool_count` counts the tools the newest read lists, `not_in_latest_read_count` the others.
 - `GET /verdict/{server_id}/detail`: `risk_tier` is the published overall rating, the one the server's public page
   shows. `verdict` and `derived.published_overall_risk` are the same value. Before this date `risk_tier` read CRITICAL
   whenever the data sensitivity axis (or another axis) read CRITICAL, so API users will see lower values on those

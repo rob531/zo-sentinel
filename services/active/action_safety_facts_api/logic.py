@@ -140,6 +140,28 @@ def _source_kind(source: Optional[str], annotations: Any) -> str:
     return "unknown"
 
 
+def _sign_in_required(init_status: Any, tools_status: Any) -> Any:
+    """True when a status says sign-in is required, False only when the tool list itself was given
+    without it, UNKNOWN otherwise. An answered initialize alone is no evidence: a server can answer
+    it openly and still demand sign-in for its tools."""
+    if init_status in {401, 403} or tools_status in {401, 403}:
+        return True
+    if tools_status == 200:
+        return False
+    return UNKNOWN
+
+
+def _latest_source_date(session: Session, server_id: str, prefix: str) -> Optional[str]:
+    """Newest read date holding tool rows whose source starts with `prefix` (mcpsec_ / a2ui_)."""
+    row = session.execute(
+        select(func.max(McpToolListSnapshot.read_date)).where(
+            McpToolListSnapshot.server_id == server_id,
+            McpToolListSnapshot.source.like(prefix + "%"),
+        )
+    ).scalar()
+    return str(row) if row is not None else None
+
+
 def _handshake_facts(reading: Optional[McpHandshakeReading]) -> Dict[str, Any]:
     if reading is None:
         return {
@@ -152,12 +174,7 @@ def _handshake_facts(reading: Optional[McpHandshakeReading]) -> Dict[str, Any]:
             "capabilities": UNKNOWN,
         }
 
-    statuses = [
-        status
-        for status in (reading.init_status, reading.tools_status)
-        if status is not None
-    ]
-    sign_in_required = any(status in {401, 403} for status in statuses)
+    sign_in_required = _sign_in_required(reading.init_status, reading.tools_status)
     capabilities = reading.capabilities
     if capabilities is None:
         capabilities = UNKNOWN
@@ -179,6 +196,72 @@ def _handshake_facts(reading: Optional[McpHandshakeReading]) -> Dict[str, Any]:
     }
 
 
+def _names_on(session: Session, server_id: str, read_date: Optional[str]) -> set:
+    """Every tool name any read recorded on that day."""
+    if read_date is None:
+        return set()
+    return {
+        str(name)
+        for name in session.execute(
+            select(McpToolListSnapshot.tool_name).where(
+                McpToolListSnapshot.server_id == server_id,
+                McpToolListSnapshot.read_date == read_date,
+            )
+        ).scalars()
+    }
+
+
+def _snapshot_rows(
+    session: Session, server_id: str, target_date: str, pinned: bool
+) -> Tuple[int, List[McpToolListSnapshot]]:
+    """Tool rows to answer with, and how many there are.
+
+    With a date asked for: that date's rows. Without: the newest detailed (mcpsec_) read together
+    with the newest names-only (a2ui_) read, so a newer names-only list does not hide the recorded
+    idempotent/undo facts. A tool in both is answered from the detailed row. The caller dates each
+    tool and marks the ones the newest read no longer lists."""
+    if pinned:
+        rows = list(
+            session.execute(
+                select(McpToolListSnapshot)
+                .where(
+                    McpToolListSnapshot.server_id == server_id,
+                    McpToolListSnapshot.read_date == target_date,
+                )
+                .order_by(McpToolListSnapshot.tool_name)
+            ).scalars()
+        )
+        return len(rows), rows
+
+    detailed_date = _latest_source_date(session, server_id, "mcpsec_")
+    names_date = _latest_source_date(session, server_id, "a2ui_")
+    picks = [(detailed_date, "mcpsec_"), (names_date, "a2ui_")]
+    by_name: Dict[str, McpToolListSnapshot] = {}
+    # Rows of any other source on the newest date keep answering, below both kinds.
+    for row in session.execute(
+        select(McpToolListSnapshot).where(
+            McpToolListSnapshot.server_id == server_id,
+            McpToolListSnapshot.read_date == target_date,
+        )
+    ).scalars():
+        source = (row.source or "").lower()
+        if not (source.startswith("mcpsec_") or source.startswith("a2ui_")):
+            by_name[str(row.tool_name)] = row
+    for day, prefix in reversed(picks):  # names-only first, detailed overwrites
+        if day is None:
+            continue
+        for row in session.execute(
+            select(McpToolListSnapshot).where(
+                McpToolListSnapshot.server_id == server_id,
+                McpToolListSnapshot.read_date == day,
+                McpToolListSnapshot.source.like(prefix + "%"),
+            )
+        ).scalars():
+            by_name[str(row.tool_name)] = row
+    rows = sorted(by_name.values(), key=lambda r: (str(r.read_date), str(r.tool_name)))
+    return len(rows), rows
+
+
 def get_action_safety_facts(
     session: Session,
     server_id: str,
@@ -198,23 +281,20 @@ def get_action_safety_facts(
     snapshot_date = target_date or UNKNOWN
     tools: List[Dict[str, Any]] = []
     snapshot_tool_count = 0
+    gone_count = 0
     truncated = False
 
     if target_date is not None:
-        snapshot_tool_count = _snapshot_count(session, server_id, target_date)
-        rows = session.execute(
-            select(McpToolListSnapshot)
-            .where(
-                McpToolListSnapshot.server_id == server_id,
-                McpToolListSnapshot.read_date == target_date,
-            )
-            .order_by(McpToolListSnapshot.tool_name)
-            .limit(MAX_ITEMS + 1)
-        ).scalars().all()
-
-        if len(rows) > MAX_ITEMS:
-            rows = rows[:MAX_ITEMS]
-            truncated = True
+        snapshot_tool_count, rows = _snapshot_rows(
+            session, server_id, target_date, pinned=validated_date is not None
+        )
+        latest_names = _names_on(session, server_id, _latest_snapshot_date(session, server_id))
+        if validated_date is None:
+            gone_count = sum(str(row.tool_name) not in latest_names for row in rows)
+        truncated = snapshot_tool_count > MAX_ITEMS
+        if truncated:  # tools the newest read still lists are kept before ones it does not
+            kept = sorted(rows, key=lambda r: str(r.tool_name) not in latest_names)[:MAX_ITEMS]
+            rows = sorted(kept, key=lambda r: (str(r.read_date), str(r.tool_name)))
 
         for row in rows:
             annotations_value = row.annotations
@@ -248,6 +328,8 @@ def get_action_safety_facts(
                     "tool_name": row.tool_name,
                     "name": row.tool_name,
                     "source_kind": kind,
+                    "read_date": str(row.read_date),
+                    "in_latest_read": str(row.tool_name) in latest_names,
                     "retry_safe": idempotent,
                     "idempotent": idempotent,
                     "idempotent_hint": idempotent,
@@ -277,7 +359,8 @@ def get_action_safety_facts(
         "read_date": snapshot_date,
         "snapshot_date": snapshot_date,
         "status": "KNOWN" if snapshot_known else UNKNOWN,
-        "tool_count": snapshot_tool_count if snapshot_known else UNKNOWN,
+        "tool_count": snapshot_tool_count - gone_count if snapshot_known else UNKNOWN,
+        "not_in_latest_read_count": gone_count if snapshot_known else UNKNOWN,
         "tools": tools,
         "handshake": _handshake_facts(reading),
         "truncated": truncated,
@@ -291,4 +374,5 @@ if __name__ == "__main__":
     assert _idempotent_hint({}) == (UNKNOWN, False)
     assert _undo_tools({"undoTools": ["restore_state"]}) == (["restore_state"], True)
     assert _undo_tools({}) == ([], False)
+    assert _sign_in_required(200, 200) is False and _sign_in_required(200, None) == UNKNOWN
     print("PASS")

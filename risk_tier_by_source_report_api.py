@@ -137,8 +137,15 @@ def hidden_pool_rows_from(db) -> list:
 
 def hidden_pool_matrix_from(db) -> dict:
     """{(raw tier, raw source, is_alias): hidden pool listings} on an open session."""
+    from app.rating_view import record_gates
     out: Dict[tuple, int] = {}
-    for r in hidden_pool_rows_from(db):
+    rows = hidden_pool_rows_from(db)
+    stated = record_gates(db, [r.server_id for r in rows])
+    for r in rows:
+        # A public report, version floor or decided rating shows through the hold, so a listing whose
+        # stored tier is the one its record states is counted like any other.
+        if (stated.get(r.server_id) or {}).get("published_overall_risk") == r.risk_tier:
+            continue
         k = (r.risk_tier, r.registry_source, not int(r.canon))
         out[k] = out.get(k, 0) + 1
     return out

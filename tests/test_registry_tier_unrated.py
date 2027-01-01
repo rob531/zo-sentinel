@@ -90,6 +90,8 @@ class Cur:
             regs = {r[0]: r[1:] for r in q("SELECT server_id, url, name, description FROM mcp_server_registry")}
             family = lambda i: {i, canon.get(i, i)} | {a for a, c in canon.items() if c == canon.get(i, i)}  # noqa: E731
             self.rows = [(i, m, *regs[m]) for i in params[0] for m in sorted(family(i)) if m in regs]
+        elif "DISTINCT ON" in sql:                  # the planner's own rows, for a few ids
+            self.rows = [r for r in planner_rows(self.s) if r[0] in params[0]]
         elif "threat_intel_refs" in sql:
             self.rows = [r for r in q("SELECT indicator_value FROM threat_intel_refs WHERE indicator_type='domain'")
                          if r[0] in params[0]]
@@ -146,10 +148,11 @@ def db():
 def test_registry_and_page_agree_for_every_kind_of_server(db, monkeypatch):
     monkeypatch.setenv(R.ENV_SWITCH, "1")
     rows = planner_rows(db)
-    held = B.withheld(Cur(db), rows)
+    held, records = B.withheld(Cur(db), rows), B.other_records(Cur(db), rows)
+    assert records                                     # some server is named on another of its listings
     shown = {True: 0, False: 0}
     for r in rows:
-        target, _ = B.plan_row(*r, withhold=r[0] in held)
+        target, _ = B.plan_row(*r, withhold=r[0] in held, others=records.get(r[0], ()))
         v = P.load_public_view(db, r[0])
         if v["held_back"]:
             assert target is None
@@ -217,12 +220,20 @@ def test_guard_reads_unrated_from_the_live_site(monkeypatch):
     assert G.live_tier("https://x", "s") == ("UNRATED", True)
 
 
-def test_a_rated_listing_of_the_same_server_is_preferred():
+def test_an_unrated_main_listing_keeps_its_place():
+    """Rating judge, 2026-12-31: a main listing shown as Unrated is not replaced by another listing
+    of the same server that has a rating (this test asserted the opposite until then). A main with
+    no assessment at all still gives way, and a fresh pick still prefers a rated listing."""
     sys.path.insert(0, os.path.join(_ROOT, "tools", "canonical"))
     import identity_rules as I
     mk = lambda sid, t: I.parse_listing(sid, "github", "https://github.com/a/b", "b", None, t)  # noqa: E731
-    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], "a") == "a"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "CRITICAL")], "a") == "a"
     assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "UNRATED")], "b") == "b"
+    assert I._pick_canonical([mk("a", "unassessed"), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", None), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], None) == "b"
+    assert I._pick_canonical([mk("a", "MEDIUM"), mk("b", "LOW")], "a") == "a"
 
 
 def test_search_and_lists_show_and_filter_unrated(db, monkeypatch):

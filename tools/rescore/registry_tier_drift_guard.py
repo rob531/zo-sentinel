@@ -143,7 +143,7 @@ def waiting_decisions(on_main: dict, served: dict) -> dict:
 def is_waiting(waiting: dict, url, decided_tier, other_tier) -> bool:
     """PURE. True only when decided_tier is exactly the waiting decision for this listing's repository and
     other_tier is exactly the tier that decision replaces. Any other difference is still drift."""
-    d = waiting.get(T._repo_key(url) or "") if waiting else None
+    d = waiting.get(T._decided_key(url) or "") if waiting else None
     return bool(d) and decided_tier == d[0] and decided_tier != other_tier and d[1] in (None, other_tier)
 
 
@@ -308,10 +308,10 @@ def sample(conn, n: int, origin: str, pool_n: int = 0, waiting=None) -> dict:
         cur.execute(B._SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter, rank=rank),
                     [canon_ids] + mv_params + rank_params)
         rows = cur.fetchall()
-        held = B.withheld(cur, rows)
+        held, records = B.withheld(cur, rows), B.other_records(cur, rows)
         for r in rows:
             registry[r[0]], urls[r[0]] = r[4], r[3]
-            target, _ = B.plan_row(*r, withhold=r[0] in held)
+            target, _ = B.plan_row(*r, withhold=r[0] in held, others=records.get(r[0], ()))
             planned[r[0]] = target
     out = {"checked": len(live), "errors": errors, "pool_checked": pool_live, "pool_errors": pool_errors}
     if pool_n > 0 and (pool_error or (pool and not pool_live)):
@@ -704,7 +704,7 @@ def main(argv=None) -> int:
             st = Counter()
             drifted_ids, wait_changes = [], []
             for batch in B.iter_rows(cur, None):
-                ch, s = B.plan(batch, B.withheld(cur, batch))
+                ch, s = B.plan(batch, B.withheld(cur, batch), B.other_records(cur, batch))
                 st.update(s)
                 url = {r[0]: r[3] for r in batch}
                 # old = the register's tier, new = what this checkout derives (the served code's answer)

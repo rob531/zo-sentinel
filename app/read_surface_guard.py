@@ -21,6 +21,7 @@ empty" -- the exact silent lie these surfaces exist to prevent.
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -30,6 +31,8 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+
+log = logging.getLogger(__name__)
 
 # Budget for a single moat read-route aggregate. Generous enough that a warm
 # index-backed aggregate always finishes, tight enough that a pathological seq
@@ -321,6 +324,7 @@ class SharedSnapshot:
         except Exception as e:  # noqa: BLE001 -- a refresher must never die
             with self._lock:
                 self._last_error = f"{type(e).__name__}: {e}"
+            log.warning("snapshot %s: refresh failed: %s: %s", self.surface, type(e).__name__, e)
             return False
         finally:
             db.close()
@@ -373,11 +377,12 @@ class SharedSnapshot:
         row = self._read_row(db)
         if row is None:
             with self._lock:
-                err = self._last_error
+                failed = self._last_error is not None
             detail = ("freshness snapshot is warming up (first compute in "
                       "flight); retry shortly")
-            if err:
-                detail = f"freshness snapshot unavailable: {err}"
+            if failed:
+                # Fixed text for the reader; refresh_if_stale logs the cause.
+                detail = "freshness snapshot unavailable; retry shortly"
             raise HTTPException(status_code=503, detail=detail)
         from datetime import datetime, timezone
         ca = row.computed_at
@@ -551,7 +556,7 @@ if __name__ == "__main__":
 
     # 5. SharedSnapshot (DB-backed, sqlite): 503 while unwarmed, serves the
     #    persisted row after a refresh, computes at most once when fresh, and a
-    #    raising compute leaves no row + surfaces the error.
+    #    raising compute leaves no row + answers a fixed 503 message.
     import os as _os
     _os.environ.setdefault("APP_JWT_SECRET", "test-secret-at-least-32-bytes-long-xx")
     _os.environ.setdefault("APP_ENV", "dev")
@@ -599,8 +604,9 @@ if __name__ == "__main__":
     try:
         snap2.get(TS2())
     except HTTPException as he:
-        boomed = he.status_code == 503 and "db blip" in he.detail
-    assert boomed, "a never-succeeded snapshot must 503 and surface the error"
+        boomed = he.status_code == 503 and he.detail == "freshness snapshot unavailable; retry shortly"
+    assert boomed, "a never-succeeded snapshot must 503 with the fixed message"
+    assert "db blip" in snap2._last_error, snap2._last_error
 
     # peek(): Pole A (warm) returns the payload WITHOUT the staleness envelope;
     # Pole B (never-warmed) returns None and never raises -- the contract a

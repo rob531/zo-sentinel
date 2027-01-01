@@ -116,6 +116,31 @@ def test_a_verified_account_is_reported_under_its_own_name(database):
     assert was["tier"] == now["tier"] == "MEDIUM"
 
 
+def test_a_rule_that_moves_one_listing_reports_every_listing_of_its_server(database, monkeypatch):
+    """A decision below Critical stands on an entry once no organisation's cap covers it, and is then the
+    answer of the server's main listing too."""
+    import decided_rating_changes as DRC
+    from app import rating_view as RV
+    entry = {"tier": "HIGH", "date": "2026-12-30", "finding": "x", "old_tier": "CRITICAL", "kind": "decided_tier",
+             "decision_id": "d1", "source": "AssayMark", "url": "https://example.org/x"}
+    monkeypatch.setattr(DRC, "tier_for", lambda key, shown: entry if key == "microsoft/made-up-repo" and shown == "CRITICAL" else None)
+    monkeypatch.setattr(RV, "judge_decision", lambda url: "d1" if "made-up-repo" in (url or "") else None)
+    engine = create_engine(database)
+    db = sessionmaker(bind=engine)()
+    db.execute(text("UPDATE server_identity SET canonical_server_id = 'part_low' WHERE server_id = 'ns'"))
+    db.add(ServerIdentity(server_id="part_low", base_key="p", identity_key="p", identity_class="merged",
+                          canonical_server_id="part_low", rule="test"))
+    db.commit()
+    db.close()
+    engine.dispose()
+    db = D.read_only_session(database)
+    rows = {r["server_id"]: r for r in D.run(db, ["registry_namespace"])["registry_namespace"][0]}
+    db.close()
+    for sid in ("part_low", "ns"):
+        assert rows[sid]["directions"][0] == "raised" and rows[sid]["states_the_answer"] == "decision d1"
+        assert "account 'madeup-owner' listed" in rows[sid]["evidence"]
+
+
 def test_all_runs_every_rule_on_its_own_and_then_together(database, tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", database)
     D.main(["--rule", "all", "--out", str(tmp_path / "out")])

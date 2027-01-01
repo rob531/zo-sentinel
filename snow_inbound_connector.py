@@ -81,17 +81,17 @@ def initialize_oauth_sync():
     try:
         if not SNOW_OAUTH_CLIENT_ID:
             oauth_init_error = "SNOW_OAUTH_CLIENT_ID not configured"
-            logger.error(oauth_init_error)
+            logger.error("OAuth client id not configured")
             return
             
         if not SNOW_OAUTH_CLIENT_SECRET:
             oauth_init_error = "SNOW_OAUTH_CLIENT_SECRET not configured"
-            logger.error(oauth_init_error)
+            logger.error("OAuth client credential not configured")
             return
             
         if not SNOW_INSTANCE_URL:
             oauth_init_error = "SNOW_INSTANCE_URL not configured"
-            logger.error(oauth_init_error)
+            logger.error("instance url not configured")
             return
         
         oauth_initialized = True
@@ -99,7 +99,7 @@ def initialize_oauth_sync():
         
     except Exception as e:
         oauth_init_error = f"OAuth initialization failed: {str(e)}"
-        logger.error(oauth_init_error)
+        logger.error("OAuth initialization failed (%s)", type(e).__name__)
 
 
 async def validate_oauth_token_async(bearer_token: str) -> tuple[bool, str]:
@@ -346,7 +346,7 @@ def create_app() -> FastAPI:
         is_valid, error_msg = validate_oauth_token_sync(bearer_token)
         
         if not is_valid:
-            logger.warning(f"Signature validation failed: {error_msg}")
+            logger.warning("Signature validation failed")
             
             # Reject unsigned/malformed webhooks (MUST requirement #2)
             reason = error_msg if error_msg else "Invalid or missing signature"

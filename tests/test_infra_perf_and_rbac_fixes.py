@@ -228,7 +228,8 @@ def test_search_servers_uses_exists_pk_order_batched_hits_and_trust_gate():
         assert rt.status_code == 200, rt.text
         tj = rt.json()
         assert len(tj["servers"]) == 5
-        assert len(_sel(sql_log)) <= 4, f"Expected <=4 SQL statements in top_servers, got {len(sql_log)}"
+        # one more batched read: records on the servers' other listings (constant, not per row)
+        assert len(_sel(sql_log)) <= 5, f"Expected <=5 SQL statements in top_servers, got {len(sql_log)}"
     finally:
         s.close()
         eng.dispose()

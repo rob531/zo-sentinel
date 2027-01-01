@@ -15,6 +15,9 @@ from trust_gating_override import is_masquerade, judge_decision, reported, trust
 from . import axis_evidence as AE
 
 log = logging.getLogger(__name__)
+# An advisory about another package kept in the same repository is shown on the page, and is
+# not this listing's own record: it neither keeps a rating showing nor counts as its fault.
+SIBLING = "repo_other_package"
 
 # brand().unknown_word ("Unassayed") means never scored. "Unrated" means scored, but on too little.
 LABEL = "Unrated"
@@ -46,6 +49,7 @@ def confirmed_fault(db, server_id: str) -> bool:
             return db.execute(select(VulnLink.id).join(
                 VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
                 VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
+                VulnLink.match_basis != SIBLING,
                 VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)
@@ -73,7 +77,8 @@ def known_record(db, server_id: str, url=None, name=None, description=None) -> b
         return True
     try:
         with db.begin_nested():
-            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:
+            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids),
+                                                    VulnLink.match_basis != SIBLING).limit(1)).first() is not None:
                 return True
             listings = [(url, name, description)] + [tuple(r) for r in db.execute(
                 select(Reg.url, Reg.name, Reg.description).where(Reg.server_id.in_(ids))).all()]
@@ -122,6 +127,113 @@ def evidence_for(db, reg, labels) -> dict:
 def stored_unrated(reg) -> bool:
     """The registry sync marked this row unrated. For lists: no query per row."""
     return R.enabled() and (reg.risk_tier or "").strip().upper() == R.UNRATED
+
+
+def _served_labels(db, server_id: str) -> dict:
+    """{axis: label} of the model version the page serves for this listing."""
+    from sqlalchemy import select
+
+    from verdict_breakdown_api import _latest_model_version
+
+    from .models import McpLlmAxisScore as Score
+    mv = _latest_model_version(db, server_id)
+    if mv is None:
+        return {}
+    return {a: lab for a, lab in db.execute(select(Score.axis_name, Score.label).where(
+        Score.server_id == server_id, Score.model_version == mv)).all() if lab}
+
+
+# One statement for a whole batch: first each asked listing with its server's main listing, then every
+# other listing of those servers. A main listing counts only while its registry row exists (app/identity.py).
+_LISTINGS_SQL = """
+SELECT a.server_id AS asked, m.server_id AS main, m.server_id AS listing, m.url, m.name, m.registry_source
+  FROM server_identity a JOIN mcp_server_registry m ON m.server_id = a.canonical_server_id
+ WHERE a.server_id IN :ids
+UNION ALL
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name, r.registry_source
+  FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
+ WHERE s.canonical_server_id IN :ids AND s.server_id <> s.canonical_server_id
+UNION ALL
+SELECT NULL, s.canonical_server_id, r.server_id, r.url, r.name, r.registry_source
+  FROM server_identity s JOIN mcp_server_registry r ON r.server_id = s.server_id
+ WHERE s.canonical_server_id IN (SELECT a.canonical_server_id FROM server_identity a WHERE a.server_id IN :ids)
+   AND s.server_id <> s.canonical_server_id"""
+
+
+def other_records(db, ids) -> dict:
+    """{server_id: [(url, name, labels, source)]}: the OTHER listings of each server that a public report, a
+    version floor or a decided rating names, for served_tier.gate. A server without one is left out.
+    Fails open to {} (each listing then answers from its own records), like app/identity.py."""
+    from sqlalchemy import bindparam, text
+
+    from .identity import enabled as identity_on
+    ids = sorted({i for i in ids if i})
+    if not ids or not identity_on():
+        return {}
+    out, labels = {}, {}
+    try:
+        with db.begin_nested():
+            sql = text(_LISTINGS_SQL).bindparams(bindparam("ids", expanding=True))
+            main, named = {}, {}
+            for i in range(0, len(ids), 1000):
+                for asked, canon, sid, url, name, source in db.execute(sql, {"ids": ids[i:i + 1000]}).all():
+                    if asked:
+                        main[asked] = canon
+                    if reported(url) or judge_decision(url):
+                        named.setdefault(canon, {})[sid] = (url, name, source)
+            for sid in ids:
+                canon = main.get(sid, sid)
+                found = named.get(canon, {})
+                for other in sorted(found, key=lambda o: (o != canon, o)):
+                    if other != sid:
+                        if other not in labels:
+                            labels[other] = _served_labels(db, other)
+                        out.setdefault(sid, []).append((*found[other][:2], labels[other], found[other][2]))
+    except Exception:  # noqa: BLE001 -- an overlay, never a reason to fail a read
+        log.warning("records on other listings could not be read", exc_info=True)
+        return {}
+    return out
+
+
+def gate_for(db, reg, labels) -> dict:
+    """served_tier.gate for one registry row, with the records on the server's other listings."""
+    import served_tier as S
+    return S.gate(reg.url, reg.name, labels, other_records(db, [reg.server_id]).get(reg.server_id, ()),
+                  reg.registry_source)
+
+
+def record_gates(db, ids) -> dict:
+    """{server_id: gate result} for the listings among `ids` whose tier a standing record sets. For the
+    held-back (agent-payments) pool: the hold hides the model's labels, and a public report, version
+    floor or decided rating is not one, so its tier shows and nothing else does. Read live, never from
+    mcp_server_registry.risk_tier, which holds a hidden label until the next registry sync.
+    Fails to {} (the hold then withholds everything, as before)."""
+    from sqlalchemy import select
+
+    import served_tier as S
+
+    from .models import McpServerRegistry as Reg
+    ids, out = sorted({i for i in ids if i}), {}
+    try:
+        with db.begin_nested():
+            others = other_records(db, ids)
+            for i in range(0, len(ids), 1000):
+                for sid, url, name, source in db.execute(select(Reg.server_id, Reg.url, Reg.name, Reg.registry_source)
+                                                 .where(Reg.server_id.in_(ids[i:i + 1000]))).all():
+                    if sid in others or reported(url) or judge_decision(url):
+                        g = S.gate(url, name, _served_labels(db, sid), others.get(sid, ()), source)
+                        if g.get("report"):
+                            out[sid] = {**g, "report": S.without_model_label(g["report"]),
+                                        "original_overall_risk": None}
+    except Exception:  # noqa: BLE001
+        log.warning("record lookup for held-back listings failed", exc_info=True)
+        return {}
+    return out
+
+
+def record_tier(db, server_id: str) -> Optional[str]:
+    """The tier a standing record sets for one listing, or None."""
+    return (record_gates(db, [server_id]).get(server_id) or {}).get("published_overall_risk")
 
 
 def _held_back_ids(db, ids) -> set:
@@ -190,6 +302,41 @@ def pool_safe_canonical(db, server_id: str) -> str:
     return canon
 
 
+def reading_listing(db, server_id: str, *sources, read_date: Optional[str] = None) -> str:
+    """The listing whose recorded readings answer for `server_id`, the same one for every listing of
+    a server. Readings are stored per listing, so they may sit on any of them.
+
+    `sources` are the per-listing models the route reads, most important first; a tuple means "rows
+    in any of these". For each source in turn: the canonical if it has rows there, else the first
+    other listing (sorted) that does. With `read_date`, a listing read on that date comes before
+    one read only on other dates. No rows anywhere: the canonical.
+
+    A listing pool_safe_canonical keeps apart from its canonical answers as itself, and so does a
+    server with one listing (no reading is queried for it)."""
+    from sqlalchemy import select
+
+    from .identity import identity_ids
+
+    ids = identity_ids(db, server_id)
+    if len(ids) == 1 or pool_safe_canonical(db, server_id) != ids[0]:
+        return server_id
+    ids = ids[:1] + sorted(ids[1:])
+    for day in ((read_date, None) if read_date is not None else (None,)):
+        for source in sources:
+            have = set()
+            for model in (source if isinstance(source, tuple) else (source,)):
+                q = select(model.server_id).where(model.server_id.in_(ids)).distinct()
+                if day is not None:
+                    if not hasattr(model, "read_date"):
+                        continue
+                    q = q.where(model.read_date == day)
+                have.update(db.execute(q).scalars())
+            for sid in ids:
+                if sid in have:
+                    return sid
+    return ids[0]
+
+
 def shown_scores(db, rows) -> list:
     """Axis-score rows as a route that returns raw scores may show them.
 
@@ -224,6 +371,89 @@ def shown_scores(db, rows) -> list:
         held |= set(db.execute(select(Reg.server_id).where(
             Reg.server_id.in_(ids[i:i + 1000]), Reg.risk_tier == R.UNRATED)).scalars())
     return [r for r in rows if r.axis_name != "overall_risk" or r.server_id not in held]
+
+
+# The columns a score route may read from a row, so a row can be answered from a copy.
+_ROW_FIELDS = ("server_id", "axis_name", "label", "label_index", "p_top", "p_critical", "p_danger",
+               "probs", "escalated", "scored_at", "model_version", "decision_rule_version")
+
+
+def published_overall(db, reg) -> dict:
+    """The overall tier the public page shows for this registry row, from the same model version, the
+    same trust gate call (gate_for: records on the server's other listings count) and the same Unrated
+    rule as app.public_pages.load_public_view.
+
+    tier: LOW/MEDIUM/HIGH/CRITICAL, or None when the page shows none. unrated: the page shows Unrated.
+    gate: the trust gate's record. rule: what the tier rests on, one of public_report, version_floor,
+    own_review, decided_tier, publisher_cap, unrated, no_published_tier, page_tier. It does not look at
+    the held-back pool: callers do (tier_hidden / shown_scores). The hold hides the model's labels, so a
+    caller still shows `tier` for a held-back listing when gate["report"] is set, and nothing else."""
+    import served_tier as S
+
+    labels = _served_labels(db, reg.server_id)
+    gate = gate_for(db, reg, labels)
+    tier = S.published_tier(reg.url, reg.name, labels, gate)
+    unrated = published(db, reg, labels, tier)[0] == R.UNRATED
+    if unrated:
+        rule = "unrated"
+    elif tier is None:
+        rule = "no_published_tier"
+    elif gate["report"]:
+        rule = gate["report"].get("kind") or "public_report"
+    else:
+        rule = "publisher_cap" if gate["capped"] else "page_tier"
+    return {"tier": None if unrated else tier, "unrated": unrated, "gate": gate, "rule": rule}
+
+
+def published_row(raw, overall: dict):
+    """A copy of one overall_risk row that carries the published tier (published_overall's answer).
+
+    The model's certainty figures stay only beside the label the page read them with, and, as on the
+    page, never beside a tier a record sets. label_index stays only while the label is the model's."""
+    from types import SimpleNamespace
+    row = SimpleNamespace(**{f: getattr(raw, f, None) for f in _ROW_FIELDS})
+    model, row.label = (raw.label or "").upper(), overall["tier"]
+    if model != (row.label or ""):
+        row.label_index = None
+    if overall["gate"]["report"] or model != (overall["gate"]["original_overall_risk"] or ""):
+        row.label_index = row.p_top = row.p_critical = row.p_danger = row.probs = row.escalated = None
+    return row
+
+
+def record_row(server_id: str, overall: dict):
+    """The overall_risk row of a listing that has no label of ours to show (never scored, or held back)
+    while a standing record sets its tier: the tier, and no figure, date or version of our model."""
+    from types import SimpleNamespace
+    return SimpleNamespace(**{**dict.fromkeys(_ROW_FIELDS), "server_id": server_id,
+                              "axis_name": "overall_risk", "label": overall["tier"]})
+
+
+def published_scores(db, server_id: str, rows) -> tuple:
+    """(rows, model_overall_risk) for a route that answers ONE server's axis rows, one row per axis.
+
+    The overall_risk row carries the PUBLISHED tier (published_overall), so a score route and the page
+    never state two tiers. The model's own label is returned beside the rows, for a separately named
+    field. Everything shown_scores withholds stays withheld, and then the model's label is None too;
+    so it is when the page itself shows Unrated. A standing record is not a model label: where it sets
+    the tier, the overall row shows for a server the registry still marks UNRATED, and as a bare
+    record_row for a held-back one and for one with no overall label of its own.
+    Input rows are never changed (published_row copies)."""
+    from .models import McpServerRegistry as Reg
+    rows = list(rows)
+    shown = shown_scores(db, rows)
+    raw = next((r for r in rows if r.axis_name == "overall_risk"), None)
+    visible = raw is not None and any(r is raw for r in shown)
+    reg = db.get(Reg, server_id)
+    if reg is None:                       # not listed: there is no page and so no published tier
+        return shown, raw.label if visible else None
+    o = published_overall(db, reg)
+    record, others = o["gate"]["report"], [r for r in shown if r is not raw]
+    if record and (raw is None or (not visible and _held_back_ids(db, [server_id]))):
+        return sorted([*others, record_row(server_id, o)], key=lambda r: r.axis_name), None
+    if raw is None or o["unrated"] or not (visible or record):
+        return others, None
+    answer, kept = published_row(raw, o), {id(r) for r in shown}
+    return [answer if r is raw else r for r in rows if r is raw or id(r) in kept], raw.label
 
 
 def published(db, reg, labels, tier: Optional[str]) -> tuple:

@@ -107,6 +107,11 @@ def read_row(key: str, row: Mapping, get: Callable = fetch) -> dict:
     """One row's reading: {"repo", "state", "detail", ...}."""
     out = {"repo": key, "decision_id": row.get("decision_id") if isinstance(row, Mapping) else None,
            "server_id": row.get("server_id") if isinstance(row, Mapping) else None}
+    if isinstance(key, str) and key.startswith("npm:") and isinstance(row, Mapping):
+        # A decision pinned to one published npm release. A release never changes once published,
+        # so there is nothing at a "head" to compare; this tool does not read the registry.
+        return {**out, "state": "release_pinned", "pinned": row.get("pinned"),
+                "detail": "decided from one published release; not re-read by this tool"}
     p = parse_row(key, row) if isinstance(row, Mapping) else None
     if p is None:
         return {**out, "state": "bad_row", "detail": "the link, the pinned commit and the key do not agree"}

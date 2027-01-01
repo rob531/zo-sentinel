@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.identity import identity_ids
 from app.models import (
     McpPackageProvenance,
     McpToolListSnapshot,
@@ -88,7 +89,115 @@ def _version_parts(version: str) -> Tuple[int, ...]:
     return tuple(int(part) for part in parts)
 
 
+_RELEASE_RE = re.compile(r"[vV=]?\s*(\d+(?:\.\d+)*)(.*)", re.S)
+_PRE_RE = re.compile(r"[-_.]?(?:alpha|beta|preview|pre|dev|rc|a|b|c)(?![a-z])[-_.0-9a-z]*", re.I)
+_POST_RE = re.compile(r"[-_.]?(?:post|rev|r)[-_.]?(\d*)", re.I)
+
+
+def _version_key(version: str, ecosystem: Optional[str] = None) -> Optional[Tuple[Any, ...]]:
+    """A sort key (release, phase, detail) for a version, or None when it cannot be read.
+
+    Phase -1 is a pre-release, 0 the release itself and 1 a post-release. Build metadata
+    ("+...") does not take part in the order.
+    """
+    match = _RELEASE_RE.fullmatch(version.strip().split("+", 1)[0])
+    if match is None:
+        return None
+    parts = [int(part) for part in match.group(1).split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    release = tuple(parts)
+    rest = match.group(2).strip()
+    if not rest:
+        return release, 0, ()
+    post = _POST_RE.fullmatch(rest)
+    if post is None and (ecosystem or "").lower() == "pypi":
+        post = re.fullmatch(r"-(\d+)", rest)  # PEP 440 implicit post-release
+    if post is not None:
+        return release, 1, ((0, int(post.group(1) or 0), ""),)
+    if not rest.startswith("-") and _PRE_RE.fullmatch(rest) is None:
+        return None
+    detail = tuple(
+        (0, int(item), "") if item.isdigit() else (1, 0, "" if item == "dev" else item)
+        for item in re.findall(r"\d+|[a-z]+", rest.lower())
+    )
+    return release, -1, detail
+
+
+def _events_match(version: str, events: Any, ecosystem: Optional[str]) -> Optional[bool]:
+    """Whether a version lies inside the intervals of an OSV event list; None when unreadable."""
+    key = _version_key(version, ecosystem)
+    if key is None or not isinstance(events, (list, tuple)):
+        return None
+    # At one version an interval closes before the next one opens; last_affected is inclusive.
+    order = {"fixed": 0, "introduced": 1, "last_affected": 2}
+    points = []
+    for event in events:
+        if not isinstance(event, dict):
+            return None
+        for kind, value in event.items():
+            if value is None:
+                continue
+            if kind not in order:
+                return None
+            text = str(value).strip()
+            if kind == "introduced" and text == "0":
+                point: Optional[Tuple[Any, ...]] = ((), -2, ())  # before every version
+            else:
+                point = _version_key(text, ecosystem)
+            if point is None:
+                return None
+            points.append((point, order[kind], kind))
+    if not points:
+        return None
+    inside = all(kind != "introduced" for _, _, kind in points)
+    for point, _, kind in sorted(points):
+        if kind == "introduced" and key >= point:
+            inside = True
+        elif kind == "fixed" and key >= point:
+            inside = False
+        elif kind == "last_affected" and key > point:
+            inside = False
+    return inside
+
+
+def _combine(states: Sequence[Optional[bool]]) -> Optional[bool]:
+    if any(states):
+        return True
+    return None if not states or None in states else False
+
+
+def _range_state(version: str, candidate: Any, ecosystem: Optional[str]) -> Optional[bool]:
+    """True (affected), False (not affected) or None (cannot be told) for one stored range."""
+    if isinstance(candidate, dict):
+        listed = [candidate.get("version"), candidate.get("versions")]
+        listed = [item for item in listed if item]
+        if any(_range_matches(version, item) for item in listed):
+            return True
+        if str(candidate.get("type") or "").upper() == "GIT":
+            return None  # commit ids have no order against a version
+        events = candidate.get("events")
+        if events is None:
+            events = [{
+                kind: candidate[kind]
+                for kind in ("introduced", "fixed", "last_affected")
+                if candidate.get(kind) is not None
+            }]
+            if not events[0]:
+                return False if listed else None
+        return _events_match(version, events, ecosystem)
+    if isinstance(candidate, (list, tuple)):
+        return _combine([_range_state(version, item, ecosystem) for item in candidate])
+    if candidate is None or not str(candidate).strip():
+        return None
+    bounds = [part.strip() for part in str(candidate).split(",") if part.strip()]
+    return bool(bounds) and all(_range_matches(version, bound) for bound in bounds)
+
+
 def _compare_versions(left: str, right: str) -> int:
+    lkey, rkey = _version_key(left), _version_key(right)
+    if lkey is not None and rkey is not None:
+        return (lkey > rkey) - (lkey < rkey)
     lparts = _version_parts(left)
     rparts = _version_parts(right)
     size = max(len(lparts), len(rparts))
@@ -155,24 +264,26 @@ def _range_matches(version: str, candidate: Any) -> bool:
     return False
 
 
-def _advisory_matches_version(advisory: VulnAdvisory, version: Optional[str]) -> bool:
+def _advisory_matches_version(advisory: VulnAdvisory, version: Optional[str]) -> Optional[bool]:
+    """True or False when the stored ranges answer for this version, None when they cannot."""
     if not version:
         return True
-    ranges = _json_value(advisory.affected_ranges)
-    if ranges is None:
-        ranges = []
-    if isinstance(ranges, dict):
-        ranges = [ranges]
-    if isinstance(ranges, (list, tuple)):
-        if any(_range_matches(version, item) for item in ranges):
-            return True
+    ranges = _json_list(advisory.affected_ranges)
+    # The same advisory often states its range as commits and as versions: read the versions.
+    readable = [
+        item for item in ranges
+        if not (isinstance(item, dict) and str(item.get("type") or "").upper() == "GIT")
+    ]
+    state = _combine([_range_state(version, item, advisory.ecosystem) for item in readable or ranges])
+    if state:
+        return True
 
     # Some feeds put the affected package names in aliases or identities.
     for field in (advisory.aliases, advisory.identities):
         for item in _json_list(field):
             if _range_matches(version, item):
                 return True
-    return False
+    return state
 
 
 def _serialize_provenance(row: McpPackageProvenance) -> Dict[str, Any]:
@@ -309,10 +420,13 @@ def get_config_recall(
         truncated = True
     package_facts = [_serialize_provenance(row) for row in provenance_rows]
 
-    advisory_statement = (
-        select(VulnAdvisory)
-        .join(VulnLink, VulnLink.advisory_id == VulnAdvisory.id)
-        .where(VulnLink.server_id == server_id)
+    # Links are stored per listing; an advisory applies to the server, so read every listing of it.
+    advisory_statement = select(VulnAdvisory).where(
+        VulnAdvisory.id.in_(
+            select(VulnLink.advisory_id).where(
+                VulnLink.server_id.in_(identity_ids(session, server_id))
+            )
+        )
     )
     if package:
         advisory_statement = advisory_statement.where(VulnAdvisory.package == package)
@@ -327,13 +441,16 @@ def get_config_recall(
     advisories: List[Dict[str, Any]] = []
     findings: List[Dict[str, Any]] = []
     for advisory in advisory_rows:
-        if not _advisory_matches_version(advisory, version):
+        affected = _advisory_matches_version(advisory, version)
+        if affected is False:
             continue
         item = _serialize_advisory(advisory, version)
+        # None: no version was given to compare.
+        item["version_match"] = None if not version else "AFFECTED" if affected else "UNKNOWN"
         advisories.append(item)
         findings.append({
             "kind": "package",
-            "status": "COMPROMISED",
+            "status": "COMPROMISED" if affected else "UNKNOWN",
             **item,
         })
     if len(findings) > _MAX_ITEMS:
@@ -377,6 +494,7 @@ def get_config_recall(
 
     return {
         "server_id": server_id,
+        "requested_server_id": server_id,
         "status": overall_status,
         "tool_status": tool_status,
         "read_dates": {

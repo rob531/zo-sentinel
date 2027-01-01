@@ -14,6 +14,8 @@ function the page uses (app/public_pages.load_public_view -> served_tier.publish
     (scored_at DESC, restricted to SERVING_FULL_MODEL_ALLOWLIST when that env is armed);
   * trust_gate cap (verified publisher -> MEDIUM), no escalation override (the page has none);
   * no score at all -> 'unassessed';
+  * a public report, version floor or decided rating on ANY listing of the server -> the tier it states
+    (other_records), held back or not;
   * held-back agent-payments pool (labels hidden publicly, not hybrid-released) -> NOT TOUCHED;
   * too few axes checked (rating_evidence.py) -> 'UNRATED', only while unrated_on(). Off by default:
     the reads and the result are then exactly as before.
@@ -74,16 +76,17 @@ class TierLockBusy(RuntimeError):
 # ---------------------------------------------------------------------------- pure core (unit-tested)
 def plan_row(server_id: str, name, description, url, current: Optional[str],
              model_version: Optional[str], overall: Optional[str], maintainer: Optional[str],
-             source: Optional[str] = None, withhold: bool = False):
+             source: Optional[str] = None, withhold: bool = False, others: tuple = ()):
     """(target, change) for one registry row. target None = held back (leave untouched);
     change is (server_id, old, new) when the stored value must change, else None.
-    withhold: this server is in withheld(), so a tier becomes UNRATED."""
+    withhold: this server is in withheld(), so a tier becomes UNRATED.
+    others: records on the server's other listings, from other_records()."""
     labels = {}
     if overall:
         labels["overall_risk"] = overall
     if maintainer:
         labels["maintainer_trust"] = maintainer
-    target = ST.registry_target(model_version, labels, url, name, description, source)
+    target = ST.registry_target(model_version, labels, url, name, description, others, source)
     if target is None:
         return None, None
     if withhold and target in ST.TIERS:
@@ -97,12 +100,13 @@ def transition(old: Optional[str], new: str) -> str:
     return f"{ST.norm_registry_tier(old)}->{ST.norm_registry_tier(new)}"
 
 
-def plan(rows: Iterable[tuple], held: frozenset = frozenset()) -> tuple[list, Counter]:
+def plan(rows: Iterable[tuple], held: frozenset = frozenset(),
+         records: Optional[dict] = None) -> tuple[list, Counter]:
     """rows: (server_id, name, description, url, risk_tier, model_version, overall, maintainer, source).
-    held: the ids withheld() returned for these rows."""
+    held: the ids withheld() returned for these rows; records: what other_records() returned."""
     changes, stats = [], Counter()
     for r in rows:
-        target, ch = plan_row(*r, withhold=r[0] in held)
+        target, ch = plan_row(*r, withhold=r[0] in held, others=(records or {}).get(r[0], ()))
         if target is None:
             stats["held_back_untouched"] += 1
         elif ch is None:
@@ -267,6 +271,7 @@ fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS can
 mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
 SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member
+WHERE l.match_basis <> 'repo_other_package'
 """
 _LISTINGS_SQL = """
 WITH want AS (SELECT unnest(%s::text[]) AS server_id),
@@ -278,6 +283,41 @@ mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, c
 SELECT mem.server_id, mem.member, r.url, r.name, r.description FROM mem
 JOIN mcp_server_registry r ON r.server_id = mem.member
 """
+
+
+# The other listings of each wanted server. A server with one listing gives no row.
+_OTHERS_SQL = """
+WITH want AS (SELECT unnest(%s::text[]) AS server_id),
+fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS canon FROM want w
+        LEFT JOIN server_identity si ON si.server_id = w.server_id AND EXISTS (
+          SELECT 1 FROM mcp_server_registry r WHERE r.server_id = si.canonical_server_id)),
+mem AS (SELECT server_id, canon AS member FROM fam WHERE canon <> server_id
+        UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon
+        WHERE m.server_id <> f.server_id)
+SELECT mem.server_id, mem.member, r.url, r.name, r.registry_source FROM mem
+JOIN mcp_server_registry r ON r.server_id = mem.member
+ORDER BY mem.server_id, mem.member
+"""
+
+
+def other_records(cur, rows: Iterable[tuple]) -> dict:
+    """{server_id: ((url, name, labels, source), ...)}: the other listings of each server in `rows` that a public
+    report, a version floor or a decided rating names, for served_tier.registry_target. The same answer
+    as app/rating_view.other_records gives the page."""
+    from trust_gating_override import judge_decision, reported
+    ids, named = sorted({r[0] for r in rows}), {}
+    for i in range(0, len(ids), _BATCH):
+        cur.execute(_OTHERS_SQL, (ids[i:i + _BATCH],))
+        for sid, member, url, name, *source in cur.fetchall():
+            if member != sid and (reported(url) or judge_decision(url)):
+                named.setdefault(sid, []).append((member, url, name, source[0] if source else None))
+    members = sorted({m for found in named.values() for m, *_ in found})
+    if not members:
+        return {}
+    labels = {}
+    for r in _rows_by_id(cur, members):
+        labels[r[0]] = {k: v for k, v in (("overall_risk", r[6]), ("maintainer_trust", r[7])) if v}
+    return {sid: tuple((u, n, labels.get(m, {}), src) for m, u, n, src in found) for sid, found in named.items()}
 
 
 def on_file(cur, ids) -> dict:
@@ -455,6 +495,22 @@ def iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
             pass
 
 
+def _rows_by_id(cur, ids: list) -> list:
+    """The rows iter_rows would give for these ids."""
+    allow, (rank, rank_params) = _allowlist(), _rank_sql()
+    mv_filter = "WHERE s.model_version = ANY(%s)" if allow else ""
+    cur.execute(_SELECT.format(where="server_id = ANY(%s)", mv_filter=mv_filter, rank=rank),
+                [ids] + ([allow] if allow else []) + rank_params)
+    return cur.fetchall()
+
+
+# Every listing of a server that one of the wanted listings belongs to.
+_FAMILY_SQL = """
+SELECT m.server_id FROM server_identity w JOIN server_identity m ON m.canonical_server_id = w.canonical_server_id
+WHERE w.server_id = ANY(%s) UNION SELECT canonical_server_id FROM server_identity WHERE server_id = ANY(%s)
+"""
+
+
 def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     allow = _allowlist()
     mv_filter, mv_params = ("WHERE s.model_version = ANY(%s)", [allow]) if allow else ("", [])
@@ -465,8 +521,12 @@ def _iter_rows(cur, since_hours: Optional[float]) -> Iterator[list]:
     if since_hours is not None:
         since = _dt.datetime.utcnow() - _dt.timedelta(hours=since_hours)
         cur.execute("SELECT DISTINCT server_id FROM mcp_llm_axis_scores WHERE scored_at > %s", (since,))
-        # Listings named in a published report change tier without a new score.
-        ids = {r[0] for r in cur.fetchall()} | reported_server_ids()
+        # Listings named in a published report change tier without a new score, and so do the other
+        # listings of the same server.
+        named = sorted(reported_server_ids())
+        ids = {r[0] for r in cur.fetchall()} | set(named)
+        cur.execute(_FAMILY_SQL, (named, named))
+        ids |= {r[0] for r in cur.fetchall()}
         if unrated_on():
             ids |= _new_evidence_ids(cur, since)
         ids = sorted(ids)
@@ -505,7 +565,7 @@ def _run(a, conn) -> dict:
     cur = conn.cursor()
     changes, stats = [], Counter()
     for batch in iter_rows(cur, a.since_hours):
-        ch, st = plan(batch, withheld(cur, batch))
+        ch, st = plan(batch, withheld(cur, batch), other_records(cur, batch))
         changes += ch
         stats.update(st)
     if not a.apply:
@@ -523,17 +583,76 @@ def _run(a, conn) -> dict:
         rb = out / f"rollback_{stamp}.sql"
         rb.write_text(rollback_sql(changes), encoding="utf-8")       # written BEFORE any UPDATE
         report["rollback_sql"] = str(rb)
-        from psycopg2.extras import execute_batch
-        written = 0
+        run_id = "tier_sync_" + stamp
+        written = change_rows = 0
         for i in range(0, len(changes), 2000):
             part = changes[i:i + 2000]
-            execute_batch(cur, "UPDATE mcp_server_registry SET risk_tier = %s "
-                               "WHERE server_id = %s AND risk_tier IS NOT DISTINCT FROM %s",
-                          [(new, sid, old) for sid, old, new in part], page_size=500)
+            n_upd, n_ev, ev_err = apply_part(cur, part, run_id)
             conn.commit()
-            written += len(part)
+            written += n_upd
+            change_rows += n_ev
+            if ev_err:
+                report["change_rows_error"] = ev_err
+                print(f"WARNING: tier sync wrote {n_upd} rows WITHOUT change rows: {ev_err}", file=sys.stderr)
         report["written"] = written
+        report["change_rows"] = change_rows
     return report
+
+
+# Change history for tier moves (tier_sync_change_rows). score_change_events (migration 0009) is what
+# tools/rescore/delta_report.py reads; before this, a tier move left only the rollback file on disk.
+TIER_EVENT_AXIS = "registry_tier"
+TIER_EVENT_MODEL = "registry_tier_sync"
+
+
+def _tier_index(v: Optional[str]) -> Optional[int]:
+    return ST.TIERS.index(v) if v in ST.TIERS else None
+
+
+def change_event_row(run_id: str, sid: str, old: Optional[str], new: str) -> tuple:
+    """One score_change_events row (migration 0009 columns, server_id..new_p_top) for a tier move. The
+    stored values are recorded literally, so a 'high' -> 'HIGH' rewrite is a row too: it is a real
+    change of the stored value."""
+    return (sid, TIER_EVENT_AXIS, TIER_EVENT_MODEL, run_id, old, _tier_index(old), None, None,
+            new, _tier_index(new), None)
+
+
+_UPDATE_SQL = ("UPDATE mcp_server_registry AS r SET risk_tier = c.new_tier "
+               "FROM (VALUES %s) AS c(server_id, old_tier, new_tier) "
+               "WHERE r.server_id = c.server_id AND (r.risk_tier = c.old_tier OR (r.risk_tier IS NULL AND c.old_tier IS NULL)) "
+               "RETURNING r.server_id, c.old_tier, c.new_tier")
+_EVENT_SQL = ("INSERT INTO score_change_events (server_id, axis_name, model_version, run_id, prev_label, "
+              "prev_label_index, prev_p_top, prev_scored_at, new_label, new_label_index, new_p_top) "
+              "VALUES %s")
+
+
+def apply_part(cur, part: list, run_id: str) -> tuple[int, int, Optional[str]]:
+    """Write one batch of (server_id, old, new) tier moves and a change row for each row that really
+    moved, in the caller's single transaction (the caller commits). Returns (rows_updated,
+    change_rows, change_row_error).
+
+    A row whose value no longer equals `old` (another writer got there first) is not updated and gets
+    no change row: the events come from UPDATE ... RETURNING, never from the plan.
+
+    The tier fix itself outranks its history: if the change-row insert fails (table missing, schema
+    drift) the batch's UPDATE is redone WITHOUT change rows, and the error is returned so the run log
+    and stderr name it. A stale served tier is worse than a missing history line."""
+    from psycopg2.extras import execute_values
+    vals = [(sid, old, new) for sid, old, new in part]
+    cur.execute("SAVEPOINT tier_part")
+    try:
+        moved = execute_values(cur, _UPDATE_SQL, vals, template="(%s::text, %s::text, %s::text)",
+                               page_size=2000, fetch=True)
+        events = [change_event_row(run_id, sid, old, new) for sid, old, new in moved]
+        if events:
+            execute_values(cur, _EVENT_SQL, events, page_size=2000)
+        cur.execute("RELEASE SAVEPOINT tier_part")
+        return len(moved), len(events), None
+    except Exception as e:  # noqa: BLE001 -- psycopg2.Error subclasses; anything here keeps the fix going
+        cur.execute("ROLLBACK TO SAVEPOINT tier_part")
+        moved = execute_values(cur, _UPDATE_SQL, vals, template="(%s::text, %s::text, %s::text)",
+                               page_size=2000, fetch=True)
+        return len(moved), 0, _redact(f"{type(e).__name__}: {e}")[:300]
 
 
 def _positive_seconds(v: str) -> float:
@@ -569,8 +688,8 @@ def parse_args(argv=None):
 
 
 RUN_LOG = "runs.jsonl"
-_REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "held_back_untouched",
-                "rollback_sql", "reason")
+_REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "change_rows",
+                "change_rows_error", "held_back_untouched", "rollback_sql", "reason")
 _SECRET_RES = (
     (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
     (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),

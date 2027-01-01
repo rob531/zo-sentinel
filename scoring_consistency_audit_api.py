@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 import served_tier
 from app.db import get_session
-from app.rating_view import pool_safe_canonical
+from app.rating_view import other_records, pool_safe_canonical, record_gates, record_tier, tier_hidden
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app.rating_view import stored_unrated
 from app.read_surface_guard import require_small_corpus
@@ -79,7 +79,9 @@ def _newest_served(scores: list) -> list:
     return [s for s in scores if s.model_version == newest]
 
 
-def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyResponse:
+def _assess(server: McpServerRegistry, all_scores: list, others=(), stated=None) -> ScoringConsistencyResponse:
+    """others: records on the server's other listings (app.rating_view.other_records). stated: the tier a
+    standing record sets for a held-back listing, which shows while the model's labels stay hidden."""
     scores = _newest_served(all_scores)
     model_version = scores[0].model_version if scores else None
     hidden = served_tier.is_hidden(server.name, server.description, server.url, model_version)
@@ -89,18 +91,20 @@ def _assess(server: McpServerRegistry, all_scores: list) -> ScoringConsistencyRe
         scores = []
 
     labels = {s.axis_name: s.label for s in scores if s.label}
-    gate = served_tier.gate(server.url, server.name, labels, server.registry_source)
+    gate = served_tier.gate(server.url, server.name, labels, others, server.registry_source)
     published = None if unrated else served_tier.published_tier(server.url, server.name, labels, gate)
+    if hidden:
+        published = stated
     override_tier = published if gate["capped"] and not unrated else None
     derived_tier = convert_to_tier(published)
-    consistency = (round(compute_consistency(server.risk_tier, derived_tier, override_tier), 2)
+    consistency = (round(compute_consistency(stated or server.risk_tier, derived_tier, override_tier), 2)
                    if published else None)
 
     return ScoringConsistencyResponse(
         server_id=server.server_id,
         name=server.name,
-        status="under_recalibration" if hidden else "unrated" if unrated else "assessed" if published else "unassessed",
-        sft_risk_tier=None if hidden else server.risk_tier,
+        status="assessed" if stated else "under_recalibration" if hidden else "unrated" if unrated else "assessed" if published else "unassessed",
+        sft_risk_tier=stated if hidden else server.risk_tier,
         derived_risk_tier=derived_tier,
         overall_risk_axis=AxisData(axis_name="overall_risk", label="unknown" if unrated else labels.get("overall_risk", "unknown")),
         derived_axes=[AxisData(axis_name=s.axis_name, label=s.label)
@@ -133,7 +137,8 @@ def get_scoring_consistency(server_id: str, session=Depends(get_session)):
             server_id, server = canon, canon_row
     scores = session.execute(
         select(McpLlmAxisScore).where(McpLlmAxisScore.server_id == server_id)).scalars().all()
-    found = _assess(server, scores)
+    found = _assess(server, scores, other_records(session, [server_id]).get(server_id, ()),
+                    record_tier(session, server_id) if tier_hidden(session, server_id) else None)
     if requested_id != server_id:
         found.requested_server_id = requested_id
     return found
@@ -152,8 +157,14 @@ def get_consistency_anomalies(
         scores_by_server.setdefault(score.server_id, []).append(score)
 
     anomalies = []
-    for server in session.execute(select(McpServerRegistry)).scalars():
-        found = _assess(server, scores_by_server.get(server.server_id, []))
+    servers = session.execute(select(McpServerRegistry)).scalars().all()
+    others = other_records(session, [s.server_id for s in servers])
+    stated = record_gates(session, [s.server_id for s in servers
+                                    if served_tier.held_back(s.name, s.description, s.url)])
+    for server in servers:
+        sid = server.server_id
+        found = _assess(server, scores_by_server.get(sid, []), others.get(sid, ()),
+                        (stated.get(sid) or {}).get("published_overall_risk"))
         if (found.consistency_score is not None and found.consistency_score < 1.0
                 and found.derived_risk_tier >= min_severity_tier):
             anomalies.append(ConsistencyAnomalyItem(

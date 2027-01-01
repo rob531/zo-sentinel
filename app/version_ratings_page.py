@@ -105,13 +105,21 @@ def _esc(s) -> str:
 
 
 def _record(view: dict) -> Optional[dict]:
-    """The stored record for this listing's package, or None (off, no exact package link, no record)."""
+    """The stored record for the first of this server's packages that has one, or None (off, no exact
+    package link on any listing, no record)."""
     if not _rules.enabled():
         return None
-    record = _store.for_url(view.get("url"))
-    if not isinstance(record, dict) or not isinstance(record.get("versions"), list):
-        return None
-    return record
+    for url in package_urls(view):
+        record = _store.for_url(url)
+        if isinstance(record, dict) and isinstance(record.get("versions"), list):
+            return record
+    return None
+
+
+def package_urls(view: dict) -> list:
+    """The package pages to read for this server: every listing's (public_pages._package_listings), or the
+    shown listing's own link when the view does not carry them."""
+    return view["package_urls"] if view.get("package_urls") is not None else [view.get("url")]
 
 
 def _listing_tier(view: dict) -> Optional[str]:

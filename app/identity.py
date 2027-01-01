@@ -161,3 +161,16 @@ def also_listed(db, canonical_id: str, limit: int = 12) -> list:
               "ORDER BY r.registry_source, si.server_id LIMIT :n",
               {"c": canonical_id, "n": limit})
     return [(s, u) for s, u in rows]
+
+
+def package_candidates(db, canonical_id: str) -> list:
+    """[(server_id, url)] of the server's other listings on npm or PyPI, for facts keyed by package page
+    (the advisory files). The caller decides which links are exactly a package page."""
+    if not enabled():
+        return []
+    rows = _q(db, "SELECT si.server_id, r.url FROM server_identity si "
+                  "JOIN mcp_server_registry r ON r.server_id = si.server_id "
+                  "WHERE si.canonical_server_id = :c AND si.server_id <> :c "
+                  "AND (r.url LIKE '%npmjs.com/%' OR r.url LIKE '%pypi.org/%') ORDER BY si.server_id",
+              {"c": canonical_id})
+    return [(s, u) for s, u in rows]

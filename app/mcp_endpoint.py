@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -125,7 +126,7 @@ def assessment_payload(view: dict) -> dict:
             model_certainty_note=P.CERTAINTY_NOTE,
             axes=_axes(view),
             assessed_at=(view["scored_at"].isoformat() if view["scored_at"] else None),
-            stale=P._is_stale(view["scored_at"]),
+            stale=not view.get("unscored") and P._is_stale(view["scored_at"]),
             # True only for an exact organisation or own-host match, never for the model's estimate of
             # the maintainer. label_capped says whether the label was actually lowered, and from what.
             official_publisher_cap=bool(view["trusted_cap"] and view.get("cap_basis") == "publisher"),
@@ -142,6 +143,8 @@ def assessment_payload(view: dict) -> dict:
                                     if a in P.AXIS_TITLES}
         if view.get("report"):
             base.update(note=P.report_note(view), report=dict(view["report"]))
+        if P.decision_note(view):
+            base.update(decision_note=P.decision_note(view), capped_decision=dict(view["capped_decision"]))
         if view.get("hybrid"):
             base.update(scoring_method="hybrid_model_plus_review", note=P.HYBRID_NOTE)
     if base["status"] in ("assessed", "unrated"):
@@ -160,13 +163,23 @@ def assessment_payload(view: dict) -> dict:
     return base
 
 
+def _one_line(value) -> str:
+    """Listing text for a text answer: whitespace runs become one space, and control, format and
+    other unprintable characters (Unicode C*) are left out. structuredContent keeps the stored text."""
+    kept = (" " if c.isspace() else c for c in str(value or "")
+            if c.isspace() or not unicodedata.category(c).startswith("C"))
+    return " ".join("".join(kept).split())
+
+
 def _assessment_text(p: dict) -> str:
-    lines = [f"{p['name']} ({p['server_id']})"]
+    lines = [f"{_one_line(p['name']) or p['server_id']} ({p['server_id']})"]
     if p["status"] == "assessed":
         ev = f", model certainty {p['model_certainty']:.2f}" if p.get("model_certainty") is not None else ""
         lines.append(f"{p['tier']}: {p['summary']}{ev}")
         if p.get("report"):
             lines.append(f"{p['note']} Report: {p['report']['url']}")
+        if p.get("decision_note"):
+            lines.append(f"{p['decision_note']} File: {p['capped_decision']['url']}")
         lines += [f"- {k}: {v}" for k, v in p["axes"].items()]
         lines.append(f"Last assessed {p.get('assessed_at') or 'unknown'}"
                      + (" (may be out of date)" if p.get("stale") else ""))
@@ -294,16 +307,47 @@ def _url_candidates(q: str, limit: int) -> list:
         return []
 
 
+def _named_candidates(q: str, limit: int) -> list:
+    """Listings whose whole name is q (any case), assessed ones first. The other two name reads
+    stop at their LIMIT, so on their own they can miss this row when many names contain q."""
+    from sqlalchemy import text
+    try:
+        with P._session() as db:
+            P._arm_timeout(db, 1500)
+            return [tuple(r) for r in db.execute(text(
+                "SELECT server_id, name, registry_source, url, risk_tier "
+                "FROM mcp_server_registry "
+                "WHERE name ILIKE :l ESCAPE '\\' "
+                "ORDER BY CASE WHEN upper(risk_tier) IN ('LOW','MEDIUM','HIGH','CRITICAL') "
+                "THEN 0 ELSE 1 END LIMIT :n"),
+                {"l": _like_literal(q), "n": limit}).all()]
+    except Exception:  # noqa: BLE001 -- timeout or DB hiccup: the other name reads stand alone
+        log.info("search by whole name fell back", exc_info=True)
+        return []
+
+
+def _like_literal(q: str) -> str:
+    """q as a LIKE pattern that matches only itself."""
+    return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_named(row, q: str) -> bool:
+    return str(row[1] or "").strip().lower() == q.strip().lower()
+
+
 def _has_tier(risk_tier) -> bool:
     return bool(risk_tier) and str(risk_tier).strip().lower() not in ("unassessed", "unrated", "unknown", "")
 
 
-def rank_search_rows(cands, q: str, at_address=frozenset()) -> list:
+def rank_search_rows(cands, q: str, at_address=frozenset(), named=frozenset()) -> list:
     """(server_id, name, source, url, risk_tier) rows -> (server_id, name, source, url),
-    exact-URL match first, then listings at the searched address, then assessed, keeping
-    scan order within each group."""
+    exact-URL match first, then listings at the searched address, then listings whose whole
+    name is the query (or whose id is in `named`), then assessed, keeping scan order within
+    each group."""
     ranked = sorted(enumerate(cands),
-                    key=lambda ir: (ir[1][3] != q, ir[1][0] not in at_address, not _has_tier(ir[1][4]), ir[0]))
+                    key=lambda ir: (ir[1][3] != q, ir[1][0] not in at_address,
+                                    not (ir[1][0] in named or _is_named(ir[1], q)),
+                                    not _has_tier(ir[1][4]), ir[0]))
     out, seen = [], set()
     for _, r in ranked:
         if r[0] not in seen:
@@ -357,6 +401,8 @@ def call_tool(name: str, args: dict) -> dict:
             P._arm_timeout(db, 4000)
             canon = canonical_of(db, sid)
             view = P.load_public_view(db, canon)
+            if view is not None and args.get("version") is not None:
+                P.package_first(view, sid)
         if view is None:
             return _tool_text(f"No server with id {sid}. Use search_servers first.", is_error=True)
         p = assessment_payload(view)
@@ -391,19 +437,22 @@ def call_tool(name: str, args: dict) -> dict:
             if not _SEARCH_SLOTS.acquire(timeout=0.5):
                 return _tool_text("Search is busy; please retry in a few seconds.", is_error=True)
             try:
-                like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                like = "%" + _like_literal(q) + "%"
                 at_url = _url_candidates(q, SEARCH_CANDIDATES)
+                named = _named_candidates(q, SEARCH_CANDIDATES)
                 scored = _scored_candidates(like, limit)
                 with P._session() as db:
                     P._arm_timeout(db, 3000)
-                    cands = at_url + scored + [tuple(r) for r in db.execute(text(
+                    cands = at_url + named + scored + [tuple(r) for r in db.execute(text(
                         "SELECT server_id, name, registry_source, url, risk_tier "
                         "FROM mcp_server_registry "
                         "WHERE url = :u OR name ILIKE :l ESCAPE '\\' LIMIT :n"),
                         {"u": q, "l": like, "n": SEARCH_CANDIDATES}).all()]
+                    at_name = [i for i, c in enumerate(cands) if _is_named(c, q)]
                     cands = collapse_to_identity(db, cands, q)
                 # collapse_to_identity returns one row per candidate, in order.
-                rows = rank_search_rows(cands, q, {c[0] for c in cands[:len(at_url)]})[:limit]
+                rows = rank_search_rows(cands, q, {c[0] for c in cands[:len(at_url)]},
+                                        {cands[i][0] for i in at_name})[:limit]
             finally:
                 _SEARCH_SLOTS.release()
             _SEARCH_CACHE.put(key, rows)
@@ -412,7 +461,8 @@ def call_tool(name: str, args: dict) -> dict:
                   "page": f"{o}/s/{r[0]}"} for r in rows]
         if not items:
             return _tool_text(f"No assessed servers match '{q}'.", {"results": []})
-        txt = "\n".join(f"- {i['name']} [{i['source']}] id={i['server_id']}" for i in items)
+        txt = "\n".join(f"- {_one_line(i['name']) or i['server_id']} [{_one_line(i['source'])}] id={i['server_id']}"
+                        for i in items)
         return _tool_text(txt + "\nCall get_assessment with an id for details.", {"results": items})
 
     return _tool_text(f"Unknown tool {name}.", is_error=True)

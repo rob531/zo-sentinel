@@ -33,13 +33,13 @@ def test_named_repo_is_critical_on_page_and_registry(repo, label):
     assert B.plan_row(*row(url=url, name=repo, overall=label, current="MEDIUM"))[1] == ("s1", "MEDIUM", "CRITICAL")
 
 
-@pytest.mark.parametrize("url", [REPO.lower(), REPO + "/", REPO + ".git", "git+" + REPO])
+@pytest.mark.parametrize("url", [REPO.lower(), REPO + "/", REPO + ".git", "git+" + REPO, REPO + "/tree/main"])
 def test_other_spellings_of_the_same_repo_match(url):
     assert T.reported_repo(url)
 
 
 @pytest.mark.parametrize("url", [
-    "https://github.com/qduijvh04/other", "https://github.com/qduijvh04", REPO + "-2", REPO + "/tree/main",
+    "https://github.com/qduijvh04/other", "https://github.com/qduijvh04", REPO + "-2", REPO + "-2/tree/main",
     "https://github.com/someone-else/MCP-Server-Lighter", "https://gitlab.com/qduijvh04/MCP-Server-Lighter",
     "https://evil.com/github.com/qduijvh04/MCP-Server-Lighter",
     "https://github.com/zgraham1981/Stablecoin-Payment-Gateway",
@@ -49,10 +49,10 @@ def test_similar_repos_do_not_move(url):
     assert T.trust_gate(url, "MCP-Server-Lighter", {"overall_risk": "MEDIUM"})["published_overall_risk"] == "MEDIUM"
 
 
-def test_model_trust_cannot_cap_a_named_repo_and_no_score_stays_unassessed():
+def test_model_trust_cannot_cap_a_named_repo_and_a_report_needs_no_score():
     g = T.trust_gate(REPO, "x", {"overall_risk": "MEDIUM", "maintainer_trust": "ESTABLISHED"})
     assert g["published_overall_risk"] == "CRITICAL" and not g["trusted"] and g["original_overall_risk"] == "MEDIUM"
-    assert ST.published_tier(REPO, "x", {}) is None
+    assert ST.published_tier(REPO, "x", {}) == "CRITICAL"
 
 
 def test_removing_the_entry_restores_the_old_rating(monkeypatch):

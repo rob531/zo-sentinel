@@ -1,0 +1,3 @@
+# Whether tools/evidence/vuln_link_apply.py may write. 1 = it may (with --apply), 0 = it exits at once.
+# The rating judge ruled yes on 2026-12-31 (links only; no shown rating moves).
+1

@@ -42,6 +42,7 @@ from typing import Iterable, Optional
 RULES_VERSION = "identity-v2.7"
 
 SCORED_TIERS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
+HELD_PLACE = "UNRATED"      # stored label of a listing whose rating is withheld (rating_evidence.py)
 
 # Lower = preferred as canonical when tiers tie. Repo listings carry the README
 # the scorer reads; package listings are thinner.
@@ -238,6 +239,14 @@ class Listing:
     @property
     def scored(self) -> bool:
         return (self.risk_tier or "").strip().upper() in SCORED_TIERS
+
+    @property
+    def holds_place(self) -> bool:
+        """A main listing keeps its place while it has a published tier OR its rating is withheld
+        as Unrated. Unrated is a decided state of an assessed listing, not a missing rating: on
+        2026-12-31 the first Unrated write made 130 thin main listings give way to other listings
+        of the same server, whose ratings the rating judge's readers then found unreliable."""
+        return self.scored or (self.risk_tier or "").strip().upper() == HELD_PLACE
 
 
 def _package_of(source: str, name: str, meta: dict) -> Optional[str]:
@@ -475,8 +484,8 @@ def _pick_canonical(members: list, current: Optional[str]) -> str:
     if current:
         cur = next((m for m in members if m.server_id == current), None)
         # Sticky unless the current one lost (or never had) a published tier
-        # while another member has one.
-        if cur is not None and (cur.scored or not best.scored):
+        # while another member has one. A main shown as Unrated keeps its place (holds_place).
+        if cur is not None and (cur.holds_place or not best.scored):
             return cur.server_id
     return best.server_id
 

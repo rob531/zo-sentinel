@@ -19,9 +19,9 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import McpServerRegistry, Perspective
 from clerk_m2m_auth import Principal, get_principal
+from perspective_model import WATCH_PREFIX as _WATCH_PREFIX
 
 router = APIRouter(tags=["watchlist"])
-_WATCH_PREFIX = "wl_"
 
 
 # --------------------------------------------------------------------------- #
@@ -129,7 +129,7 @@ def _served_state(db: Session, sid: str) -> tuple:
     reg = db.get(McpServerRegistry, sid) if sid else None
     if reg is None:
         return None, "unknown", False, None
-    from app.rating_view import pool_safe_canonical
+    from app.rating_view import pool_safe_canonical, record_tier
     from server_verdict_router import _hidden_ids
 
     src = reg
@@ -141,7 +141,8 @@ def _served_state(db: Session, sid: str) -> tuple:
         else:
             canon = sid
     if src.server_id in _hidden_ids(db, [src.server_id]):
-        return reg, None, True, canon
+        stated = record_tier(db, src.server_id)     # a public record shows through the hold
+        return reg, stated, stated is None, canon
     return reg, (src.risk_tier or "unassessed"), False, canon
 
 

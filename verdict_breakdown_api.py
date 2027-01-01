@@ -35,6 +35,7 @@ from app.db import get_session
 from app.read_surface_guard import arm_statement_timeout, is_statement_timeout
 from app.models import McpLlmAxisScore, McpServerRegistry
 from app import rating_view as _rating
+import served_tier as _served
 from rating_evidence import UNRATED
 from trust_gating_override import trust_gate
 from serving_model_allowlist import serving_model_allowlist
@@ -265,6 +266,15 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
     return row[0] if row else None
 
 
+def _record_verdict(reg, requested: Optional[str], stated: dict) -> Verdict:
+    """The answer a standing record gives where no label of ours may show, or none is held."""
+    return Verdict(
+        server_id=reg.server_id, requested_server_id=requested, name=reg.name, url=reg.url,
+        registry_source=reg.registry_source, description=reg.description, status="scored", axes={},
+        published_overall_risk=stated["published_overall_risk"], display_label=stated["display_label"],
+        report=stated["report"])
+
+
 @router.get("/verdict/{server_id}", response_model=Verdict)
 def get_verdict(server_id: str, db: Session = Depends(get_session),
                 principal: Principal = Depends(get_principal)) -> Verdict:
@@ -286,6 +296,9 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     if mv is None:
         if reg is None:
             raise HTTPException(status_code=404, detail=f"No scores for server_id {server_id!r}")
+        stated = _rating.record_gates(db, [server_id]).get(server_id)
+        if stated:                       # a public report needs no model score beneath it
+            return _record_verdict(reg, req_out, stated)
         return Verdict(
             server_id=server_id,
             requested_server_id=req_out,
@@ -309,7 +322,11 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
     charge_lookup(db, principal)   # opening a server's breakdown counts as a lookup
     if server_id in _withheld_ids(db, [server_id]):
         # The pool's registry tier and score rows hold a pre-recalibration verdict on purpose
-        # (app.rating_view.tier_hidden): serve the listing, never a label.
+        # (app.rating_view.tier_hidden): serve the listing, never a label. What a public report,
+        # version floor or decided rating states is not a model label, so it shows.
+        stated = _rating.record_gates(db, [server_id]).get(server_id)
+        if stated:
+            return _record_verdict(reg, req_out, stated)
         return Verdict(
             server_id=server_id, requested_server_id=req_out,
             name=reg.name if reg else None, url=reg.url if reg else None,
@@ -342,7 +359,7 @@ def get_verdict(server_id: str, db: Session = Depends(get_session),
         if r.label:
             labels[r.axis_name] = r.label
 
-    gate = trust_gate(url, name, labels, getattr(reg, "registry_source", None))
+    gate = _rating.gate_for(db, reg, labels) if reg else trust_gate(url, name, labels, None)
 
     trusted = bool(gate.get("trusted"))
     trust_basis = gate.get("trust_basis")
@@ -448,6 +465,8 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
         own = c == r.server_id or (r.server_id in hidden and c not in held)
         ans[r.server_id] = r.server_id if own else c
     withheld = {a for a in ans.values() if a in hidden}
+    stated = _rating.record_gates(db, withheld) if withheld else {}   # a record shows through the hold
+    others = _rating.other_records(db, ans.values())
     regs = {r.server_id: r for r in rows}
     extra = sorted({a for a in ans.values() if a not in regs})
     if extra:
@@ -473,13 +492,20 @@ def _hits_batch(db: Session, rows, reveal: bool = True) -> list[dict]:
     for r in rows:
         a = ans[r.server_id]
         src = regs.get(a, r)
+        if a in stated:
+            out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
+                        "registry_source": r.registry_source,
+                        "published_overall_risk": stated[a]["published_overall_risk"],
+                        "trusted": False, "hidden": False, "tier_withheld": False})
+            continue
         if a in withheld:
             out.append({"server_id": r.server_id, "name": r.name, "url": r.url,
                         "registry_source": r.registry_source, "published_overall_risk": None,
                         "trusted": None, "hidden": False, "tier_withheld": True})
             continue
         lab = by_sid.get(a, {})
-        gate = trust_gate(src.url, src.name, {k: lab.get(k) for k in lab}, src.registry_source)
+        gate = _served.gate(src.url, src.name, {k: lab.get(k) for k in lab}, others.get(a, ()),
+                            src.registry_source)
         out.append({
             "server_id": r.server_id, "name": r.name, "url": r.url,
             "registry_source": r.registry_source,
@@ -531,7 +557,10 @@ def _published_tier_prefilter(want: str):
             # (Postgres leaves an EXISTS with an OFFSET un-flattened), so it stays a per-row
             # probe on (server_id, ...) that stops with the LIMIT: same rows, 3,045 pages.
             # The single-label path keeps its unfenced EXISTS (a semi-join, already cheap).
-            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids))
+            # The registry tier brings in the listings a record reaches from elsewhere: another listing
+            # of the same server, or a link into a sub-folder (the registry sync stores their tier).
+            cond = or_(exists(sub.offset(0)), McpServerRegistry.server_id.in_(ids),
+                       McpServerRegistry.risk_tier == want)
     return cond
 
 
@@ -894,13 +923,39 @@ def admin_submissions(limit: int = 100, db: Session = Depends(get_session),
                              "verdict": r.verdict or "unreviewed"} for r in rows]}
 
 
+def _listing_at(db: Session, url: str) -> Optional[str]:
+    """The id that answers for the listing already registered at `url`, or None. Scheme, a leading
+    www., host case, a trailing slash and a trailing .git do not make a different address. A listing
+    from a registry is preferred to an earlier submission, then an assessed one, then the exact url."""
+    from app.mcp_endpoint import url_query   # late: its import chain reaches this module
+    same = {url, url.rstrip("/"), url.rstrip("/") + "/"}
+    parts = url_query(url)
+    if parts is not None:
+        host, path = parts
+        same |= {f"{scheme}://{www}{host}{path}{end}" for scheme in ("https", "http")
+                 for www in ("", "www.") for end in ("", "/", ".git") if path or end != ".git"}
+    rows = db.execute(select(McpServerRegistry.server_id, McpServerRegistry.registry_source,
+                             McpServerRegistry.risk_tier, McpServerRegistry.url)
+                      .where(McpServerRegistry.url.in_(sorted(same)))).all()
+    if not rows:
+        return None
+    best = min(rows, key=lambda r: (r.registry_source == "user_submission",
+                                    (r.risk_tier or "").upper() not in ("LOW", "MEDIUM", "HIGH", "CRITICAL"),
+                                    r.url != url, r.server_id))
+    return _answering_id(db, best.server_id)
+
+
 @router.post("/submit")
 def submit_mcp(payload: SubmitMCP, db: Session = Depends(get_session),
                principal: Principal = Depends(get_principal)) -> dict:
-    """Add a new MCP to the registry (auth required; verdict=unreviewed -> scorer picks it up)."""
+    """Add a new MCP to the registry (auth required; verdict=unreviewed -> scorer picks it up).
+    An address that is already registered answers "exists" with that listing's id."""
     url = (payload.url or "").strip()
     if not (url.startswith("http://") or url.startswith("https://")):
         raise HTTPException(status_code=400, detail="A valid http(s) URL is required")
+    known = _listing_at(db, url)
+    if known is not None:
+        return {"status": "exists", "server_id": known}
     sid = hashlib.md5(url.encode(), usedforsecurity=False).hexdigest()  # nosec B324 - non-security id hash
     if db.get(McpServerRegistry, sid):
         return {"status": "exists", "server_id": sid}

@@ -33,8 +33,10 @@ class ServerVerdictResponse(BaseModel):
     requested_server_id: Optional[str] = None
     tier_withheld: bool = False
 
-def _verdict(server, withheld: bool, requested_id: Optional[str] = None) -> ServerVerdictResponse:
-    """A held-back (agent-payments) listing whose tier the public page hides keeps its row but
+def _verdict(server, withheld: bool, requested_id: Optional[str] = None,
+             record_tier: Optional[str] = None) -> ServerVerdictResponse:
+    """record_tier: the tier a public report, version floor or decided rating states for a held-back
+    listing (app.rating_view.record_gates). It shows; the stored labels stay hidden. A held-back (agent-payments) listing whose tier the public page hides keeps its row but
     loses every label: mcp_server_registry.risk_tier/verdict/confidence/trust_score hold a stale
     pre-recalibration verdict for the pool on purpose (app.rating_view.tier_hidden)."""
     return ServerVerdictResponse(
@@ -44,11 +46,11 @@ def _verdict(server, withheld: bool, requested_id: Optional[str] = None) -> Serv
         verdict=None if withheld else server.verdict,
         verdict_reasoning=None if withheld else server.verdict_reasoning,
         confidence=None if withheld else server.confidence,
-        risk_tier=None if withheld else server.risk_tier,
+        risk_tier=record_tier if withheld else server.risk_tier,
         last_assessed=str(server.last_assessed) if server.last_assessed else None,
         trust_score=None if withheld else server.trust_score,
         requested_server_id=requested_id if requested_id and requested_id != server.server_id else None,
-        tier_withheld=withheld,
+        tier_withheld=withheld and record_tier is None,
     )
 
 
@@ -65,6 +67,12 @@ def _hidden_ids(sess: Session, ids) -> set:
             return held - _released_ids(sess, sorted(held)) if held else set()
     except Exception:  # noqa: BLE001
         return set(ids)
+
+
+def _record_tiers(sess: Session, hidden) -> dict:
+    """{server_id: tier} for the hidden listings a public report, version floor or decided rating names."""
+    from app.rating_view import record_gates
+    return {s: g["published_overall_risk"] for s, g in record_gates(sess, hidden).items()} if hidden else {}
 
 
 @router.get("/{server_id}/verdict", response_model=ServerVerdictResponse)
@@ -94,7 +102,8 @@ def get_server_verdict(
         ).scalar_one_or_none()
         if canon_row is not None:
             server = canon_row
-    return _verdict(server, server.server_id in _hidden_ids(sess, [server.server_id]), server_id)
+    hidden = _hidden_ids(sess, [server.server_id])
+    return _verdict(server, server.server_id in hidden, server_id, _record_tiers(sess, hidden).get(server.server_id))
 
 @router.get("/verdicts", response_model=list[ServerVerdictResponse])
 def list_server_verdicts(
@@ -120,7 +129,8 @@ def list_server_verdicts(
     ).scalars().all()
 
     hidden = _hidden_ids(sess, [s.server_id for s in servers])
-    return [_verdict(server, server.server_id in hidden) for server in servers]
+    records = _record_tiers(sess, hidden)
+    return [_verdict(server, server.server_id in hidden, None, records.get(server.server_id)) for server in servers]
 
 # There is deliberately no write route here. Rating changes are decided and recorded
 # elsewhere (the decided-changes table and the tier sync); this router only reads.

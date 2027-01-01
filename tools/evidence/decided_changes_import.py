@@ -27,6 +27,10 @@ OWN_BASES = ("own_code_read", "two_sided_review")
 BANNED = ("malicious", "malware", "compromised", "backdoor")   # never in our own voice on a page
 TIERS = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 _REPO = re.compile(r"^github:([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$")
+# An npm package decided from a reading of one published release: the key is "npm:<name>", the pin is
+# that release's version and the link is the registry's own code view of it.
+_NPM = re.compile(r"^npm:((?:@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*)$")
+_RELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,40})?$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")   # a full commit: own_review_refresh.py reads nothing shorter
 _ID = re.compile(r"^[0-9a-f]{8,64}$")
 _DECISION = re.compile(r"^RC-[0-9]{8}-[0-9a-f]{10}$")
@@ -43,8 +47,9 @@ def entry_from(row) -> tuple:
     if not isinstance(row, dict):
         return None, "not an object"
     m = _REPO.match(row.get("locator") or "")
-    if not m:
-        return None, "not a single GitHub repository"
+    pkg = None if m else _NPM.match(row.get("locator") or "")
+    if not m and not pkg:
+        return None, "not a single GitHub repository or npm package"
     tier, old_tier, direction = row.get("tier"), row.get("old_tier"), row.get("direction")
     if tier not in TIERS or old_tier not in TIERS or direction not in ("raise", "lower") \
             or (TIERS.index(tier) > TIERS.index(old_tier)) != (direction == "raise") or tier == old_tier:
@@ -62,24 +67,31 @@ def entry_from(row) -> tuple:
     if not (isinstance(finding, str) and 20 <= len(finding.strip()) <= 400) \
             or any(w in finding.lower() for w in BANNED) or any(ord(c) < 0x20 or c in "<>" for c in finding):
         return None, "the finding is not a plain sentence this page may show"
-    repo = f"{m.group(1)}/{m.group(2)}".lower()
+    repo = f"{m.group(1)}/{m.group(2)}".lower() if m else f"npm:{pkg.group(1)}"
     for ev in row.get("evidence") or []:
         if not isinstance(ev, dict):
             continue
         url, pinned, marker = ev.get("url"), ev.get("pinned"), ev.get("marker")
         if isinstance(marker, str) and "\n" not in marker and "\r" not in marker:
             marker = marker.strip()     # an indented source line: its trimmed text is still in the file
-        if isinstance(url, str) and isinstance(pinned, str) and _SHA.match(pinned) \
+        if not (isinstance(url, str) and isinstance(pinned, str)):
+            continue
+        if m:
+            linked = bool(_SHA.match(pinned)) and url.lower().startswith(f"https://github.com/{repo}/blob/{pinned}/")
+        else:       # the registry's code view of exactly that release, nothing else
+            linked = bool(_RELEASE.match(pinned)) and url in (
+                f"https://www.npmjs.com/package/{pkg.group(1)}/v/{pinned}",
+                f"https://www.npmjs.com/package/{pkg.group(1)}/v/{pinned}?activeTab=code")
+        if linked \
                 and isinstance(marker, str) and 4 <= len(marker) <= 300 and marker == marker.strip() \
                 and "\n" not in marker and "\r" not in marker \
-                and url.lower().startswith(f"https://github.com/{repo}/blob/{pinned}/") \
                 and not any(c.isspace() or c in "<>\"'" for c in url):
             entry = {"decision_id": row["decision_id"], "server_id": row["server_id"], "date": day,
                      "finding": clause(finding), "url": url, "pinned": pinned, "marker": marker}
             if tier != "CRITICAL":       # DECIDED_TIERS: lowered, or raised below Critical
                 entry.update(tier=tier, old_tier=old_tier, direction=direction)
             return repo, entry
-    return None, "no evidence link to a file in this repository at a pinned commit, with a marker"
+    return None, "no evidence link to a file in this repository or release at a pinned commit or version, with a marker"
 
 
 def build(table) -> tuple:

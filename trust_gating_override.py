@@ -713,9 +713,30 @@ def _opened_owner(url: str | None) -> str | None:
 
 
 def reported_repo(url: str | None) -> dict | None:
-    """The published report that names this exact GitHub repository, or None."""
+    """The published report that covers this GitHub link, or None.
+
+    A public report on a repository covers every link into it, sub-folders included (rating judge,
+    2026-12-31). The one exception is a report that itself names a sub-folder (an optional "folder"
+    in its entry): it does not cover a link to a different folder, because in a repository that holds
+    several projects that can be another project. Our own reviews (kind "own_review") read one listing's
+    repository and keep the exact link, as the decided changes do."""
     key = _repo_key(url)
-    return REPORTED_REPOS.get(key) if key else None
+    if key:
+        return REPORTED_REPOS.get(key)
+    if github_org(url) is None:
+        return None
+    parts = _parse_http_url(url, allow_schemeless_github=True)[1].strip("/").split("/")
+    if len(parts) < 3:
+        return None
+    report = REPORTED_REPOS.get("/".join(parts[:2]).lower().removesuffix(".git"))
+    if report is None or report.get("kind") == "own_review":
+        return None
+    # parts: owner, repo, "tree" or "blob", branch, then the path. A branch name may hold slashes, so
+    # the folder is looked for anywhere in what follows.
+    folder = (report.get("folder") or "").strip("/").lower()
+    if folder and len(parts) > 4 and f"/{folder}/" not in "/" + "/".join(parts[3:]).lower() + "/":
+        return None
+    return report
 
 
 def _repo_key(url: str | None) -> str | None:
@@ -728,6 +749,17 @@ def _repo_key(url: str | None) -> str | None:
     return "/".join(parts).lower().removesuffix(".git")
 
 
+def _decided_key(url: str | None) -> str | None:
+    """The key of a rating-change gate decision for this link: owner/repo for exactly one GitHub
+    repository, "npm:<name>" for exactly one npm package page, else None."""
+    key = _repo_key(url)
+    if key:
+        return key
+    import version_floors
+    pkg = version_floors.package_of(url)
+    return f"npm:{pkg[1]}" if pkg and pkg[0] == "npm" else None
+
+
 def reported(url: str | None) -> dict | None:
     """What sets this listing's tier from outside the model: a published report that names the
     repository, a malicious-package record on the package's current release (version_floors.py,
@@ -736,13 +768,13 @@ def reported(url: str | None) -> dict | None:
     import decided_rating_changes
     import version_floors
     return (reported_repo(url) or version_floors.floor_for(url)
-            or decided_rating_changes.review_for(_repo_key(url)))
+            or decided_rating_changes.review_for(_decided_key(url)))
 
 
 def judge_decision(url: str | None) -> str | None:
     """The rating-change gate's decision id for this listing's repository, published or not."""
     import decided_rating_changes
-    return decided_rating_changes.decision_for(_repo_key(url))
+    return decided_rating_changes.decision_for(_decided_key(url))
 
 
 def reported_server_ids() -> frozenset:
@@ -893,10 +925,11 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
         capped = "UNKNOWN"
         changed = False
 
-    # A named repository outranks both the model's label and any trust cap. Only a rated server is
-    # raised: no label stays no label.
+    # A named repository outranks both the model's label and any trust cap. A public report needs no
+    # model score beneath it (rating judge, 2026-12-31). A version floor or a decided review raises only
+    # a rated listing: there no label stays no label.
     report = reported(safe_url)
-    if report and original in RISK_ORDER:
+    if report and (original in RISK_ORDER or not report.get("kind")):
         capped, changed, trust_basis = REPORTED_TIER, False, None
     else:
         report = None
@@ -911,7 +944,7 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
     if report is None and not masquerade and not unrecognized_label and original in RISK_ORDER:
         import decided_rating_changes
         verified = bool(trust_basis) and trust_basis.startswith("verified_publisher:")
-        decided = None if (verified and changed) else decided_rating_changes.tier_for(_repo_key(safe_url), capped)
+        decided = None if (verified and changed) else decided_rating_changes.tier_for(_decided_key(safe_url), capped)
         if decided and decided["tier"] in RISK_ORDER and decided["tier"] != REPORTED_TIER \
                 and not (verified and RISK_ORDER[decided["tier"]] > RISK_ORDER[CAP_TIER]):
             capped, changed, report = decided["tier"], False, decided

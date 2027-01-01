@@ -109,16 +109,24 @@ def touched(db, rules) -> tuple:
     return out, total
 
 
-def _with_aliases(db, ids) -> list:
-    """These listings and every listing they answer for."""
+def _families(db, ids) -> dict:
+    """{server_id: every listing of its server} for these listings and all others of the same servers. One
+    server gives one answer, and a record on any listing of it counts, so a rule that moves one listing can
+    change what the others show."""
     from sqlalchemy import select
 
     from app.models import ServerIdentity as SI
-    ids, out = sorted(ids), set(ids)
+    ids, main = sorted(ids), {}
     for i in range(0, len(ids), CHUNK):
-        out |= set(db.execute(select(SI.server_id).where(
-            SI.canonical_server_id.in_(ids[i:i + CHUNK]))).scalars())
-    return sorted(out)
+        main.update((s, m) for s, m in db.execute(select(SI.server_id, SI.canonical_server_id).where(
+            SI.server_id.in_(ids[i:i + CHUNK]))))
+    servers = {m: {m} for m in (main.get(s, s) for s in ids)}
+    mains = sorted(servers)
+    for i in range(0, len(mains), CHUNK):
+        for sid, m in db.execute(select(SI.server_id, SI.canonical_server_id).where(
+                SI.canonical_server_id.in_(mains[i:i + CHUNK]))):
+            servers[m].add(sid)
+    return {s: members for members in servers.values() for s in members}
 
 
 def answer(db, sid) -> dict:
@@ -197,7 +205,8 @@ def measure(db, rule, moved) -> tuple:
     from app import rating_view as RV
     from app.models import McpServerRegistry as Reg
     on = available() if rule == "all" else [rule]
-    ids = _with_aliases(db, moved)
+    family = _families(db, moved)
+    ids = sorted(family)
     basis = {s: RV.pool_safe_canonical(db, s) for s in ids}
     before, after = {}, {}
     with in_force():
@@ -215,9 +224,10 @@ def measure(db, rule, moved) -> tuple:
         reg = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id == sid)).first()
         if reg is None:
             continue
-        src = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(
-            Reg.server_id == basis[sid])).first() or reg
-        why = evidence(on, src[1], src[0], src[2])
+        why = []                        # from the listing that answers, else from the one the rule moved
+        for s in [basis[sid], *sorted(family[sid] & set(moved))]:
+            src = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id == s)).first()
+            why = why or (evidence(on, src[1], src[0], src[2]) if src else [])
         unproven += not why
         way = directions(was, now)
         count.update(way)

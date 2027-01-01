@@ -4,11 +4,12 @@ from typing import List, Optional
 from datetime import datetime
 import base64
 import json
+from app.bg_value import BackgroundValue
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
-from app.models import McpLlmAxisScore
-from app.rating_view import shown_scores
-from sqlalchemy import func, and_, or_, desc
+from app.models import McpLlmAxisScore, McpServerRegistry
+from app.rating_view import published_scores, shown_scores
+from sqlalchemy import func, and_, or_, desc, select
 from sqlalchemy.orm import Session
 from serving_model_allowlist import serving_model_allowlist
 import requests
@@ -45,6 +46,10 @@ class SummaryRow(BaseModel):
 class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
+    # The model's own overall label. axes/rows carry the published tier (rating_view.published_scores).
+    model_overall_risk: Optional[str] = None
+    server_id: Optional[str] = None             # the listing that answers
+    requested_server_id: Optional[str] = None   # set when the requested id is an alias listing
 
 _MAX_CURSOR_LEN = 2048
 
@@ -96,6 +101,86 @@ def _decode_cursor(cursor: str) -> dict:
         raise HTTPException(status_code=400, detail='invalid ?cursor= value')
     return {'scored_at': scored_at, 'server_id': server_id, 'id': row_id}
 
+def _mint_cursor(row) -> str:
+    """The ?cursor= value that resumes after `row`."""
+    # Must be JSON-serializable AND comparable to the scored_at column on decode
+    # (Postgres casts the ISO string to timestamp). A raw datetime here made
+    # json.dumps raise -> a 500 on EVERY default request once total rows > limit
+    # (always true on prod). ISO string matches the row-output contract.
+    data = {
+        'scored_at': row.scored_at.isoformat() if row.scored_at else None,
+        'server_id': row.server_id,
+        'id': row.id,
+    }
+    return base64.b64encode(json.dumps(data).encode('utf-8')).decode('utf-8')
+
+
+def pool_ids_from(db) -> tuple:
+    """(ids of the held-back pool, the ids among them whose public page shows labels).
+
+    The same rule as rating_view.shown_scores, for the whole registry in a few reads:
+    _pool_sql narrows in SQL, served_tier.held_back confirms, and served_versions is the
+    batched form of the version pick shown_scores uses."""
+    from risk_tier_by_source_report_api import served_versions
+    from server_registry_search_api import _pool_sql
+    from served_tier import HYBRID_MODEL_VERSIONS, held_back
+
+    held = sorted(sid for sid, name, description, url in db.query(
+        McpServerRegistry.server_id, McpServerRegistry.name, McpServerRegistry.description,
+        McpServerRegistry.url).filter(_pool_sql()) if held_back(name, description, url))
+    hybrid = set()
+    for i in range(0, len(held), 1000):
+        hybrid.update(sid for (sid,) in db.query(McpLlmAxisScore.server_id).filter(
+            McpLlmAxisScore.server_id.in_(held[i:i + 1000]),
+            McpLlmAxisScore.model_version.in_(HYBRID_MODEL_VERSIONS)).distinct())
+    served = served_versions(db, sorted(hybrid))
+    return frozenset(held), frozenset(s for s in hybrid if served.get(s) in HYBRID_MODEL_VERSIONS)
+
+
+def _compute_pool_ids() -> tuple:
+    from sqlalchemy import text
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('statement_timeout', '60000', true)"))
+        return pool_ids_from(db)
+
+
+# The read scans every registry text (about 3 s on prod), so it runs off the request path.
+_POOL_IDS = BackgroundValue(_compute_pool_ids, ttl=600.0, err_ttl=60.0,
+                            first_wait=1.5, name="axis_scores_pool_ids")
+
+
+def _shown_filters(db: Session, server_id: Optional[str]) -> list:
+    """rating_view.shown_scores as SQL predicates, so a count covers only rows the route shows.
+
+    For one server the pool test is read live. For the whole table the pool comes from
+    _POOL_IDS; not known yet (cold process, failed read) -> it is read here, never skipped."""
+    import rating_evidence as R
+    from app.rating_view import _held_back_ids, _released_ids
+    from served_tier import HYBRID_MODEL_VERSIONS
+
+    if server_id:
+        held = _held_back_ids(db, [server_id])
+        released = _released_ids(db, sorted(held))
+    else:
+        held, released = _POOL_IDS.get() or pool_ids_from(db)
+    preds = []
+    if held:
+        # A subquery, not a bare NOT IN list: Postgres hashes it once for the whole scan.
+        outside = McpLlmAxisScore.server_id.not_in(
+            select(McpServerRegistry.server_id).where(McpServerRegistry.server_id.in_(sorted(held))))
+        preds.append(or_(outside, and_(McpLlmAxisScore.model_version.in_(HYBRID_MODEL_VERSIONS),
+                                       McpLlmAxisScore.server_id.in_(sorted(released)))))
+    if R.enabled():
+        # EXISTS, not NOT IN: with many unrated servers an id set may not fit work_mem.
+        unrated = select(McpServerRegistry.server_id).where(
+            McpServerRegistry.server_id == McpLlmAxisScore.server_id,
+            McpServerRegistry.risk_tier == R.UNRATED).exists()
+        preds.append(or_(McpLlmAxisScore.axis_name != "overall_risk", ~unrated))
+    return preds
+
+
 def _get_axis_scores(
     db: Session,
     server_id: Optional[str] = None,
@@ -104,9 +189,10 @@ def _get_axis_scores(
     max_p_top: Optional[float] = None,
     escalated: Optional[bool] = None,
     limit: int = 50,
-    cursor: Optional[str] = None
+    cursor: Optional[str] = None,
+    extra: tuple = ()
 ) -> List[McpLlmAxisScore]:
-    query = db.query(McpLlmAxisScore)
+    query = db.query(McpLlmAxisScore).filter(*extra)
 
     if server_id:
         query = query.filter(McpLlmAxisScore.server_id == server_id)
@@ -208,22 +294,33 @@ def get_axis_scores(
     cursor: Optional[str] = Query(None),
     db: Session = Depends(get_session)
 ):
-    results = _get_axis_scores(
-        db, server_id, axis_name, min_p_top, max_p_top, escalated, limit, cursor
-    )
-
-    # One lookahead row beyond `limit` means another page exists. Trim to the page and
-    # anchor the next cursor on the LAST RETURNED row -- not the lookahead row. The prior
-    # code anchored on results[-1] (the lookahead, not in this page), so the keyset `<`
-    # filter skipped that boundary row on the next page; and it trimmed cursored pages in
-    # _get_axis_scores BEFORE this `len == limit + 1` check, so next_cursor was always
-    # None after page 2 and pagination dead-ended. Computing has_more from the untrimmed
-    # fetch fixes both, uniformly on every page.
-    has_more = len(results) > limit
-    page = results[:limit]
+    if cursor:
+        _decode_cursor(cursor)  # a malformed cursor is a 400 before any read
+    # A second listing of a server reads its canonical's rows, as /axis-scores/servers/{id} does.
+    if server_id:
+        server_id = pool_safe_canonical(db, server_id)
+    shown_only = tuple(_shown_filters(db, server_id))
+    # Collect limit + 1 rows the route may show. The extra one means another page exists,
+    # and next_cursor anchors on the LAST RETURNED row, so `rows`, `next_cursor` and `total`
+    # all describe shown rows only. shown_scores stays the final word on every row: when it
+    # drops one that shown_only (a cached pool) let through, the next read fills the gap.
+    # Usually one read.
+    shown: list = []
+    after, size = cursor, limit + 1
+    while True:
+        batch = _get_axis_scores(db, server_id, axis_name, min_p_top, max_p_top,
+                                 escalated, size, after, shown_only)
+        more = len(batch) > size
+        batch = batch[:size]
+        shown.extend(shown_scores(db, batch))
+        if len(shown) > limit or not more:
+            break
+        after, size = _mint_cursor(batch[-1]), min(size * 4, 1000)
+    has_more = len(shown) > limit
+    page = shown[:limit]
 
     rows = []
-    for result in shown_scores(db, page):
+    for result in page:
         row = AxisScoreRow(
             server_id=result.server_id,
             axis_name=result.axis_name,
@@ -241,19 +338,7 @@ def get_axis_scores(
         )
         rows.append(row)
 
-    next_cursor = None
-    if has_more:
-        last_result = page[-1]
-        cursor_data = {
-            # Must be JSON-serializable AND comparable to the scored_at column on decode
-            # (Postgres casts the ISO string to timestamp). A raw datetime here made
-            # json.dumps raise -> a 500 on EVERY default request once total rows > limit
-            # (always true on prod). ISO string matches the row-output contract above.
-            'scored_at': last_result.scored_at.isoformat() if last_result.scored_at else None,
-            'server_id': last_result.server_id,
-            'id': last_result.id,
-        }
-        next_cursor = base64.b64encode(json.dumps(cursor_data).encode('utf-8')).decode('utf-8')
+    next_cursor = _mint_cursor(page[-1]) if has_more else None
 
     total = db.query(func.count(McpLlmAxisScore.id)).filter(
         and_(
@@ -261,7 +346,8 @@ def get_axis_scores(
             axis_name is None or (McpLlmAxisScore.axis_name == axis_name),
             min_p_top is None or (McpLlmAxisScore.p_top >= min_p_top),
             max_p_top is None or (McpLlmAxisScore.p_top <= max_p_top),
-            escalated is None or (McpLlmAxisScore.escalated == escalated)
+            escalated is None or (McpLlmAxisScore.escalated == escalated),
+            *shown_only
         )
     ).scalar()
 
@@ -317,7 +403,7 @@ def get_server_axis_summary(
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = pool_safe_canonical(db, server_id)
+    requested_id, server_id = server_id, pool_safe_canonical(db, server_id)
     # Latest row per axis. Was `GROUP BY axis_name` while selecting non-grouped,
     # non-aggregated columns -- invalid in Postgres (500; sqlite tolerated it, which
     # is why it passed the self-test). Use a row_number() window (newest scored_at per
@@ -352,7 +438,7 @@ def get_server_axis_summary(
         )
         .subquery()
     )
-    results = shown_scores(db, db.query(sub).filter(sub.c.rn == 1).all())
+    results, model_overall = published_scores(db, server_id, db.query(sub).filter(sub.c.rn == 1).all())
 
     rows = []
     for result in results:
@@ -372,7 +458,10 @@ def get_server_axis_summary(
 
     return SummaryResponse(
         rows=rows,
-        total=total
+        total=total,
+        model_overall_risk=model_overall,
+        server_id=server_id,
+        requested_server_id=requested_id if requested_id != server_id else None
     )
 
 if __name__ == '__main__':

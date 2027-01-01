@@ -236,7 +236,9 @@ def _run_snapshots(run_id: int) -> None:
         from perspective_diff_service import (diff_perspective,
                                               snapshot_perspective)
         cap = _env_int("CADENCE_MAX_PERSPECTIVES", 500)
-        ids = [r for (r,) in db.execute(select(Perspective.id).limit(cap + 1)).all()]
+        from perspective_model import WATCH_PREFIX
+        ids = [r for (r,) in db.execute(select(Perspective.id).where(
+            ~Perspective.id.startswith(WATCH_PREFIX, autoescape=True)).limit(cap + 1)).all()]
         if len(ids) > cap:
             _finish(db, run, "failed", 0,
                     {"error": f"cost ceiling: >{cap} perspectives; raise "

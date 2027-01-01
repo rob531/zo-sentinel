@@ -464,12 +464,13 @@ def try_tier_lock(conn) -> bool:
 
 # Who holds TIER_LOCK_KEY (r12-178): a skipped hourly cure used to record only "held by another tier
 # sync, backfill or guard", so a skip nobody scheduled (2027-01-01T08:17Z) could not be traced to a job.
-# A bigint advisory key shows in pg_locks as classid = high 32 bits, objid = low 32 bits, objsubid 1.
+# A bigint advisory key shows in pg_locks as classid = high 32 bits, objid = low 32 bits, objsubid 1;
+# advisory locks are per database, so only this database's holder counts (Argon R1 A2).
 _HOLDER_SQL = (
     "SELECT a.pid, a.application_name, a.client_addr::text, a.backend_start, a.xact_start, "
     "a.query_start, a.state, left(a.query, 160) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
     "WHERE l.locktype = 'advisory' AND l.granted AND l.classid = %s AND l.objid = %s AND l.objsubid = 1 "
-    "AND l.pid <> pg_backend_pid() LIMIT 1")
+    "AND l.database = a.datid AND a.datname = current_database() AND l.pid <> pg_backend_pid() LIMIT 1")
 _HOLDER_KEYS = ("pid", "application_name", "client_addr", "backend_start", "xact_start",
                 "query_start", "state", "query")
 
@@ -501,7 +502,7 @@ def lock_holder(conn) -> dict:
             conn.rollback()
         except Exception:  # noqa: BLE001
             pass
-        return {"unknown": f"{type(e).__name__}: {e}"[:160]}
+        return {"unknown": _redact(f"{type(e).__name__}: {e}")[:160]}   # Argon R1 A1
 
 
 def take_tier_lock(conn, wait_s: float = 0.0, sleep=time.sleep, clock=time.monotonic) -> None:

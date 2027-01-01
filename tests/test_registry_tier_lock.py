@@ -262,3 +262,27 @@ def test_full_backfill_not_run_also_names_the_holder(srv, monkeypatch, capsys):
     assert B.main(["--dsn-file", "x", "--apply", "--lock-wait-s", "0"]) == B.EXIT_LOCKED
     out = json.loads(capsys.readouterr().out)
     assert out["mode"] == "not-run" and out["holder"]["pid"] == 4242
+
+
+def test_holder_read_error_text_is_redacted(srv, monkeypatch):
+    """Argon R1 A1: a driver error that echoes a DSN must not reach runs.jsonl via holder.unknown."""
+    class Boom(HolderConn):
+        def execute(self, sql, params=None):
+            if "FROM pg_locks" in sql:
+                raise RuntimeError("connect failed postgresql://u:SUPERSECRET@db:5432/prod password=TOPSECRET")
+            super().execute(sql, params)
+    h = B.lock_holder(Boom(srv))
+    assert "SUPERSECRET" not in h["unknown"] and "TOPSECRET" not in h["unknown"] and "<redacted>" in h["unknown"]
+
+
+def test_holder_sql_is_scoped_to_this_database():
+    """Argon R1 A2: advisory locks are per database; another database's key 7270019 is not our holder."""
+    assert "l.database = a.datid" in B._HOLDER_SQL and "current_database()" in B._HOLDER_SQL
+
+
+def test_guard_records_the_lock_holder_and_stays_unknown(srv, monkeypatch, capsys):
+    _busy_with_holder(srv, monkeypatch, row=_ROW)
+    assert G.main(["--dsn-file", "x", "--lock-wait-s", "0"]) == 3
+    out = json.loads(capsys.readouterr().out)
+    assert out["verdict"].startswith("UNKNOWN") and out["lock_holder"]["pid"] == 4242
+    assert "PW" not in out["lock_holder"]["query"]

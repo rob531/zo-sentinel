@@ -240,11 +240,11 @@ def draw_registry(depth: int, summary: Dict):
     _fx8 = '\u2500'*50
     print(f"{BOLD}{YELLOW}\u250c\u2500 REGISTRY  {total} MCPs  avg_score={summary.get('avg_score',0)} {_fx8}\u2510{ANSI_RESET}")
     print(f"{YELLOW}\u2502{ANSI_RESET}  "
-          f"Trusted: {GREEN}{summary.get('trusted',0)}{RESET}   "
+          f"Trusted: {GREEN}{summary.get(VERIFIED_COUNT_KEY,0)}{RESET}   "
           f"Risky: {RED}{summary.get('risky',0)}{RESET}   "
           f"Unscored: {CYAN}{depth}{RESET}")
     if total > 0:
-        bar_len = min(int((summary.get('trusted', 0) / total) * 60), 60)
+        bar_len = min(int((summary.get(VERIFIED_COUNT_KEY, 0) / total) * 60), 60)
         _fx9 = '\u2588' * bar_len
         _fx10 = '\u2591' * (60 - bar_len)
         bar = f"{GREEN}{_fx9}{DIM}{_fx10}{RESET}"
@@ -259,6 +259,7 @@ def draw_footer():
     print(f"{DIM}zm watch  |  zm watch10  |  zm test  |  zm apis  |  refresh={INTERVAL}s{ANSI_RESET}")
 
 
+VERIFIED_COUNT_KEY = 'trusted'  # summary column holding a server count, not a credential
 INTERVAL = 30
 
 

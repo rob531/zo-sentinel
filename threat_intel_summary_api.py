@@ -31,6 +31,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.identity import identity_ids
 from app.models import McpServerRegistry, ThreatIntelRef, VulnLink, VulnAdvisory
 
 router = APIRouter(prefix="/servers", tags=["threat-intel"])
@@ -146,23 +147,29 @@ def _compute_overall_threat(sev_counts: dict, total_refs: int) -> str:
 
 @router.get("/{server_id}/threat-intel-summary", response_model=ThreatIntelSummary)
 def threat_intel_summary(server_id: str, db: Session = Depends(get_session)) -> ThreatIntelSummary:
-    """Aggregated threat intelligence for a server across all three threat tables."""
+    """Aggregated threat intelligence for a server across all three threat tables.
+
+    Links and names are per listing, so every listing of the server is read (identity_ids)."""
     reg = db.get(McpServerRegistry, server_id)
     if reg is None:
         raise HTTPException(status_code=404, detail=f"Server {server_id!r} not found")
+    ids = identity_ids(db, server_id)
+    listings = [reg] if len(ids) == 1 else db.execute(
+        select(McpServerRegistry).where(McpServerRegistry.server_id.in_(ids))).scalars().all()
 
     # ---- threat_intel_refs: match by indicator_value against registry URL + name ----
     indicators: list[str] = []
-    if reg.url:
-        indicators.append(reg.url)
-        domain = reg.url.split("://", 1)[-1].rstrip("/")
-        if domain:
-            indicators.append(domain)
-            parts = domain.split("/")
-            if parts:
-                indicators.append(parts[0])
-    if reg.name:
-        indicators.append(reg.name)
+    for listing in listings:
+        if listing.url:
+            indicators.append(listing.url)
+            domain = listing.url.split("://", 1)[-1].rstrip("/")
+            if domain:
+                indicators.append(domain)
+                parts = domain.split("/")
+                if parts:
+                    indicators.append(parts[0])
+        if listing.name:
+            indicators.append(listing.name)
 
     # Build query: always filter on indicator_value.in_() — empty list returns no rows
     threat_refs_query = db.execute(
@@ -174,15 +181,15 @@ def threat_intel_summary(server_id: str, db: Session = Depends(get_session)) -> 
     pulses = len(pulse_ids)
     sources = sorted(set(r.source for r in threat_refs_query if r.source))
 
-    # ---- vuln_links + vuln_advisories: count by server_id ----
-    vuln_rows = db.execute(
-        select(VulnLink).where(VulnLink.server_id == server_id)
+    # ---- vuln_links + vuln_advisories: count over every listing ----
+    # (advisory_id, server_id) is unique, so distinct advisory ids count one listing's links as they
+    # are and an advisory linked to two listings of the server once.
+    advisory_ids = db.execute(
+        select(VulnLink.advisory_id).where(VulnLink.server_id.in_(ids)).distinct()
     ).scalars().all()
-
-    advisory_ids = [r.advisory_id for r in vuln_rows if r.advisory_id]
     sev_counts: Dict[str, int] = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
     osv_count = 0
-    total_vulns = len(vuln_rows)
+    total_vulns = len(advisory_ids)
 
     if advisory_ids:
         advisories = db.execute(

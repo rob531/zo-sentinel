@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import McpHandshakeReading, McpToolListSnapshot
+from app.rating_view import reading_listing
 
 
 UNKNOWN = "UNKNOWN"
@@ -185,6 +186,9 @@ def get_action_safety_facts(
 ) -> dict:
     """Return recorded retry-safety and undo facts for one MCP server."""
     validated_date = _validate_read_date(read_date)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(session, server_id, McpToolListSnapshot, McpHandshakeReading,
+                                read_date=validated_date)
     target_date = validated_date
     if target_date is None:
         target_date = _latest_snapshot_date(session, server_id)

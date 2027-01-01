@@ -116,7 +116,8 @@ def _latest_model_version(db: Session, server_id: str) -> Optional[str]:
                          "`derived.published_overall_risk` are the same value. An axis that reads CRITICAL is "
                          "named in `derived.critical_axes` and does not change `risk_tier`. A second listing of "
                          "a server answers with its main listing, and `requested_server_id` is then the id "
-                         "asked for."))
+                         "asked for. Changed 2027-01-01: before that date `risk_tier` read CRITICAL whenever "
+                         "the data sensitivity axis (or another axis) read CRITICAL."))
 def get_verdict_axis_detail(
     server_id: str,
     db: Session = Depends(get_session),

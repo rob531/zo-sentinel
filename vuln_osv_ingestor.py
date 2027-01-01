@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import VulnAdvisory
-from vuln_identity import advisory_identities
+from vuln_identity import advisory_identities, wide
 from verdict_breakdown_api import Principal, require_admin
 
 router = APIRouter(prefix="/api", tags=["vuln"])
@@ -67,6 +67,8 @@ def normalize(record: dict) -> Optional[dict]:
     adv_id = record.get("id")
     if not adv_id:
         return None
+    if wide() and record.get("withdrawn"):
+        return None                          # taken back by its publisher: not a claim to show
     affected = record.get("affected", []) or []
     pkg_name = ecosystem = None
     ranges: List[dict] = []
@@ -80,7 +82,8 @@ def normalize(record: dict) -> Optional[dict]:
                            "events": r.get("events", [])})
     repo_refs = [r.get("url") for r in record.get("references", []) or []
                  if r.get("url")]
-    idents = advisory_identities(ecosystem, pkg_name, None, repo_refs)
+    idents = advisory_identities(ecosystem, pkg_name, None, repo_refs,
+                                 record.get("references", []) or [])
     if not idents:
         return None                          # cannot link deterministically -> skip
     feed = "ghsa" if str(adv_id).startswith("GHSA") else \

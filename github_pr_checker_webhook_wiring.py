@@ -137,7 +137,7 @@ def verify_webhook_signature(payload_bytes: bytes, signature_header: Optional[st
         return False
     secret = os.environ.get(WEBHOOK_SECRET_ENV)
     if not secret:
-        log.warning(f"{WEBHOOK_SECRET_ENV} not set — skipping signature validation")
+        log.warning("webhook signing key is not configured; skipping signature validation")
         return True
     expected = "sha256=" + hmac.new(
         secret.encode("utf-8"), payload_bytes, hashlib.sha256

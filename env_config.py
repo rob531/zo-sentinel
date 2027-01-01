@@ -20,4 +20,6 @@ class BuildEnvConfig:
 
 if __name__ == '__main__':
     build_config = BuildEnvConfig()
-    print(build_config.get_config())
+    # Never print credential values: report only which settings are present.
+    for _name, _val in build_config.get_config().items():
+        print(f"{_name}: {'set' if _val else 'unset'}")

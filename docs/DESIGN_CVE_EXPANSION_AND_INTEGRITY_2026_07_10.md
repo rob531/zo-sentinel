@@ -78,6 +78,8 @@ source_url, fetched_at, match_confidence, feed. NO fuzzy/embedding matching.
 - `ghsa_feed_ingestor.py` — GitHub Security Advisories feed → same advisory
   table contract as OSV (feed='ghsa'). Deterministic package/repo identifiers
   only. Exemplar: `osv_feed_ingestor.py`.
+  (2026-12-31: not a separate importer. `vuln_osv_ingestor.py` records GHSA
+  advisories from OSV with feed='ghsa'.)
 - `nvd_cve_feed_ingestor.py` — NVD CVE JSON feed → feed='nvd'. CPE strings are
   matched on exact vendor/product tokens only; anything requiring
   interpretation is dropped, not guessed. Exemplar: `osv_feed_ingestor.py`.

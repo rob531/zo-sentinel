@@ -23,6 +23,9 @@ from sqlalchemy.orm import Session
 from app.models import Perspective
 
 VALID_KEY_PREFIX = "axis:"
+# verdict_watchlist_service.py keeps its entries in the same table under this id prefix. They are not saved
+# views: every read and write here leaves them to that service.
+WATCH_PREFIX = "wl_"
 
 
 def _now() -> datetime:
@@ -59,11 +62,12 @@ def create_perspective(db: Session, name: str, facet_filters: dict,
 
 
 def get_perspective(db: Session, perspective_id: str) -> Optional[Perspective]:
-    return db.get(Perspective, perspective_id)
+    return None if str(perspective_id).startswith(WATCH_PREFIX) else db.get(Perspective, perspective_id)
 
 
 def list_perspectives(db: Session, org_id: Optional[str] = None) -> List[Perspective]:
-    q = select(Perspective).order_by(Perspective.created_at.desc())
+    q = (select(Perspective).where(~Perspective.id.startswith(WATCH_PREFIX, autoescape=True))
+         .order_by(Perspective.created_at.desc()))
     if org_id is not None:
         q = q.where((Perspective.org_id == org_id) | (Perspective.org_id.is_(None)))
     return list(db.execute(q).scalars())
@@ -71,7 +75,7 @@ def list_perspectives(db: Session, org_id: Optional[str] = None) -> List[Perspec
 
 def update_perspective(db: Session, perspective_id: str, *, name=None,
                        description=None, facet_filters=None) -> Optional[Perspective]:
-    p = db.get(Perspective, perspective_id)
+    p = get_perspective(db, perspective_id)
     if p is None:
         return None
     if name is not None:
@@ -87,7 +91,7 @@ def update_perspective(db: Session, perspective_id: str, *, name=None,
 
 
 def delete_perspective(db: Session, perspective_id: str) -> bool:
-    p = db.get(Perspective, perspective_id)
+    p = get_perspective(db, perspective_id)
     if p is None:
         return False
     db.delete(p)

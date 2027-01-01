@@ -267,6 +267,7 @@ fam AS (SELECT w.server_id, coalesce(si.canonical_server_id, w.server_id) AS can
 mem AS (SELECT server_id, server_id AS member FROM fam UNION SELECT server_id, canon FROM fam
         UNION SELECT f.server_id, m.server_id FROM fam f JOIN server_identity m ON m.canonical_server_id = f.canon)
 SELECT DISTINCT mem.server_id FROM mem JOIN vuln_links l ON l.server_id = mem.member
+WHERE l.match_basis <> 'repo_other_package'
 """
 _LISTINGS_SQL = """
 WITH want AS (SELECT unnest(%s::text[]) AS server_id),
@@ -523,17 +524,76 @@ def _run(a, conn) -> dict:
         rb = out / f"rollback_{stamp}.sql"
         rb.write_text(rollback_sql(changes), encoding="utf-8")       # written BEFORE any UPDATE
         report["rollback_sql"] = str(rb)
-        from psycopg2.extras import execute_batch
-        written = 0
+        run_id = "tier_sync_" + stamp
+        written = change_rows = 0
         for i in range(0, len(changes), 2000):
             part = changes[i:i + 2000]
-            execute_batch(cur, "UPDATE mcp_server_registry SET risk_tier = %s "
-                               "WHERE server_id = %s AND risk_tier IS NOT DISTINCT FROM %s",
-                          [(new, sid, old) for sid, old, new in part], page_size=500)
+            n_upd, n_ev, ev_err = apply_part(cur, part, run_id)
             conn.commit()
-            written += len(part)
+            written += n_upd
+            change_rows += n_ev
+            if ev_err:
+                report["change_rows_error"] = ev_err
+                print(f"WARNING: tier sync wrote {n_upd} rows WITHOUT change rows: {ev_err}", file=sys.stderr)
         report["written"] = written
+        report["change_rows"] = change_rows
     return report
+
+
+# Change history for tier moves (tier_sync_change_rows). score_change_events (migration 0009) is what
+# tools/rescore/delta_report.py reads; before this, a tier move left only the rollback file on disk.
+TIER_EVENT_AXIS = "registry_tier"
+TIER_EVENT_MODEL = "registry_tier_sync"
+
+
+def _tier_index(v: Optional[str]) -> Optional[int]:
+    return ST.TIERS.index(v) if v in ST.TIERS else None
+
+
+def change_event_row(run_id: str, sid: str, old: Optional[str], new: str) -> tuple:
+    """One score_change_events row (migration 0009 columns, server_id..new_p_top) for a tier move. The
+    stored values are recorded literally, so a 'high' -> 'HIGH' rewrite is a row too: it is a real
+    change of the stored value."""
+    return (sid, TIER_EVENT_AXIS, TIER_EVENT_MODEL, run_id, old, _tier_index(old), None, None,
+            new, _tier_index(new), None)
+
+
+_UPDATE_SQL = ("UPDATE mcp_server_registry AS r SET risk_tier = c.new_tier "
+               "FROM (VALUES %s) AS c(server_id, old_tier, new_tier) "
+               "WHERE r.server_id = c.server_id AND (r.risk_tier = c.old_tier OR (r.risk_tier IS NULL AND c.old_tier IS NULL)) "
+               "RETURNING r.server_id, c.old_tier, c.new_tier")
+_EVENT_SQL = ("INSERT INTO score_change_events (server_id, axis_name, model_version, run_id, prev_label, "
+              "prev_label_index, prev_p_top, prev_scored_at, new_label, new_label_index, new_p_top) "
+              "VALUES %s")
+
+
+def apply_part(cur, part: list, run_id: str) -> tuple[int, int, Optional[str]]:
+    """Write one batch of (server_id, old, new) tier moves and a change row for each row that really
+    moved, in the caller's single transaction (the caller commits). Returns (rows_updated,
+    change_rows, change_row_error).
+
+    A row whose value no longer equals `old` (another writer got there first) is not updated and gets
+    no change row: the events come from UPDATE ... RETURNING, never from the plan.
+
+    The tier fix itself outranks its history: if the change-row insert fails (table missing, schema
+    drift) the batch's UPDATE is redone WITHOUT change rows, and the error is returned so the run log
+    and stderr name it. A stale served tier is worse than a missing history line."""
+    from psycopg2.extras import execute_values
+    vals = [(sid, old, new) for sid, old, new in part]
+    cur.execute("SAVEPOINT tier_part")
+    try:
+        moved = execute_values(cur, _UPDATE_SQL, vals, template="(%s::text, %s::text, %s::text)",
+                               page_size=2000, fetch=True)
+        events = [change_event_row(run_id, sid, old, new) for sid, old, new in moved]
+        if events:
+            execute_values(cur, _EVENT_SQL, events, page_size=2000)
+        cur.execute("RELEASE SAVEPOINT tier_part")
+        return len(moved), len(events), None
+    except Exception as e:  # noqa: BLE001 -- psycopg2.Error subclasses; anything here keeps the fix going
+        cur.execute("ROLLBACK TO SAVEPOINT tier_part")
+        moved = execute_values(cur, _UPDATE_SQL, vals, template="(%s::text, %s::text, %s::text)",
+                               page_size=2000, fetch=True)
+        return len(moved), 0, _redact(f"{type(e).__name__}: {e}")[:300]
 
 
 def _positive_seconds(v: str) -> float:
@@ -569,8 +629,8 @@ def parse_args(argv=None):
 
 
 RUN_LOG = "runs.jsonl"
-_REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "held_back_untouched",
-                "rollback_sql", "reason")
+_REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "change_rows",
+                "change_rows_error", "held_back_untouched", "rollback_sql", "reason")
 _SECRET_RES = (
     (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
     (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),

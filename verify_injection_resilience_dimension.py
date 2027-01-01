@@ -130,14 +130,13 @@ def main() -> int:
 
     print(f"[INFO] mcp_signal_scores queries found: {len(sql_snippets)}")
     print(f"[INFO] dimension column in schema: {'yes' if schema_has_dimension else 'no'}")
-    print(f"[INFO] expected weight observed: {weight_value if weight_value is not None else 'missing'}")
-    print(f"[INFO] TRUSTED threshold observed: {trusted_threshold if trusted_threshold is not None else 'missing'}")
+    print(f"[INFO] expected weight observed: {'present' if weight_value is not None else 'missing'}")
+    print(f"[INFO] verdict threshold observed: {'present' if trusted_threshold is not None else 'missing'}")
 
     if issues:
         print()
         print("[DIAGNOSTIC STUB]")
-        for issue in issues:
-            print(f"  - {issue}")
+        print(f"  {len(issues)} issue(s) found; see checks above")
         print()
         print("Expected wiring:")
         print(f"  - dimension: '{EXPECTED_DIMENSION}'")

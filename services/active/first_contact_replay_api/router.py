@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import McpHandshakeReading, McpToolListSnapshot
+from app.rating_view import reading_listing
 
 try:
     from .logic import first_contact_messages as _first_contact_messages
@@ -41,6 +42,8 @@ def get_first_contact(
     server_id: str,
     db: Session = Depends(get_session),
 ) -> FirstContactResponse:
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(db, server_id, (McpHandshakeReading, McpToolListSnapshot))
     handshakes = list(
         db.scalars(
             select(McpHandshakeReading)

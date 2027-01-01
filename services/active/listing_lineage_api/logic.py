@@ -7,7 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session  # noqa: F401
+from app.identity import identity_ids
 from app.models import McpPackageProvenance, VulnAdvisory, VulnLink
+from app.rating_view import reading_listing
 
 __all__ = ["get_listing_lineage"]
 
@@ -48,6 +50,9 @@ def get_listing_lineage(session: Session, server_id: str) -> Dict[str, Any]:
     A missing provenance row means that the server was not covered by the
     sample; it does not mean that the server has no provenance.
     """
+    if server_id is not None and str(server_id).strip():
+        # Provenance is stored per listing: every listing of a server answers with the same one's.
+        server_id = reading_listing(session, server_id, McpPackageProvenance)
     requested_id = _text(server_id)
     result: Dict[str, Any] = {
         "server_id": requested_id,
@@ -131,15 +136,21 @@ def get_listing_lineage(session: Session, server_id: str) -> Dict[str, Any]:
         }
     )
 
+    ids = identity_ids(session, server_id)  # advisory links are per listing; count the server's
     linked = session.execute(
         select(VulnLink, VulnAdvisory)
         .join(VulnAdvisory, VulnLink.advisory_id == VulnAdvisory.id)
-        .where(VulnLink.server_id == server_id)
+        .where(VulnLink.server_id.in_(ids))
         .order_by(VulnLink.advisory_id.asc())
     ).all()
 
+    linked = sorted(linked, key=lambda row: (row[0].advisory_id, ids.index(row[0].server_id)))
     vulnerabilities: List[Dict[str, Any]] = []
+    listed = set()
     for link, advisory in linked:
+        if advisory.id in listed:  # the same advisory linked to two listings is one advisory
+            continue
+        listed.add(advisory.id)
         vulnerabilities.append(
             {
                 "advisory_id": _text(advisory.id),

@@ -312,3 +312,41 @@ Routes: PUT /servers/{id}/verdict (removed)
 ## 2026-12-31T21:10:00Z
 Retired the password register / login / refresh routes and the OAuth callback stub; sign-in is Clerk. /auth/me, the Clerk webhook and the users table are unchanged. Tests in tests/app/test_legacy_auth_retired.py; deploy smoke checks the routes stay unmounted.
 Routes: /auth/register, /auth/login, /auth/refresh, /auth/oauth/{provider}/callback (removed)
+## 2026-12-31T21:55:00Z
+Fault packets FF008 and FF011 (advisory links): a listing whose link is the registry's own package page is that package, and PyPI names are compared PEP 503 style, in vuln_identity + vuln_registry_linker. Behind VULN_LINK_PACKAGE_IDENTITY (off unless set): merging changes no link. tools/evidence/vuln_link_dry_run.py lists the links the switch would add, from exported rows. The finders' proofs are red with the switch off and green with it on.
+Routes: none changed while the switch is off
+
+## 2026-12-31T23:10:00Z
+Lookup-route consistency batch: change ledger, family, incident, recall, reach, shared-ground, standing-orders, axis-scores, scoring delta, ranked-by-risk, config scan, MCP search and text answers, submit, dispute axis values, versions download limit, snapshot 503 message, rescore abstention. 25 new test files. Second GHSA import route removed (unused; OSV ingestor covers the feed).
+
+## 2026-12-31T22:40:00Z
+Known vulnerabilities panel: each advisory row now says which releases the advisory names as fixed (or that none is named), and the panel opens with a line saying an advisory is about the package or repository and may concern earlier releases only. /api/servers/{id}/vulns gains fixed_in per advisory and scope_note. Wording waits for the rating judge.
+Routes: /api/servers/{id}/vulns
+
+## 2026-12-31T23:10:00Z
+Advisory links, same switch (VULN_LINK_PACKAGE_IDENTITY, off unless set): an advisory is attached to a repository only when the repository is its own (the record's PACKAGE reference, else the repository it is filed in, else a referenced repository named as the package), never because it mentions it. Records ingested under the rule carry a mark; older records link by package only until re-ingested. A repository link whose advisory names a differently named package is stored as repo_other_package and the panel says "Concerns the package X, which is kept in this repository." tools/evidence/vuln_link_dry_run.py --osv reads OSV zips and lists what a relink would add and which of today's links the rule would not make again.
+Routes: /api/servers/{id}/vulns (adds package, ecosystem, about)
+
+## 2026-12-31T23:40:00Z
+Advisory links, same switch (still unset): which listing an advisory lands on. A listing that is a folder inside a repository takes no repository link; a package a listing only declares in its metadata links only when the advisory's own repository is that listing's; withdrawn records are not ingested. A link stored as repo_other_package (another package kept in the same repository) is shown on the panel but does not keep a rating showing and is not a confirmed fault (app/rating_view, tier backfill record query; no such link exists yet, so nothing changes). The panel shows one row per vulnerability when feeds repeat each other.
+Routes: /api/servers/{id}/vulns
+
+## 2026-12-31T23:59:00Z
+Advisory links, the rating judge's tightenings (same switch, still unset): a package a listing declares is its own only when the listing is named as that package and the advisory's repository is the listing's; a repository root given by several differently named listings links none of them; one relink stamps every link it writes with one instant (returned as run_at), so a run can be undone by that instant.
+Routes: POST /api/vuln/relink (response gains run_at)
+
+## 2027-01-01T00:20:00Z
+Advisory links (switch still unset): a repository counts as holding several servers when the register lists two or more different folders inside it as servers, not when its listings carry different names. The dry run on the live register showed that names split one server into many (directories rename listings) and dropped right links on about 90 repositories.
+Routes: none
+
+## 2027-01-01T00:50:00Z
+tools/evidence/vuln_link_apply.py: one fetch-and-relink run of advisory links that can be undone (copies vuln_advisories first, ingests OSV zips already on disk with the switch set in-process, relinks under one run instant, --undo-links deletes exactly that run's links). Off switch tools/evidence/vuln_link_apply.txt. Also: a repository link is the listing's own when the listing is named as the package or the names differ only in - _ . spelling.
+Routes: none
+
+## 2026-12-31T23:59:00Z
+Shared-ground lookup: a second listing of a server now answers with its main listing's rating, as its page does (it returned the duplicate's own stored value). New field rating_from names the listing the rating comes from.
+Routes: POST /api/shared-ground
+
+## 2027-01-01T00:10:00Z
+Identity rule: a main listing shown as Unrated keeps its place instead of giving way to another listing of the same server (rating judge's ruling after the first Unrated write re-picked 130 main listings). The hourly identity check no longer counts an Unrated main with a rated member as a fault.
+Routes: none directly; which listing answers for a server

@@ -9,6 +9,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import McpHandshakeReading, McpToolListSnapshot
+from app.rating_view import reading_listing
 
 
 def _validate_date(value: str) -> str:
@@ -109,6 +110,9 @@ def get_data_ask_sheet(
         raise ValueError("server_id must be a non-empty string")
     if read_date is not None:
         read_date = _validate_date(read_date)
+    # Readings are stored per listing: every listing of a server answers with the same one's.
+    server_id = reading_listing(session, server_id, McpToolListSnapshot, McpHandshakeReading,
+                                read_date=read_date)
 
     latest_tool_date = session.execute(
         select(func.max(McpToolListSnapshot.read_date)).where(

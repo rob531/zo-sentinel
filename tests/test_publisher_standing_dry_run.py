@@ -29,6 +29,27 @@ LISTINGS = {
     "plain": ("own", "https://github.com/madeup-owner/own", "CRITICAL", "UNKNOWN_AUTHOR"),
     "vendor": ("io.github.microsoft/mcp", "https://github.com/microsoft/mcp", "CRITICAL", "UNKNOWN_AUTHOR"),
 }
+# Nothing shows that these are not the publisher's own. id -> (name, url, source, id that answers)
+UNPROVEN = {
+    "cloud": ("io.madeup/madeup-cloud", "https://github.com/qdrant/madeup-cloud-registration", "mcp_registry", "cloud"),
+    "proj": ("com.madeupproject/MadeupProject", "https://github.com/getsentry/MadeupProject", "mcp_registry", "proj"),
+    "proj_dir1": ("Madeup Project", "https://github.com/getsentry/MadeupProject", "glama", "proj"),
+    "proj_dir2": ("MadeupProject", "https://github.com/getsentry/MadeupProject", "glama", "proj"),
+    "proj_repo1": ("MadeupProject", "https://github.com/getsentry/MadeupProject", "github", "proj"),
+    "proj_repo2": ("getsentry/MadeupProject", "https://github.com/getsentry/MadeupProject", "github", "proj"),
+    "proj_npm": ("madeupproject", "https://www.npmjs.com/package/madeupproject", "npm", "proj"),
+    "proj_dir3": ("MadeupProj", "https://github.com/getsentry/madeupproject", "pulsemcp", "proj"),
+    "cat": ("ai.com.madeup/catalogue", "https://github.com/modelcontextprotocol/catalogue", "mcp_registry", "cat"),
+    "cat_repo": ("modelcontextprotocol/catalogue", "https://github.com/modelcontextprotocol/catalogue", "github", "cat"),
+    "cat_dir": ("Madeup Catalogue", "https://github.com/modelcontextprotocol/catalogue", "pulsemcp", "cat"),
+    "store": ("Madeup Storage (official hosted)", "https://storage.googleapis.com/madeup/mcp", "curated_hosted", "store"),
+    # a directory's copy of a registry-style name: only the registry itself verifies the account
+    "copy": ("io.github.madeup-owner/tool", "https://github.com/microsoft/tool", "glama", "copy"),
+}
+SAYS = {"ns": "account 'madeup-owner' listed", "ns_alias": "belongs to the organisation 'microsoft'",
+        "ns_est": "account 'madeup-owner'", "host": "first label 'madeup' is a name chosen by a customer",
+        "dots": "opens 'madeup-owner'", "part": "changed spelling of the brand 'microsoft'",
+        "part_low": "'micr0soft' of 'micr0soft-tools'"}
 EXPECTED = {
     "registry_namespace": {"ns": "raised", "ns_alias": "raised", "ns_est": "standing_changed"},
     "customer_named_hosts": {"host": "raised"},
@@ -76,7 +97,8 @@ def test_each_rule_reports_its_own_listings_and_directions(database, tmp_path, m
     assert code == 0 and set(rows) == set(EXPECTED[rule])
     for sid, way in EXPECTED[rule].items():
         assert way in rows[sid]["directions"], rows[sid]
-        assert rows[sid]["states_the_answer"]
+        assert rows[sid]["states_the_answer"] and SAYS[sid] in rows[sid]["evidence"]
+    assert summary["rows_without_evidence"] == 0
     assert summary["answers_changed"] == len(rows) and summary["listings_total"] == len(LISTINGS) + 1
     assert summary["next_step"] == "packet to the judge"
     assert "UNKNOWN_AUTHOR" not in capsys.readouterr().out
@@ -98,6 +120,31 @@ def test_a_register_the_rules_do_not_touch_reports_zero(database, tmp_path, monk
     db = D.read_only_session(database)
     for rule, (rows, summary) in D.run(db, D.available()).items():
         assert rows == [] and summary["answers_changed"] == 0 and summary["next_step"] == "zero live changes", rule
+    db.close()
+
+
+@pytest.mark.parametrize("overall", ["HIGH", "MEDIUM"])
+def test_no_row_where_nothing_shows_another_publisher(database, overall):
+    engine = create_engine(database)
+    db = sessionmaker(bind=engine)()
+    for table in ("server_identity", "mcp_llm_axis_scores", "mcp_server_registry"):
+        db.execute(text(f"DELETE FROM {table}"))
+    for n, (sid, (name, url, source, main)) in enumerate(UNPROVEN.items()):
+        db.add(McpServerRegistry(server_id=sid, name=name, url=url, description=DESC, registry_source=source,
+                                 risk_tier=overall, scan_count=1))
+        db.add(ServerIdentity(server_id=sid, base_key=main, identity_key=main, identity_class="merged",
+                              canonical_server_id=main, rule="test"))
+        db.add(McpLlmAxisScore(id=n + 1, server_id=sid, axis_name="overall_risk", label=overall, p_top=.8,
+                               model_version="v5", scored_at=datetime(2026, 12, 20)))
+    db.commit()
+    db.close()
+    engine.dispose()
+    db = D.read_only_session(database)
+    for sid, (_, _, _, main) in UNPROVEN.items():
+        got = D.answer(db, main)
+        assert got["tier"] == "MEDIUM" and got["standing"] == "publisher", sid
+    for rule, (rows, summary) in D.run(db, [*D.available(), "all"]).items():
+        assert rows == [] and summary["listings_whose_standing_or_flag_moves"] == 0, rule
     db.close()
 
 

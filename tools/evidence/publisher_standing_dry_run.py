@@ -12,8 +12,12 @@ is withheld stays withheld here: neither side names a tier.
 
     DATABASE_URL=<url> python tools/evidence/publisher_standing_dry_run.py --rule all --out <dir>
 
+Every row says in `evidence` what shows that the publisher is not the one its link or name suggests,
+read from the listing that gives the answer. Nothing shown against a publisher must mean no row: a row
+without evidence is a fault in the rule, is counted in `rows_without_evidence`, and the exit code is 3.
+
 Writes <out>/<rule>.jsonl (only listings whose answer changes) and <out>/<rule>.summary.json. Prints
-the summaries, which hold totals only. Exit 0 = measured; 2 = a named rule is not in this checkout.
+the summaries, which hold totals only. Exit 0 = measured; 2 = a named rule is not in this checkout; 3 = a row has no evidence.
 """
 from __future__ import annotations
 
@@ -139,6 +143,36 @@ def answer(db, sid) -> dict:
             "impersonation_flag": flag, "record": record}
 
 
+def evidence(rules, url, name, source) -> list:
+    """Plain sentences: what in this listing shows that the publisher is not the one suggested."""
+    out, org, host = [], T.github_org(url), T.host_of(url) or ""
+    if "registry_namespace" in rules and org in T.VERIFIED_GITHUB_ORGS:
+        account = T._other_account(org, name, source)
+        if account:
+            out.append(f"The official MCP Registry verified that the GitHub account '{account}' listed this entry; "
+                       f"the repository it names belongs to the organisation '{org}'.")
+    if "customer_named_hosts" in rules:
+        out += [f"The host's first label '{host.split('.')[0]}' is a name chosen by a customer of the service "
+                f"at '{s.lstrip('.')}'; the host is the customer's." for s in T.CUSTOMER_NAMED_SUFFIXES
+                if host.endswith(s)]
+    if "dot_segments" in rules:
+        with in_force(*(r for r in available() if r != "dot_segments")):
+            named = T.github_org(url)
+        opened = T._opened_owner(url)
+        if named and org is None and named != opened:
+            out.append(f"The link's first path part is '{named}', but its path has dot segments and opens "
+                       f"'{opened or 'the home page'}'.")
+    if "brand_in_name_part" in rules:
+        with in_force(*(r for r in available() if r != "brand_in_name_part")):
+            whole = T.is_masquerade(url, name)
+        if not whole and T.is_masquerade(url, name):
+            for label in [org or "", *host.split(".")]:
+                out += [f"The part '{p}' of '{label}' is a changed spelling of the brand '{T._fold(p)}'."
+                        for p in T._label_parts(label)
+                        if T._fold(p) in T.WELL_KNOWN_BRANDS and T._plain(p) != T._fold(p)]
+    return out
+
+
 def directions(was: dict, now: dict) -> list:
     a, b, out = was.get("tier"), now.get("tier"), []
     if a != b:
@@ -170,7 +204,7 @@ def measure(db, rule, moved) -> tuple:
         for b in set(basis.values()):
             after[b] = answer(db, b)
     rows, count, moves = [], collections.Counter(), collections.Counter()
-    still_capped = 0
+    still_capped = unproven = 0
     for sid in ids:
         was, now = before[basis[sid]], after[basis[sid]]
         if was == now:
@@ -178,19 +212,25 @@ def measure(db, rule, moved) -> tuple:
         reg = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(Reg.server_id == sid)).first()
         if reg is None:
             continue
+        src = db.execute(select(Reg.name, Reg.url, Reg.registry_source).where(
+            Reg.server_id == basis[sid])).first() or reg
+        why = evidence(on, src[1], src[0], src[2])
+        unproven += not why
         way = directions(was, now)
         count.update(way)
         moves[f"{was.get('tier') or was['status']}->{now.get('tier') or now['status']}"] += 1
         still_capped += now.get("record") == "cap: model_estimate"
         rows.append({"rule": rule, "server_id": sid, "name": reg[0], "url": reg[1], "source": reg[2],
                      "answered_by": basis[sid], "directions": way, "answer_before": was, "answer_after": now,
-                     "states_the_answer": now.get("record")})
+                     "states_the_answer": now.get("record"), "evidence": " ".join(why) or None})
     return rows, {
         "rule": rule, "listings_whose_standing_or_flag_moves": len(moved), "listings_looked_at": len(ids),
         "answers_changed": len(rows), "directions": dict(sorted(count.items())),
         "tiers": dict(sorted(moves.items())),
         "still_lowered_by_the_model_maintainer_label": still_capped,
-        "next_step": "zero live changes" if not rows else "packet to the judge"}
+        "rows_without_evidence": unproven,
+        "next_step": "zero live changes" if not rows else
+                     "rework the rule: a row has no evidence" if unproven else "packet to the judge"}
 
 
 def run(db, rules) -> dict:
@@ -270,6 +310,8 @@ def main(argv=None) -> int:
         db.close()
     write(results, a.out)
     print(json.dumps([s for _, s in results.values()], indent=1))
+    if any(s.get("rows_without_evidence") for _, s in results.values()):
+        return 3
     return 2 if any(rows is None for rows, _ in results.values()) else 0
 
 

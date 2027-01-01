@@ -5,6 +5,7 @@ Audits npm-sourced MCP servers for supply chain risks: malicious dependencies,
 CVEs, dependency confusion, git:// URLs, and file:// paths.
 Polls every 86400s. Heartbeats to write_service.
 """
+from url_host_match import host_is
 import os
 import sys
 import time
@@ -252,7 +253,7 @@ def check_git_url_dependency(dep_value: str) -> bool:
     """Check if dependency version uses git:// URL."""
     if isinstance(dep_value, str):
         lower = dep_value.lower()
-        if lower.startswith("git://") or lower.startswith("git+") or "github.com/" in lower:
+        if lower.startswith("git://") or lower.startswith("git+") or host_is(lower, "github.com"):
             return True
         if lower.startswith("https://github.com/") or lower.startswith("git@github.com:"):
             return True

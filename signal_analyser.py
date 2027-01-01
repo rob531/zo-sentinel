@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from url_host_match import host_is
 import sys
 sys.path.insert(0, '/home/workspace')
 import json
@@ -308,7 +309,7 @@ def compute_supply_chain_score(server: Dict[str, Any]) -> Dict[str, Any]:
         score += 10
         evidence_parts.append(f"trusted_source:{registry_source}")
     
-    if 'npmjs.com' in url or 'github.com' in url:
+    if host_is(url, 'npmjs.com', 'github.com'):
         score += 5
         evidence_parts.append("major_registry")
     

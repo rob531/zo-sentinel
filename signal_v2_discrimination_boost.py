@@ -1,3 +1,4 @@
+from url_host_match import host_is
 import sys
 sys.path.insert(0, '/home/workspace/zo_sentinel')
 
@@ -371,7 +372,7 @@ def enrich_with_npm_metadata(servers):
         import requests
         for server in servers:
             url = server.get("url", "")
-            if "npmjs.com" in url or "npm.im" in url:
+            if host_is(url, "npmjs.com", "npm.im"):
                 pkg_name = extract_npm_package_name(url)
                 if pkg_name:
                     npm_data = fetch_npm_metadata(pkg_name)
@@ -438,7 +439,7 @@ def enrich_with_github_metadata(servers):
         import re
         for server in servers:
             url = server.get("url", "")
-            if "github.com" in url:
+            if host_is(url, "github.com"):
                 match = re.search(r"github\.com/([^/]+)/([^/\s]+)", url)
                 if match:
                     owner, repo = match.groups()

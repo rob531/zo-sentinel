@@ -1,3 +1,4 @@
+from url_host_match import host_is
 import os
 import re
 import time
@@ -128,7 +129,7 @@ def create_tables() -> bool:
 def extract_npm_package(url: str, name: str) -> Optional[str]:
     if not url:
         return None
-    if "npmjs.com" in url or "npmjs.org" in url:
+    if host_is(url, "npmjs.com", "npmjs.org"):
         match = re.search(r'/@?([^/]+)/([^/]+)', url)
         if match:
             return f"{match.group(1)}/{match.group(2)}"
@@ -155,7 +156,7 @@ def extract_github_repo(url: str) -> Optional[str]:
 def extract_pypi_package(url: str, name: str) -> Optional[str]:
     if not url:
         return None
-    if "pypi.org" in url or "pypi.python.org" in url:
+    if host_is(url, "pypi.org", "pypi.python.org"):
         match = re.search(r'/project/([^/]+)', url)
         if match:
             return match.group(1).lower().replace('%2F', '/')

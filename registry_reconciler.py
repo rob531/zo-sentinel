@@ -4,6 +4,7 @@ registry_reconciler.py -- ZO-SENTINEL Registry Reconciler Daemon.
 Reconciles npm @modelcontextprotocol scope and GitHub topic:mcp-server
 with the mcp_server_registry table every 43200 seconds.
 """
+from url_host_match import host_is
 import hashlib
 import json
 import logging
@@ -210,9 +211,9 @@ def get_registry_server_ids() -> Dict[str, Dict[str, Any]]:
         }
         
         if row.get('url', ''):
-            if 'npmjs.com' in row.get('url', '') or 'npm' in row.get('url', ''):
+            if host_is(row.get('url', ''), 'npmjs.com') or 'npm' in row.get('url', ''):
                 registry[server_id]['registry_source'] = 'npm'
-            elif 'github.com' in row.get('url', ''):
+            elif host_is(row.get('url', ''), 'github.com'):
                 registry[server_id]['registry_source'] = 'github'
     
     return registry

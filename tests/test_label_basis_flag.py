@@ -5,7 +5,7 @@ from app import mcp_endpoint as M, public_pages as P
 
 
 def _view(**kw):
-    v = {"server_id": "abc", "name": "demo", "url": None, "source": "github", "description": "A demo server.",
+    v = {"server_id": "abc", "name": "demo", "url": None, "source": "github", "description": "A demo server that lists files.",
          "status": "scored", "tier": "HIGH", "evidence": 0.61,
          "axes": {"overall_risk": "HIGH", "auth_strength": "STRONG", "capability_breadth": "UNKNOWN",
                   "maintainer_trust": "UNKNOWN_AUTHOR"},
@@ -111,3 +111,37 @@ def test_a_listed_publisher_counted_as_checked_does_not_read_as_no_answer(monkey
     answered = dict(labels, maintainer_trust="ESTABLISHED")
     b = P.axis_basis(_view(axes=answered, tier="MEDIUM", axis_evidence={}, cap_basis="publisher"))
     assert b["maintainer_trust"]["line"].startswith("Rests on:")
+
+
+def test_a_label_read_from_a_few_words_does_not_claim_to_rest_on_the_listing_text(monkeypatch):
+    """Only the line changes: the label, the basis value and the evidence count stay as they were."""
+    import rating_evidence as R
+    monkeypatch.setenv("LABEL_BASIS", "1")
+    labels = {"overall_risk": "LOW", "auth_strength": "STRONG", "capability_breadth": "NARROW",
+              "data_sensitivity": "PUBLIC", "maintainer_trust": "UNKNOWN_AUTHOR"}
+    seen = {"auth_strength": "Observed on 2026-12-20: the endpoint asks for OAuth sign-in (passive check, no login attempted)"}
+
+    def view(desc):
+        return _view(axes=labels, tier="LOW", description=desc, axis_evidence=seen,
+                     rating_evidence=R.assess(labels, desc, "demo", R.OPEN, own_checks=["auth_strength"]))
+    full, thin = view("Reads the weather forecast for a city."), view("MCP server")
+    a, b = P.axis_basis(full), P.axis_basis(thin)
+    for axis in ("capability_breadth", "data_sensitivity"):
+        assert a[axis]["line"].startswith("Rests on: read from the public listing text")
+        assert b[axis]["line"].startswith("Read from a listing text of only a few words")
+        assert "do not count" not in b[axis]["line"]        # the page counts this axis as checked
+        assert (b[axis]["basis"], b[axis]["unknown_reason"]) == (a[axis]["basis"], a[axis]["unknown_reason"])
+    assert b["auth_strength"] == a["auth_strength"]         # our own check does not rest on the text
+    assert b["maintainer_trust"] == a["maintainer_trust"]   # no answer held, as before
+    assert thin["rating_evidence"] == full["rating_evidence"]
+    x, y = M.assessment_payload(full), M.assessment_payload(thin)
+    assert x["tier"] == y["tier"] and x["axes"] == y["axes"]
+    assert "Rests on: read from the public listing text" not in P.render_page(thin)
+
+
+def test_which_descriptions_are_thin():
+    for d in ("MCP server", "Bluebeam MCP releases", "https://tiny-ser-mcp.deno.dev/sse"):
+        assert P.thin_description(d), d
+    for d in ("", None, "Monte Carlo Path Tracer", "Reads the weather forecast for a city.",
+              "\u901a\u8fc7\u56fe\u50cf\u63a2\u7d22\u5185\u5fc3\u4e16\u754c"):
+        assert not P.thin_description(d), d

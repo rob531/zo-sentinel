@@ -342,3 +342,11 @@ Routes: none
 ## 2027-01-01T00:50:00Z
 tools/evidence/vuln_link_apply.py: one fetch-and-relink run of advisory links that can be undone (copies vuln_advisories first, ingests OSV zips already on disk with the switch set in-process, relinks under one run instant, --undo-links deletes exactly that run's links). Off switch tools/evidence/vuln_link_apply.txt. Also: a repository link is the listing's own when the listing is named as the package or the names differ only in - _ . spelling.
 Routes: none
+
+## 2026-12-31T23:59:00Z
+Shared-ground lookup: a second listing of a server now answers with its main listing's rating, as its page does (it returned the duplicate's own stored value). New field rating_from names the listing the rating comes from.
+Routes: POST /api/shared-ground
+
+## 2027-01-01T00:10:00Z
+Identity rule: a main listing shown as Unrated keeps its place instead of giving way to another listing of the same server (rating judge's ruling after the first Unrated write re-picked 130 main listings). The hourly identity check no longer counts an Unrated main with a rated member as a fault.
+Routes: none directly; which listing answers for a server

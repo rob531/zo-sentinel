@@ -95,3 +95,18 @@ def test_withheld_listing_of_a_shown_server_stays_withheld(env):
     add(_reg("p", name="x402 pay"), _reg("canon", tier="LOW"), _identity("p", "canon"), _identity("canon", "canon"))
     got, _ = _post(client, "p", "canon")
     assert got["p"]["risk_tier"] is None and got["canon"]["risk_tier"] == "LOW"
+
+
+def test_a_duplicate_answers_with_its_main_listings_rating(env):
+    """A duplicate's page shows the main listing's rating; this route must not answer with the
+    duplicate's own stored value (UNRATED beside a Critical main listing, 2026-12-31)."""
+    client, add = env
+    add(_reg("main", tier="CRITICAL"), _reg("dup", tier="UNRATED"), _reg("solo", tier="UNRATED"),
+        _identity("dup", "main"), _identity("gone-main-dup", "absent"), _reg("gone-main-dup", tier="LOW"))
+    got, _ = _post(client, "dup", "main", "solo", "gone-main-dup")
+    assert got["dup"]["risk_tier"] == "CRITICAL" and got["dup"]["rating_from"] == "main"
+    assert got["dup"]["name"] == "dup"                       # the listing itself is still the posted one
+    assert got["main"]["risk_tier"] == "CRITICAL" and got["main"]["rating_from"] is None
+    assert got["solo"]["risk_tier"] == "UNRATED" and got["solo"]["rating_from"] is None
+    # a main listing that no longer exists: the listing answers as itself
+    assert got["gone-main-dup"]["risk_tier"] == "LOW" and got["gone-main-dup"]["rating_from"] is None

@@ -141,12 +141,11 @@ def _source_kind(source: Optional[str], annotations: Any) -> str:
 
 
 def _sign_in_required(init_status: Any, tools_status: Any) -> Any:
-    """True when a status says sign-in is required, False only when the reading shows the server
-    answered without it, UNKNOWN otherwise. No status (or a failed initialize) is no evidence."""
+    """True when a status says sign-in is required, False only when the tool list itself was given
+    without it, UNKNOWN otherwise. An answered initialize alone is no evidence: a server can answer
+    it openly and still demand sign-in for its tools."""
     if init_status in {401, 403} or tools_status in {401, 403}:
         return True
-    if init_status == 200 and tools_status in {200, None}:
-        return False
     if tools_status == 200:
         return False
     return UNKNOWN
@@ -197,6 +196,21 @@ def _handshake_facts(reading: Optional[McpHandshakeReading]) -> Dict[str, Any]:
     }
 
 
+def _names_on(session: Session, server_id: str, read_date: Optional[str]) -> set:
+    """Every tool name any read recorded on that day."""
+    if read_date is None:
+        return set()
+    return {
+        str(name)
+        for name in session.execute(
+            select(McpToolListSnapshot.tool_name).where(
+                McpToolListSnapshot.server_id == server_id,
+                McpToolListSnapshot.read_date == read_date,
+            )
+        ).scalars()
+    }
+
+
 def _snapshot_rows(
     session: Session, server_id: str, target_date: str, pinned: bool
 ) -> Tuple[int, List[McpToolListSnapshot]]:
@@ -204,7 +218,8 @@ def _snapshot_rows(
 
     With a date asked for: that date's rows. Without: the newest detailed (mcpsec_) read together
     with the newest names-only (a2ui_) read, so a newer names-only list does not hide the recorded
-    idempotent/undo facts. A tool in both is answered from the detailed row."""
+    idempotent/undo facts. A tool in both is answered from the detailed row. The caller dates each
+    tool and marks the ones the newest read no longer lists."""
     if pinned:
         rows = list(
             session.execute(
@@ -266,14 +281,20 @@ def get_action_safety_facts(
     snapshot_date = target_date or UNKNOWN
     tools: List[Dict[str, Any]] = []
     snapshot_tool_count = 0
+    gone_count = 0
     truncated = False
 
     if target_date is not None:
         snapshot_tool_count, rows = _snapshot_rows(
             session, server_id, target_date, pinned=validated_date is not None
         )
+        latest_names = _names_on(session, server_id, _latest_snapshot_date(session, server_id))
+        if validated_date is None:
+            gone_count = sum(str(row.tool_name) not in latest_names for row in rows)
         truncated = snapshot_tool_count > MAX_ITEMS
-        rows = rows[:MAX_ITEMS]
+        if truncated:  # tools the newest read still lists are kept before ones it does not
+            kept = sorted(rows, key=lambda r: str(r.tool_name) not in latest_names)[:MAX_ITEMS]
+            rows = sorted(kept, key=lambda r: (str(r.read_date), str(r.tool_name)))
 
         for row in rows:
             annotations_value = row.annotations
@@ -307,6 +328,8 @@ def get_action_safety_facts(
                     "tool_name": row.tool_name,
                     "name": row.tool_name,
                     "source_kind": kind,
+                    "read_date": str(row.read_date),
+                    "in_latest_read": str(row.tool_name) in latest_names,
                     "retry_safe": idempotent,
                     "idempotent": idempotent,
                     "idempotent_hint": idempotent,
@@ -336,7 +359,8 @@ def get_action_safety_facts(
         "read_date": snapshot_date,
         "snapshot_date": snapshot_date,
         "status": "KNOWN" if snapshot_known else UNKNOWN,
-        "tool_count": snapshot_tool_count if snapshot_known else UNKNOWN,
+        "tool_count": snapshot_tool_count - gone_count if snapshot_known else UNKNOWN,
+        "not_in_latest_read_count": gone_count if snapshot_known else UNKNOWN,
         "tools": tools,
         "handshake": _handshake_facts(reading),
         "truncated": truncated,
@@ -350,4 +374,5 @@ if __name__ == "__main__":
     assert _idempotent_hint({}) == (UNKNOWN, False)
     assert _undo_tools({"undoTools": ["restore_state"]}) == (["restore_state"], True)
     assert _undo_tools({}) == ([], False)
+    assert _sign_in_required(200, 200) is False and _sign_in_required(200, None) == UNKNOWN
     print("PASS")

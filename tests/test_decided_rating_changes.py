@@ -379,3 +379,17 @@ def test_the_refresh_tool_does_not_flag_a_release_pinned_decision():
         raise AssertionError("an npm decision must not be fetched")
     rep = R.refresh(tiers, get=never, now="2026-12-31T00:00:00Z")
     assert rep["rows"][0]["state"] == "release_pinned" and not rep["flagged"] and R.exit_code(rep) == 0
+
+
+def test_a_row_decided_while_unrated_needs_the_tier_underneath():
+    r = lowered(old_tier="UNRATED", tier="HIGH", direction="raise")
+    I.MODEL_TIERS.clear()
+    assert I.entry_from(r)[0] is None and "Unrated" in I.entry_from(r)[1]
+    I.MODEL_TIERS[r["server_id"]] = "MEDIUM"
+    try:
+        key, entry = I.entry_from(r)
+        assert key == "someone/catalogue-reader" and (entry["old_tier"], entry["tier"]) == ("MEDIUM", "HIGH")
+        I.MODEL_TIERS[r["server_id"]] = "HIGH"            # not a movement: refused
+        assert I.entry_from(r)[0] is None
+    finally:
+        I.MODEL_TIERS.clear()

@@ -33,7 +33,7 @@ _NPM = re.compile(r"^npm:((?:@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*)$"
 _RELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,40})?$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")   # a full commit: own_review_refresh.py reads nothing shorter
 _ID = re.compile(r"^[0-9a-f]{8,64}$")
-_DECISION = re.compile(r"^RC-[0-9]{8}-[0-9a-f]{10}$")
+_DECISION = re.compile(r"^RC-[0-9]{8}-[0-9a-f]{10}(-OWN)?$")
 
 
 def clause(finding: str) -> str:
@@ -42,10 +42,21 @@ def clause(finding: str) -> str:
     return text[:1].lower() + text[1:]
 
 
+# A listing shown as Unrated still has the scoring model's own tier underneath, and the site applies a
+# decided tier only against that tier. The ledger row says old_tier UNRATED, so the tier underneath is
+# given here by hand (--model-tier ID=TIER), from the switch's own before-and-after file.
+MODEL_TIERS: dict = {}
+
+
 def entry_from(row) -> tuple:
     """-> (repo key, entry) for a row this site can publish, else (None, why not)."""
     if not isinstance(row, dict):
         return None, "not an object"
+    if row.get("old_tier") == "UNRATED":
+        under = MODEL_TIERS.get(row.get("server_id"))
+        if under not in TIERS:
+            return None, "decided while shown as Unrated; the tier underneath was not given (--model-tier)"
+        row = dict(row, old_tier=under)
     m = _REPO.match(row.get("locator") or "")
     pkg = None if m else _NPM.match(row.get("locator") or "")
     if not m and not pkg:
@@ -138,7 +149,11 @@ def main(argv=None) -> int:
     ap.add_argument("--table", required=True)
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--module", default=str(ROOT / "decided_rating_changes.py"))
+    ap.add_argument("--model-tier", action="append", default=[], metavar="SERVER_ID=TIER",
+                    help="the model's own tier under a listing that was decided while shown as Unrated")
     a = ap.parse_args(argv)
+    MODEL_TIERS.clear()
+    MODEL_TIERS.update(x.split("=", 1) for x in a.model_tier if "=" in x)
     try:
         decided, tiers, head, skipped = build(json.loads(Path(a.table).read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:

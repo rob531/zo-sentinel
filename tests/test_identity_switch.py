@@ -62,6 +62,14 @@ def test_withheld_and_model_lowering_and_same_rating():
     assert W.vet(world(p_tier=None), {"p": K}, {"p": "proof"}, only="from_unrated")[0] == {"p": K}
 
 
+def test_a_listing_stored_as_unrated_on_purpose_is_left_alone():
+    for kw in ({"p_tier": "UNRATED"}, {"g_tier": "UNRATED"}, {"p_tier": "unrated "}):
+        for only in (None, "same", "from_unrated"):
+            keep, dropped, moved = W.vet(world(**kw), {"p": K}, {"p": "proof"}, only=only)
+            assert (keep, dropped, moved) == ({}, {"p": "rating withheld"}, [])
+    assert W.vet(world(p_tier="unassessed"), {"p": K}, {"p": "proof"})[0] == {"p": K}      # not assessed yet is not withheld
+
+
 def test_a_link_may_not_split_the_group_it_leaves():
     rows = world()
     # A directory row that names the same package today shows the package listing's rating.

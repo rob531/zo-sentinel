@@ -25,7 +25,7 @@ import identity_links  # noqa: E402
 import served_tier  # noqa: E402
 import trust_gating_override as T  # noqa: E402
 import version_floors as V  # noqa: E402
-from identity_rules import SCORED_TIERS, assign, parse_listing  # noqa: E402
+from identity_rules import HELD_PLACE, SCORED_TIERS, assign, parse_listing  # noqa: E402
 
 ASK_JUDGE = "changes a shown rating: for the rating judge"
 COLS = ("server_id", "source", "url", "name", "metadata", "tier", "description", "base_key", "identity_key", "main")
@@ -66,7 +66,9 @@ def _decided_ids():
 
 
 def withheld(r) -> bool:
-    return served_tier.held_back(r["name"], r["description"], r["url"])
+    """Not rated on purpose: held back by rule, or stored as Unrated by a switch of the rating judge. A link
+    must not give such a listing another listing's rating, nor put it in front of a rated one."""
+    return (r["tier"] or "").strip().upper() == HELD_PLACE or served_tier.held_back(r["name"], r["description"], r["url"])
 
 
 def shown(r) -> str:

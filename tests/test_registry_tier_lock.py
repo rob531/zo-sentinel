@@ -197,3 +197,68 @@ def test_an_older_server_keeps_the_statement_timeout():
 
 def test_the_key_is_not_one_in_use_elsewhere():
     assert B.TIER_LOCK_KEY not in {7_270_018, 743219865, 667001, 667002, 667003}
+
+
+# ---------------------------------------------------------------- r12-178: a skip names its holder
+class HolderConn(Conn):
+    """A Conn whose server answers the pg_locks holder read with one row (or raises)."""
+    holder_row, holder_raises = None, False
+
+    def execute(self, sql, params=None):
+        if "FROM pg_locks" in sql:
+            self.sql.append(sql)
+            if self.holder_raises:
+                raise RuntimeError("permission denied for pg_stat_activity")
+            self.holder_params, self.row = params, self.holder_row
+            return
+        super().execute(sql, params)
+
+
+def _busy_with_holder(srv, monkeypatch, row=None, raises=False):
+    _busy(srv)
+    mine = HolderConn(srv)
+    mine.holder_row, mine.holder_raises = row, raises
+    monkeypatch.setattr(B, "_connect", lambda a: mine)
+    return mine
+
+
+_ROW = (4242, "", "127.0.0.1", "2027-01-01T08:16:40+00:00", "2027-01-01T08:16:41+00:00",
+        "2027-01-01T08:16:41+00:00", "active",
+        "SELECT reg.server_id FROM mcp_server_registry -- postgresql://u:PW@h:1/db")
+
+
+def test_lock_skip_names_the_holder_in_the_log_row(srv, monkeypatch, tmp_path):
+    mine = _busy_with_holder(srv, monkeypatch, row=_ROW)
+    assert B.main(["--dsn-file", "x", "--since-hours", "3", "--apply", "--json", "--out", str(tmp_path)]) == 0
+    (row,) = [json.loads(l) for l in (tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    rep = row["report"]
+    assert row["rc"] == 0 and rep["mode"] == "skipped" and str(B.TIER_LOCK_KEY) in rep["reason"]
+    h = rep["holder"]
+    assert h["pid"] == 4242 and h["state"] == "active" and h["query_start"].startswith("2027-01-01T08:16")
+    assert "PW" not in h["query"] and "<redacted>" in h["query"]
+    # bigint key split the way pg_locks shows it
+    assert mine.holder_params == (B.TIER_LOCK_KEY >> 32, B.TIER_LOCK_KEY & 0xFFFFFFFF) == (0, 7270019)
+    # still a clean lock-skip for the guard's last_cure_run (no error/written/changed at report level)
+    assert not row.get("error") and not rep.get("error") and not rep.get("written") and not rep.get("changed")
+    assert srv.heavy == []
+
+
+def test_holder_read_failure_is_unknown_and_never_changes_the_skip(srv, monkeypatch, tmp_path):
+    mine = _busy_with_holder(srv, monkeypatch, raises=True)
+    assert B.main(["--dsn-file", "x", "--since-hours", "3", "--apply", "--json", "--out", str(tmp_path)]) == 0
+    (row,) = [json.loads(l) for l in (tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert row["rc"] == 0 and row["report"]["mode"] == "skipped"
+    assert "permission denied" in row["report"]["holder"]["unknown"] and mine.rollbacks >= 1
+
+
+def test_holder_gone_or_misshaped_is_unknown_not_invented():
+    assert "released" in B.holder_from_row(None)["unknown"]
+    assert "shape" in B.holder_from_row((False,))["unknown"]
+    assert "shape" in B.holder_from_row("x")["unknown"]
+
+
+def test_full_backfill_not_run_also_names_the_holder(srv, monkeypatch, capsys):
+    _busy_with_holder(srv, monkeypatch, row=_ROW)
+    assert B.main(["--dsn-file", "x", "--apply", "--lock-wait-s", "0"]) == B.EXIT_LOCKED
+    out = json.loads(capsys.readouterr().out)
+    assert out["mode"] == "not-run" and out["holder"]["pid"] == 4242

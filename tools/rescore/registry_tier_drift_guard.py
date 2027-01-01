@@ -728,6 +728,8 @@ def main(argv=None) -> int:
         conn.close()
     except Exception as e:  # noqa: BLE001
         summary["error"] = f"{type(e).__name__}: {e}"[:400]
+        if getattr(e, "holder", None) is not None:
+            summary["lock_holder"] = e.holder    # report-only: who held the tier lock (r12-178)
         rc = 3
     if rc == 0:
         ls = summary["live_sample"]

@@ -8,7 +8,7 @@ from app.bg_value import BackgroundValue
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.rating_view import shown_scores
+from app.rating_view import published_scores, shown_scores
 from sqlalchemy import func, and_, or_, desc, select
 from sqlalchemy.orm import Session
 from serving_model_allowlist import serving_model_allowlist
@@ -46,6 +46,10 @@ class SummaryRow(BaseModel):
 class SummaryResponse(BaseModel):
     rows: List[SummaryRow]
     total: int
+    # The model's own overall label. axes/rows carry the published tier (rating_view.published_scores).
+    model_overall_risk: Optional[str] = None
+    server_id: Optional[str] = None             # the listing that answers
+    requested_server_id: Optional[str] = None   # set when the requested id is an alias listing
 
 _MAX_CURSOR_LEN = 2048
 
@@ -399,7 +403,7 @@ def get_server_axis_summary(
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = pool_safe_canonical(db, server_id)
+    requested_id, server_id = server_id, pool_safe_canonical(db, server_id)
     # Latest row per axis. Was `GROUP BY axis_name` while selecting non-grouped,
     # non-aggregated columns -- invalid in Postgres (500; sqlite tolerated it, which
     # is why it passed the self-test). Use a row_number() window (newest scored_at per
@@ -434,7 +438,7 @@ def get_server_axis_summary(
         )
         .subquery()
     )
-    results = shown_scores(db, db.query(sub).filter(sub.c.rn == 1).all())
+    results, model_overall = published_scores(db, server_id, db.query(sub).filter(sub.c.rn == 1).all())
 
     rows = []
     for result in results:
@@ -454,7 +458,10 @@ def get_server_axis_summary(
 
     return SummaryResponse(
         rows=rows,
-        total=total
+        total=total,
+        model_overall_risk=model_overall,
+        server_id=server_id,
+        requested_server_id=requested_id if requested_id != server_id else None
     )
 
 if __name__ == '__main__':

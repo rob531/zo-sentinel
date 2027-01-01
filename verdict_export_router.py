@@ -5,6 +5,7 @@ import csv
 from datetime import datetime
 from io import StringIO
 from typing import List
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.rating_view import pool_safe_canonical
 from app.models import McpLlmAxisScore, McpServerRegistry
-from app.rating_view import shown_scores
+from app.rating_view import published_scores
 from clerk_m2m_auth import Principal, get_principal
 from serving_model_allowlist import serving_model_allowlist
 
@@ -44,7 +45,7 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     # /verdict_summary, /entity, scoring-consistency and risk_axes do (app/identity.py). On
     # prod 2026-12-26 this route answered all 13 sampled aliases with the alias row's own
     # (mostly empty) scores while the canonical was scored (r11-218). Fails open to the id.
-    server_id = pool_safe_canonical(db, server_id)
+    requested_id, server_id = server_id, pool_safe_canonical(db, server_id)
     scores = db.query(McpLlmAxisScore).filter(
         McpLlmAxisScore.server_id == server_id
     ).all()
@@ -70,20 +71,22 @@ def _render_server_csv(db: Session, server_id: str, include_headers: bool = True
     output = StringIO()
     writer = csv.writer(output)
     if include_headers:
-        writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger"])
-    for score in shown_scores(db, scores):
+        writer.writerow(["axis_name", "label", "p_top", "p_critical", "p_danger", "model_overall_risk"])
+    # overall_risk is the published tier; the model's own label for it is the last column of that row.
+    scores, model_overall = published_scores(db, server_id, scores)
+    for score in scores:
         writer.writerow([
             score.axis_name,
             score.label,
             score.p_top,
             score.p_critical,
             score.p_danger,
+            model_overall if score.axis_name == "overall_risk" else None,
         ])
-    return Response(
-        content=output.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{server_id}.csv"'},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{server_id}.csv"'}
+    if requested_id != server_id:      # the file is the main listing's; the id asked for is a header
+        headers["X-Requested-Server-Id"] = quote(requested_id, safe="")
+    return Response(content=output.getvalue(), media_type="text/csv", headers=headers)
 
 
 @router.get("/export/{server_id}")
@@ -224,7 +227,7 @@ if __name__ == "__main__":
     r1 = client.get("/export/test-server-123")
     assert r1.status_code == 200 and r1.headers["content-type"].startswith("text/csv")
     lines = r1.text.splitlines()
-    assert len(lines) >= 2 and lines[0] == "axis_name,label,p_top,p_critical,p_danger"
+    assert len(lines) >= 2 and lines[0] == "axis_name,label,p_top,p_critical,p_danger,model_overall_risk"
 
     r2 = client.get("/api/export/server/test-server-123.csv")
     assert r2.status_code == 200 and "overall_risk,HIGH" in r2.text

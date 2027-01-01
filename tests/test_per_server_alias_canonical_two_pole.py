@@ -84,7 +84,8 @@ def test_alias_serves_canonical_assessment(client):
     assert a["vs"]["server_id"] == a["en"]["server_id"] == a["sc"]["server_id"] == CANON
     for k in ("vs", "en", "sc"):
         assert a[k]["requested_server_id"] == ALIAS, k
-    assert set(a["ra"]) == {"axes", "unauth_access"}   # risk_axes shape is pinned
+    assert set(a["ra"]) == {"axes", "unauth_access", "model_overall_risk", "server_id",
+                            "requested_server_id"}   # risk_axes shape is pinned
 
 
 def test_alias_matches_canonical_exactly(client):

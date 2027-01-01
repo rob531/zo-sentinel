@@ -146,11 +146,13 @@ def listing(row):
 
 def owner_standing(rows):
     """Entries listed by a GitHub account other than the verified organisation their repository is in, and
-    how many of those the trust gate still gives that organisation's standing. The second must be 0."""
+    how many of those the trust gate still gives that organisation's standing. The second must be 0.
+    An account that is itself a verified organisation has its own standing, which is not counted."""
     other = [r for r in rows if github_org(r["url"]) in VERIFIED_GITHUB_ORGS
              and _other_account(github_org(r["url"]), r["name"], SOURCE)]
     return {"listed_by_another_account": len(other),
-            "still_with_standing": sum(trust_gate(r["url"], r["name"], {}, SOURCE)["trusted"] for r in other)}
+            "still_with_standing": sum(trust_gate(r["url"], r["name"], {}, SOURCE)["standing_org"]
+                                       == github_org(r["url"]) for r in other)}
 
 
 # --------------------------------------------------------------------------- decide

@@ -69,7 +69,7 @@ def in_force(*rules):
 def _standing(url, name, source) -> tuple:
     """Everything these rules can move, before any label is read."""
     g = T.trust_gate(url, name, {}, source)
-    return g["trust_basis"], g["masquerade_flag"], T._repo_key(url)
+    return g["trust_basis"], g["standing_org"], g["masquerade_flag"], T._repo_key(url)
 
 
 def _registry(db):
@@ -130,16 +130,16 @@ def answer(db, sid) -> dict:
     flag = T.is_masquerade(v["url"], v["name"])
     if v["held_back"]:
         return {"status": "withheld", "tier": None, "impersonation_flag": flag}
-    rep = v.get("report")
+    rep, whose = v.get("report"), f" ({v['cap_org']})" if v.get("cap_org") else ""
     if rep:
         record = "decision " + str(rep.get("decision_id") or rep.get("date")) if rep.get("decision_id") \
             or rep.get("kind") == "decided_tier" else f"{rep.get('kind') or 'report'}: {rep.get('source')}"
     elif v["trusted_cap"] and v.get("cap_lowered"):
-        record = "cap: " + str(v.get("cap_basis"))
+        record = "cap: " + str(v.get("cap_basis")) + whose
     else:
         record = "rule: unrated" if v["status"] == "unrated" else "model label"
     return {"status": v["status"], "tier": v["tier"], "model_tier": v.get("cap_raw_tier"),
-            "standing": v.get("cap_basis") if v["trusted_cap"] else None,
+            "standing": str(v.get("cap_basis")) + whose if v["trusted_cap"] else None,
             "impersonation_flag": flag, "record": record}
 
 
@@ -150,7 +150,10 @@ def evidence(rules, url, name, source) -> list:
         account = T._other_account(org, name, source)
         if account:
             out.append(f"The official MCP Registry verified that the GitHub account '{account}' listed this entry; "
-                       f"the repository it names belongs to the organisation '{org}'.")
+                       f"the repository it names belongs to the organisation '{org}'. " +
+                       (f"'{account}' is itself a verified organisation, so the entry has the standing of "
+                        f"'{account}', not of '{org}'." if account in T.VERIFIED_GITHUB_ORGS else
+                        f"'{account}' is not a verified organisation, so the entry has no organisation standing."))
     if "customer_named_hosts" in rules:
         out += [f"The host's first label '{host.split('.')[0]}' is a name chosen by a customer of the service "
                 f"at '{s.lstrip('.')}'; the host is the customer's." for s in T.CUSTOMER_NAMED_SUFFIXES

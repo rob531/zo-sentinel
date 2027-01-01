@@ -1,5 +1,7 @@
 """An official-registry entry listed by another GitHub account does not have the publisher standing of the
 organisation whose repository it names. The registry verifies io.github.<account>, so the account is known.
+Standing follows the account that published the entry: a verified organisation that links to another
+organisation's repository has its own standing, never the other's.
 Where nothing shows that the organisation is not the publisher, the answer stays as it is."""
 import pathlib
 import sys
@@ -8,6 +10,7 @@ import pytest
 
 import served_tier as S
 import trust_gating_override as T
+from app import publisher_links as L
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "harvest"), str(ROOT / "tools" / "canonical"), str(ROOT / "tools" / "rescore")]
@@ -41,6 +44,30 @@ def test_the_stored_tier_follows_the_same_rule():
                           "MEDIUM", "v5", "CRITICAL", "UNKNOWN_AUTHOR", source)[0]
     assert target(O.SOURCE) == "CRITICAL" and target("glama") == "MEDIUM"
     assert "reg.registry_source" in B._SELECT
+
+
+@pytest.mark.parametrize("account,linked", [("stripe", "microsoft"), ("microsoft", "stripe"), ("Stripe", "Microsoft")])
+def test_a_verified_account_has_its_own_standing_not_that_of_the_organisation_it_links(account, linked):
+    url = f"https://github.com/{linked}/tool"
+    g = T.trust_gate(url, f"io.github.{account}/tool", LABELS, O.SOURCE)
+    assert g["published_overall_risk"] == "MEDIUM" and g["trust_basis"] == "verified_publisher:github_org"
+    assert g["standing_org"] == account.lower()
+    links = L.for_listing(url, g)
+    assert links["publisher"].lower() == account.lower()
+    assert linked.lower() + ".com" not in str(links).lower()
+
+
+def test_an_account_linking_its_own_organisation_is_unchanged():
+    url = "https://github.com/stripe/tool"
+    g, plain = T.trust_gate(url, "io.github.stripe/tool", LABELS, O.SOURCE), T.trust_gate(url, "tool", LABELS, "github")
+    assert g["standing_org"] == plain["standing_org"] == "stripe"
+    assert L.for_listing(url, g) == L.for_listing(url, plain) and g["published_overall_risk"] == "MEDIUM"
+
+
+def test_an_unverified_account_has_no_standing_and_no_vendor_links():
+    url = "https://github.com/microsoft/tool"
+    g = T.trust_gate(url, "io.github.madeup-owner/tool", LABELS, O.SOURCE)
+    assert not g["trusted"] and g["standing_org"] is None and L.for_listing(url, g) is None
 
 
 @pytest.mark.parametrize("name,url", [
@@ -82,7 +109,8 @@ def test_an_ordinary_owner_is_unchanged():
 
 def test_import_report_counts_entries_listed_by_another_account():
     rows = [row("io.github.madeup-owner/tool", "https://github.com/microsoft/a"),
+            row("io.github.stripe/e", "https://github.com/microsoft/e"),
             row("com.madeup/d", "https://github.com/microsoft/d"),
             row("io.github.microsoft/b", "https://github.com/microsoft/b"),
             row("io.github.madeup-owner/c", "https://github.com/madeup-owner/c")]
-    assert O.owner_standing(rows) == {"listed_by_another_account": 1, "still_with_standing": 0}
+    assert O.owner_standing(rows) == {"listed_by_another_account": 2, "still_with_standing": 0}

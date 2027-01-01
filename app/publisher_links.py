@@ -46,8 +46,9 @@ def enabled() -> bool:
     return os.environ.get("PUBLISHER_LINKS", "1") != "0"
 
 
-def _match(url: Optional[str]) -> Optional[dict]:
-    org, host = github_org(url), host_of(url)
+def _match(url: Optional[str], gate: Mapping) -> Optional[dict]:
+    # The organisation whose standing the gate gave, which for a registry entry is the publishing account.
+    org, host = gate.get("standing_org") or github_org(url), host_of(url)
     for pub in _publishers().values():
         if org and org in pub.get("github_orgs", ()):
             return pub
@@ -63,7 +64,7 @@ def for_listing(url: Optional[str], gate: Optional[Mapping]) -> Optional[dict]:
         return None
     if gate.get("trust_basis") not in _BASES or gate.get("report"):
         return None
-    pub = _match(url)
+    pub = _match(url, gate)
     if not pub:
         return None
     links = [{"kind": l["kind"], "label": KINDS[l["kind"]], "url": l["url"]}

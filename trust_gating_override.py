@@ -779,13 +779,23 @@ def _other_account(org: str, name: str | None, source: str | None) -> str | None
     """The GitHub account that listed this official-registry entry, when it is not org; else None.
 
     None means nothing shows that org is not the publisher, so the answer stays as it is: a listing from any
-    other source, a domain namespace (it proves a domain, and says nothing against the organisation), or an
-    account that is itself a verified publisher (one publisher can have several organisations)."""
+    other source, or a domain namespace (it proves a domain, and says nothing against the organisation)."""
     if source != OFFICIAL_REGISTRY_SOURCE or not isinstance(name, str):
         return None
     m = _ACCOUNT_NAMESPACE.fullmatch(name.strip().lower())
-    account = m.group(1) if m else None
-    return None if account == org or account in VERIFIED_GITHUB_ORGS else account
+    return m.group(1) if m and m.group(1) != org else None
+
+
+def _standing_org(org: str | None, name: str | None, source: str | None) -> str | None:
+    """The verified organisation whose standing a listing has through the repository of org, or None.
+
+    Standing follows the account that published the entry: where the registry shows that another account
+    did, the entry has that account's own standing if it is itself a verified organisation, else none.
+    It never has the standing of the organisation it only links to."""
+    if org not in VERIFIED_GITHUB_ORGS:
+        return None
+    publisher = _other_account(org, name, source) or org
+    return publisher if publisher in VERIFIED_GITHUB_ORGS else None
 
 
 def is_masquerade(url: str | None, name: str | None) -> bool:
@@ -853,9 +863,10 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
     host = host_of(safe_url)
 
     masquerade = is_masquerade(safe_url, safe_name)
-    trust_basis = None
+    trust_basis = standing_org = None
     if not masquerade:
-        if org and org in VERIFIED_GITHUB_ORGS and not _other_account(org, safe_name, source):
+        standing_org = _standing_org(org, safe_name, source)
+        if standing_org:
             trust_basis = "verified_publisher:github_org"
         elif _host_verified(host):
             trust_basis = "verified_publisher:host"
@@ -931,6 +942,8 @@ def trust_gate(url: str | None, name: str | None, axis_labels: Mapping | None,
         "capped": changed,
         "trusted": bool(trust_basis),
         "trust_basis": trust_basis,
+        # whose standing it is, for a github_org basis: the publishing account's, not always the linked owner's
+        "standing_org": standing_org if trust_basis == "verified_publisher:github_org" else None,
         "masquerade_flag": masquerade,
         "display_label": display,
         "report": report,
@@ -964,6 +977,9 @@ def _self_test() -> int:
                                  ("io.github.madeup-owner/mcp", "mcp_registry", False)):
         rn = trust_gate("https://github.com/microsoft/mcp", rname, {"overall_risk": "CRITICAL"}, rsource)
         check(f"registry_account_{rname}_{rsource}", rn["trusted"] is held)
+    for raccount, rorg in (("stripe", "microsoft"), ("microsoft", "stripe"), ("stripe", "stripe")):
+        rn = trust_gate(f"https://github.com/{rorg}/mcp", f"io.github.{raccount}/mcp", {"overall_risk": "HIGH"}, "mcp_registry")
+        check(f"standing_of_{raccount}_linking_{rorg}", rn["standing_org"] == raccount)
 
     # Control-(b): URL authority & GitHub org spoofing vectors MUST NOT grant trust
     spoofs = [

@@ -21,6 +21,7 @@ DESC = "Reads and writes project notes for a team, lists them by tag and exports
 LISTINGS = {
     "ns": ("io.github.madeup-owner/tool", "https://github.com/microsoft/made-up-repo", "CRITICAL", "UNKNOWN_AUTHOR"),
     "ns_est": ("io.github.madeup-owner/two", "https://github.com/microsoft/made-up-two", "HIGH", "ESTABLISHED"),
+    "ns_org": ("io.github.stripe/three", "https://github.com/microsoft/made-up-three", "HIGH", "UNKNOWN_AUTHOR"),
     "host": ("bucket", "https://madeup.storage.googleapis.com/mcp", "CRITICAL", "UNKNOWN_AUTHOR"),
     "dots": ("tool", "https://github.com/microsoft/../madeup-owner/tool", "HIGH", "UNKNOWN_AUTHOR"),
     "part": ("x", "https://github.com/micr0soft-tools/x", "CRITICAL", "ESTABLISHED"),
@@ -47,11 +48,12 @@ UNPROVEN = {
     "copy": ("io.github.madeup-owner/tool", "https://github.com/microsoft/tool", "glama", "copy"),
 }
 SAYS = {"ns": "account 'madeup-owner' listed", "ns_alias": "belongs to the organisation 'microsoft'",
-        "ns_est": "account 'madeup-owner'", "host": "first label 'madeup' is a name chosen by a customer",
+        "ns_est": "has no organisation standing", "ns_org": "has the standing of 'stripe', not of 'microsoft'", "host": "first label 'madeup' is a name chosen by a customer",
         "dots": "opens 'madeup-owner'", "part": "changed spelling of the brand 'microsoft'",
         "part_low": "'micr0soft' of 'micr0soft-tools'"}
 EXPECTED = {
-    "registry_namespace": {"ns": "raised", "ns_alias": "raised", "ns_est": "standing_changed"},
+    "registry_namespace": {"ns": "raised", "ns_alias": "raised", "ns_est": "standing_changed",
+                           "ns_org": "standing_changed"},
     "customer_named_hosts": {"host": "raised"},
     "dot_segments": {"dots": "raised"},
     "brand_in_name_part": {"part": "raised", "part_low": "flag_added"},
@@ -104,6 +106,16 @@ def test_each_rule_reports_its_own_listings_and_directions(database, tmp_path, m
     assert "UNKNOWN_AUTHOR" not in capsys.readouterr().out
 
 
+def test_a_verified_account_is_reported_under_its_own_name(database):
+    db = D.read_only_session(database)
+    rows = {r["server_id"]: r for r in D.run(db, ["registry_namespace"])["registry_namespace"][0]}
+    db.close()
+    was, now = rows["ns_org"]["answer_before"], rows["ns_org"]["answer_after"]
+    assert (was["standing"], now["standing"]) == ("publisher (microsoft)", "publisher (stripe)")
+    assert now["record"] == rows["ns_org"]["states_the_answer"] == "cap: publisher (stripe)"
+    assert was["tier"] == now["tier"] == "MEDIUM"
+
+
 def test_all_runs_every_rule_on_its_own_and_then_together(database, tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", database)
     D.main(["--rule", "all", "--out", str(tmp_path / "out")])
@@ -142,7 +154,7 @@ def test_no_row_where_nothing_shows_another_publisher(database, overall):
     db = D.read_only_session(database)
     for sid, (_, _, _, main) in UNPROVEN.items():
         got = D.answer(db, main)
-        assert got["tier"] == "MEDIUM" and got["standing"] == "publisher", sid
+        assert got["tier"] == "MEDIUM" and got["standing"].startswith("publisher"), sid
     for rule, (rows, summary) in D.run(db, [*D.available(), "all"]).items():
         assert rows == [] and summary["listings_whose_standing_or_flag_moves"] == 0, rule
     db.close()

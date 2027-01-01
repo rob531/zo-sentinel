@@ -381,7 +381,7 @@ def load_public_view(db, server_id: str) -> Optional[dict]:
         "scored_at": ts, "model_version": mv, "trusted_cap": bool(gate.get("trusted")),
         # What the cap rests on: an exact organisation or own-host match, or only the model's estimate
         # of the maintainer. The page and the tool answer say which (cap_note).
-        "cap_basis": cap_basis(gate),
+        "cap_basis": cap_basis(gate), "cap_org": gate.get("standing_org"),
         # Whether the gate actually lowered the label, and from what (cap_note says nothing otherwise).
         "cap_lowered": bool(gate.get("capped")), "cap_raw_tier": gate.get("original_overall_risk") or None,
         "cap_maintainer": cap_maintainer(gate),

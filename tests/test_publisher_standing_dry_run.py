@@ -109,11 +109,11 @@ def test_the_session_refuses_writes(database):
 
 
 def test_rules_are_restored_after_a_run():
-    before = {a: getattr(T, a, None) for a, _ in D.RULES.values()}, T.SHARED_TENANT_SUFFIXES
+    before = {a: getattr(T, a, None) for a, _ in D.RULES.values()}
     with pytest.raises(RuntimeError):
         with D.in_force():
             raise RuntimeError
-    assert before == ({a: getattr(T, a, None) for a, _ in D.RULES.values()}, T.SHARED_TENANT_SUFFIXES)
+    assert before == {a: getattr(T, a, None) for a, _ in D.RULES.values()}
 
 
 def test_a_withheld_listing_never_names_a_tier(database):

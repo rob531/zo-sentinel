@@ -48,15 +48,13 @@ def available() -> list:
 @contextlib.contextmanager
 def in_force(*rules):
     """trust_gating_override with only these rules in force. Restored on exit."""
-    saved = {"SHARED_TENANT_SUFFIXES": T.SHARED_TENANT_SUFFIXES}
+    saved = {}
     try:
         for rule in available():
             if rule in rules:
                 continue
             attr, off = RULES[rule]
             saved[attr] = getattr(T, attr)
-            if rule == "customer_named_hosts":     # the shared list holds these suffixes too
-                T.SHARED_TENANT_SUFFIXES = tuple(s for s in T.SHARED_TENANT_SUFFIXES if s not in saved[attr])
             setattr(T, attr, off())
         yield
     finally:

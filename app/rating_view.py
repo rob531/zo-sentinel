@@ -372,6 +372,89 @@ def shown_scores(db, rows) -> list:
     return [r for r in rows if r.axis_name != "overall_risk" or r.server_id not in held]
 
 
+# The columns a score route may read from a row, so a row can be answered from a copy.
+_ROW_FIELDS = ("server_id", "axis_name", "label", "label_index", "p_top", "p_critical", "p_danger",
+               "probs", "escalated", "scored_at", "model_version", "decision_rule_version")
+
+
+def published_overall(db, reg) -> dict:
+    """The overall tier the public page shows for this registry row, from the same model version, the
+    same trust gate call (gate_for: records on the server's other listings count) and the same Unrated
+    rule as app.public_pages.load_public_view.
+
+    tier: LOW/MEDIUM/HIGH/CRITICAL, or None when the page shows none. unrated: the page shows Unrated.
+    gate: the trust gate's record. rule: what the tier rests on, one of public_report, version_floor,
+    own_review, decided_tier, publisher_cap, unrated, no_published_tier, page_tier. It does not look at
+    the held-back pool: callers do (tier_hidden / shown_scores). The hold hides the model's labels, so a
+    caller still shows `tier` for a held-back listing when gate["report"] is set, and nothing else."""
+    import served_tier as S
+
+    labels = _served_labels(db, reg.server_id)
+    gate = gate_for(db, reg, labels)
+    tier = S.published_tier(reg.url, reg.name, labels, gate)
+    unrated = published(db, reg, labels, tier)[0] == R.UNRATED
+    if unrated:
+        rule = "unrated"
+    elif tier is None:
+        rule = "no_published_tier"
+    elif gate["report"]:
+        rule = gate["report"].get("kind") or "public_report"
+    else:
+        rule = "publisher_cap" if gate["capped"] else "page_tier"
+    return {"tier": None if unrated else tier, "unrated": unrated, "gate": gate, "rule": rule}
+
+
+def published_row(raw, overall: dict):
+    """A copy of one overall_risk row that carries the published tier (published_overall's answer).
+
+    The model's certainty figures stay only beside the label the page read them with, and, as on the
+    page, never beside a tier a record sets. label_index stays only while the label is the model's."""
+    from types import SimpleNamespace
+    row = SimpleNamespace(**{f: getattr(raw, f, None) for f in _ROW_FIELDS})
+    model, row.label = (raw.label or "").upper(), overall["tier"]
+    if model != (row.label or ""):
+        row.label_index = None
+    if overall["gate"]["report"] or model != (overall["gate"]["original_overall_risk"] or ""):
+        row.label_index = row.p_top = row.p_critical = row.p_danger = row.probs = row.escalated = None
+    return row
+
+
+def record_row(server_id: str, overall: dict):
+    """The overall_risk row of a listing that has no label of ours to show (never scored, or held back)
+    while a standing record sets its tier: the tier, and no figure, date or version of our model."""
+    from types import SimpleNamespace
+    return SimpleNamespace(**{**dict.fromkeys(_ROW_FIELDS), "server_id": server_id,
+                              "axis_name": "overall_risk", "label": overall["tier"]})
+
+
+def published_scores(db, server_id: str, rows) -> tuple:
+    """(rows, model_overall_risk) for a route that answers ONE server's axis rows, one row per axis.
+
+    The overall_risk row carries the PUBLISHED tier (published_overall), so a score route and the page
+    never state two tiers. The model's own label is returned beside the rows, for a separately named
+    field. Everything shown_scores withholds stays withheld, and then the model's label is None too;
+    so it is when the page itself shows Unrated. A standing record is not a model label: where it sets
+    the tier, the overall row shows for a server the registry still marks UNRATED, and as a bare
+    record_row for a held-back one and for one with no overall label of its own.
+    Input rows are never changed (published_row copies)."""
+    from .models import McpServerRegistry as Reg
+    rows = list(rows)
+    shown = shown_scores(db, rows)
+    raw = next((r for r in rows if r.axis_name == "overall_risk"), None)
+    visible = raw is not None and any(r is raw for r in shown)
+    reg = db.get(Reg, server_id)
+    if reg is None:                       # not listed: there is no page and so no published tier
+        return shown, raw.label if visible else None
+    o = published_overall(db, reg)
+    record, others = o["gate"]["report"], [r for r in shown if r is not raw]
+    if record and (raw is None or (not visible and _held_back_ids(db, [server_id]))):
+        return sorted([*others, record_row(server_id, o)], key=lambda r: r.axis_name), None
+    if raw is None or o["unrated"] or not (visible or record):
+        return others, None
+    answer, kept = published_row(raw, o), {id(r) for r in shown}
+    return [answer if r is raw else r for r in rows if r is raw or id(r) in kept], raw.label
+
+
 def published(db, reg, labels, tier: Optional[str]) -> tuple:
     if not R.enabled() or reg is None or not tier:
         return tier, None

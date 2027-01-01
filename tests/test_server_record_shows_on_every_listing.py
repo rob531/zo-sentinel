@@ -1,7 +1,9 @@
 """One server gives one answer: a public report, a version floor or a decided rating that stands on
 any listing of a server is what every listing of that server shows, on the page, the badge, the
 tool, the per-server routes and in the registry sync."""
+import csv
 import importlib.util
+import io
 import os
 from datetime import datetime
 
@@ -16,16 +18,20 @@ from sqlalchemy.pool import StaticPool
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+import axis_scores_query_api
 import decided_rating_changes as D
 import entity_detail_view
 import scoring_consistency_audit_api
+import server_axis_scores_summary_router
 import server_compare_api
 import server_registry_search_api
+import server_risk_axes_api
 import server_verdict_router
 import served_tier as ST
 import trust_gating_override as T
 import verdict_axis_detail_api
 import verdict_breakdown_api as V
+import verdict_export_router
 import verdict_summary_api
 import version_floors as F
 from app import mcp_endpoint as M
@@ -51,6 +57,7 @@ REPORTED = next(k for k in T.REPORTED_REPOS if k in T._ISLAND_REPOS)
 POOL_TEXT = "An agentic commerce helper for project notes and exports."
 AXES = {"auth_strength": "WEAK", "capability_breadth": "BROAD", "data_sensitivity": "INTERNAL",
         "network_egress": "EXTERNAL", "maintainer_trust": "UNKNOWN_AUTHOR", "exploit_surface": "MODERATE"}
+SCORE_ROUTES = ("/servers/{}/risk_axes", "/axis-scores/summary/{}", "/servers/{}/axis-scores-summary", "/export/{}")
 SYNCED = ("/verdict_summary/{}", "/entity/{}", "/servers/{}/verdict")
 
 
@@ -99,12 +106,29 @@ class World:
         self.db.commit()
         return out
 
+    def score_rows(self, sid):
+        """{score route: ({axis: row}, model_overall_risk)}"""
+        out = {}
+        for path in SCORE_ROUTES:
+            r = self.get(path.format(sid))
+            if path.startswith("/export"):
+                rows = {x["axis_name"]: {k: v or None for k, v in x.items()} for x in csv.DictReader(io.StringIO(r.text))}
+                out[path] = rows, (rows.get("overall_risk") or {}).pop("model_overall_risk", None)
+            else:
+                j = r.json()
+                rows = j["axes"] if "axes" in j else j["rows"]
+                out[path] = (rows if isinstance(rows, dict) else {x["axis_name"]: x for x in rows}), j["model_overall_risk"]
+        return out
+
     def live(self, sid):
         """The tier each surface that derives its own answer gives for this id."""
         axes = self.get(f"/verdict/{sid}/detail").json()
         return {"tool": self.tool(sid)["tier"], "verdict": self.get(f"/api/verdict/{sid}").json()["published_overall_risk"],
                 "compare": self.get(f"/api/compare?ids={sid},{sid}").json()["servers"][0]["published_overall_risk"],
-                "detail": axes["derived"]["published_overall_risk"],
+                "detail": axes["derived"]["published_overall_risk"], "detail.verdict": axes["verdict"],
+                "detail.risk_tier": axes["risk_tier"],
+                "detail.axis": (axes["axes"].get("overall_risk") or {}).get("label"),
+                **{p: (rows.get("overall_risk") or {}).get("label") for p, (rows, _) in self.score_rows(sid).items()},
                 "list": next(s["published_overall_risk"] for s in self.get(f"/api/servers?q={sid}").json()["servers"]
                              if s["server_id"] == sid)}
 
@@ -126,7 +150,8 @@ def w(monkeypatch):
     monkeypatch.setattr(P, "_limited", lambda r: None)
     app = FastAPI()
     for m in (P, M, V, server_verdict_router, verdict_summary_api, verdict_axis_detail_api, entity_detail_view,
-              scoring_consistency_audit_api, server_registry_search_api, server_compare_api):
+              scoring_consistency_audit_api, server_registry_search_api, server_compare_api,
+              axis_scores_query_api, server_axis_scores_summary_router, server_risk_axes_api, verdict_export_router):
         app.include_router(m.router)
     db = make()
     app.dependency_overrides[get_session] = lambda: db
@@ -255,9 +280,58 @@ def test_a_record_shows_through_the_hold_and_the_model_labels_stay_hidden(w, url
     for body in (page, str(a), w.get("/evidence/hid1").text, w.get("/verdict/hid1/detail").text,
                  w.get("/api/verdict/hid1").text, w.get("/api/compare?ids=hid1,hid1").text,
                  w.get("/verdict_summary/hid1").text, w.get("/entity/hid1").text,
-                 w.get("/servers/hid1/scoring-consistency").text):
+                 w.get("/servers/hid1/scoring-consistency").text,
+                 *(w.get(p.format("hid1")).text for p in SCORE_ROUTES)):
         _no_model_label(body)
     assert w.get("/servers/search?q=hid1").json()["results"][0]["risk_tier"] == tier
+
+
+def _bare(w, sid, tier):
+    """Every score route answers one row: the record's tier, with no figure, date or version of ours."""
+    for path, (rows, model) in w.score_rows(sid).items():
+        row = rows["overall_risk"]
+        assert set(rows) == {"overall_risk"} and row["label"] == tier and model is None, path
+        assert {v for k, v in row.items() if k not in ("axis_name", "label")} <= {None}, (path, row)
+    d = w.get(f"/verdict/{sid}/detail").json()
+    assert set(d["axes"]) == {"overall_risk"} and d["scored_at"] is None
+    assert d["derived"]["model_overall_risk"] is d["derived"]["critical_axes"] is None
+
+
+@pytest.mark.parametrize("sid,desc,tier", [("held", POOL_TEXT, "MEDIUM"), ("new", "Keeps project notes.", None)])
+def test_score_routes_give_only_the_records_tier_without_a_shown_label(w, sid, desc, tier):
+    w.listing(sid, GH + REPORTED + "/tree/main/server", tier=tier, desc=desc)
+    _bare(w, sid, "CRITICAL")
+
+
+def test_a_held_back_listing_of_a_server_with_a_record_gives_only_its_tier(w):
+    w.listing("main1", GH + RAISED)
+    w.listing("hid3", NPM + "made-up-notes", main="main1", desc=POOL_TEXT, source="npm")
+    _bare(w, "hid3", "HIGH")
+
+
+def test_score_routes_keep_the_checked_axes_beside_a_record_on_another_listing(w):
+    w.listing("np1", NPM + "made-up-notes", source="npm", tier="LOW")
+    w.listing("gh1", GH + REPORTED, main="np1", tier="HIGH")
+    for path, (rows, model) in w.score_rows("np1").items():
+        assert len(rows) == 7 and model == "LOW" and rows["overall_risk"]["p_top"] is None, path
+        assert rows["auth_strength"]["label"] == "WEAK", path
+
+
+def test_a_listing_scored_without_an_overall_label_shows_the_report(w):
+    w.listing("part1", GH + REPORTED)
+    w.db.query(McpLlmAxisScore).filter_by(server_id="part1", axis_name="overall_risk").delete()
+    w.db.commit()
+    everywhere(w, ("part1",), "CRITICAL")
+    assert all(len(rows) == 7 and model is None for rows, model in w.score_rows("part1").values())
+
+
+def test_an_unscored_listing_without_a_report_has_no_tier_on_the_score_routes(w):
+    for i, url in enumerate((NPM + PKG, GH + DECIDED, GH + "madeup-owner/notes")):
+        w.listing(f"n{i}", url, tier=None)
+        for path in SCORE_ROUTES[:3]:
+            body = w.get(path.format(f"n{i}"))
+            assert body.json()["model_overall_risk"] is None and '"overall_risk"' not in body.text, path
+        assert w.client.get(f"/export/n{i}").status_code == w.client.get(f"/verdict/n{i}/detail").status_code == 404
 
 
 def test_a_record_never_lets_a_stored_label_out_before_the_sync(w):

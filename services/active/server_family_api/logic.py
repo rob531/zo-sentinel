@@ -124,15 +124,17 @@ def _target_groups(
     return rows
 
 
+_KIND_RANK = {"names_only": 2, "detailed": 1, "other": 0}
+
+
 def _choose_group(groups: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest reading wins; on the same day a names-only list (the whole list) outranks a detailed one."""
     if not groups:
         return None
-
-    for wanted_kind in ("names_only", "detailed", "other"):
-        candidates = [group for group in groups if group["kind"] == wanted_kind]
-        if candidates:
-            return max(candidates, key=lambda group: group["read_date"])
-    return None
+    return max(
+        groups,
+        key=lambda group: (group["read_date"], _KIND_RANK.get(group["kind"], 0)),
+    )
 
 
 def _matching_groups(
@@ -237,8 +239,11 @@ def _latest_detailed_rows(
             _Snapshot.source.startswith("mcpsec_"),
         )
         .group_by(_Snapshot.server_id)
-        .cte("latest_detailed_dates")
     )
+    if read_date is not None:
+        # The requested day is chosen BEFORE taking the newest: a later reading must not hide that day's.
+        max_dates = max_dates.where(_Snapshot.read_date == read_date)
+    max_dates = max_dates.cte("latest_detailed_dates")
 
     statement = select(
         _Snapshot.server_id,
@@ -290,8 +295,11 @@ def _latest_handshakes(
         )
         .where(_Handshake.server_id.in_(server_ids))
         .group_by(_Handshake.server_id)
-        .cte("latest_handshake_dates")
     )
+    if read_date is not None:
+        # Newest reading ON OR BEFORE the requested day, chosen before taking the newest.
+        max_dates = max_dates.where(_Handshake.read_date <= read_date)
+    max_dates = max_dates.cte("latest_handshake_dates")
 
     statement = select(
         _Handshake.server_id,

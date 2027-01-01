@@ -462,13 +462,59 @@ def try_tier_lock(conn) -> bool:
     return got
 
 
+# Who holds TIER_LOCK_KEY (r12-178): a skipped hourly cure used to record only "held by another tier
+# sync, backfill or guard", so a skip nobody scheduled (2027-01-01T08:17Z) could not be traced to a job.
+# A bigint advisory key shows in pg_locks as classid = high 32 bits, objid = low 32 bits, objsubid 1;
+# advisory locks are per database, so only this database's holder counts (Argon R1 A2).
+_HOLDER_SQL = (
+    "SELECT a.pid, a.application_name, a.client_addr::text, a.backend_start, a.xact_start, "
+    "a.query_start, a.state, left(a.query, 160) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
+    "WHERE l.locktype = 'advisory' AND l.granted AND l.classid = %s AND l.objid = %s AND l.objsubid = 1 "
+    "AND l.database = a.datid AND a.datname = current_database() AND l.pid <> pg_backend_pid() LIMIT 1")
+_HOLDER_KEYS = ("pid", "application_name", "client_addr", "backend_start", "xact_start",
+                "query_start", "state", "query")
+
+
+def holder_from_row(row) -> dict:
+    """PURE. The pg_stat_activity row of the lock holder as a dict; anything not shaped like one is
+    UNKNOWN, never a made-up holder (a released lock leaves no row: the holder finished between the
+    try and this read)."""
+    if row is None:
+        return {"unknown": "no granted holder seen (released between the try and the read)"}
+    if not isinstance(row, (tuple, list)) or len(row) != len(_HOLDER_KEYS):
+        return {"unknown": "unexpected holder row shape"}
+    got = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in zip(_HOLDER_KEYS, row)}
+    if isinstance(got["query"], str):
+        got["query"] = _redact(got["query"])      # runs.jsonl is a plain file: no DSN or password in it
+    return got
+
+
+def lock_holder(conn) -> dict:
+    """Report-only: the session holding TIER_LOCK_KEY. Never raises; never leaves a transaction open."""
+    try:
+        cur = conn.cursor()
+        cur.execute(_HOLDER_SQL, (TIER_LOCK_KEY >> 32, TIER_LOCK_KEY & 0xFFFFFFFF))
+        got = holder_from_row(cur.fetchone())
+        conn.commit()
+        return got
+    except Exception as e:  # noqa: BLE001 -- naming the holder must never change the skip itself
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"unknown": _redact(f"{type(e).__name__}: {e}")[:160]}   # Argon R1 A1
+
+
 def take_tier_lock(conn, wait_s: float = 0.0, sleep=time.sleep, clock=time.monotonic) -> None:
-    """Take the shared tier lock, polling for up to wait_s seconds. Raises TierLockBusy."""
+    """Take the shared tier lock, polling for up to wait_s seconds. Raises TierLockBusy, with
+    .holder naming the session that holds it (report-only)."""
     end = clock() + wait_s
     while not try_tier_lock(conn):
         left = end - clock()
         if left <= 0:
-            raise TierLockBusy(f"tier lock {TIER_LOCK_KEY} is held by another tier sync, backfill or guard")
+            e = TierLockBusy(f"tier lock {TIER_LOCK_KEY} is held by another tier sync, backfill or guard")
+            e.holder = lock_holder(conn)
+            raise e
         sleep(min(LOCK_POLL_S, left))
 
 
@@ -689,7 +735,7 @@ def parse_args(argv=None):
 
 RUN_LOG = "runs.jsonl"
 _REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "change_rows",
-                "change_rows_error", "held_back_untouched", "rollback_sql", "reason")
+                "change_rows_error", "held_back_untouched", "rollback_sql", "reason", "holder")
 _SECRET_RES = (
     (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
     (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),
@@ -745,6 +791,8 @@ def main(argv=None) -> int:
         incremental = a.since_hours is not None
         rep = {"mode": "skipped" if incremental else "not-run", "since_hours": a.since_hours,
                "reason": str(e)}
+        if getattr(e, "holder", None) is not None:
+            rep["holder"] = e.holder         # report-only: which job held it (r12-178)
         rc = 0 if incremental else EXIT_LOCKED
         _record_run(a, rc, report=rep)       # before print: a dead stdout must not lose the record
         print(json.dumps(rep))

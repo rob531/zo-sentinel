@@ -413,6 +413,20 @@ def _apply_rules(
         else:
             _check(checks, "UNKNOWN", "forbidden_tools", "tool list is truncated or was not recorded", tool_name=tool_name)
 
+    def tool_row(rule: str, tool: str) -> Optional[McpToolListSnapshot]:
+        # A rule maps tool names to what is required of that tool; the rule's own
+        # name is never a tool. A tool with no row is absent or unrecorded.
+        row = next((item for item in latest_rows if item.tool_name == tool), None)
+        if row is None:
+            _check(
+                checks,
+                "FAIL" if complete_names else "UNKNOWN",
+                rule,
+                "tool is absent",
+                tool_name=tool,
+            )
+        return row
+
     param_rules = _mapping_rules(
         rules,
         [
@@ -420,31 +434,25 @@ def _apply_rules(
             "required_parameters",
         ],
     )
-    for field, configured in param_rules.items():
-        required_params = _required_param_names(configured, field)
-        row = next((item for item in latest_rows if item.tool_name == field), None)
-        if row is None:
+    for field, per_tool in param_rules.items():
+        for tool, configured in per_tool.items():
+            required_params = _required_param_names(configured, field)
+            row = tool_row(field, tool)
+            if row is None:
+                continue
+            if not _is_detailed(row) or row.param_names is None:
+                _check(checks, "UNKNOWN", field, "parameters were not recorded", tool_name=tool)
+                continue
+            actual = row.param_names if isinstance(row.param_names, list) else list(row.param_names)
+            missing = [name for name in required_params if name not in actual]
             _check(
                 checks,
-                "FAIL" if complete_names else "UNKNOWN",
+                "FAIL" if missing else "PASS",
                 field,
-                "tool is absent",
-                tool_name=field,
+                "required parameters are missing" if missing else "required parameters are present",
+                tool_name=tool,
+                missing=missing[:_MAX_ITEMS],
             )
-            continue
-        if not _is_detailed(row) or row.param_names is None:
-            _check(checks, "UNKNOWN", field, "parameters were not recorded", tool_name=field)
-            continue
-        actual = row.param_names if isinstance(row.param_names, list) else list(row.param_names)
-        missing = [name for name in required_params if name not in actual]
-        _check(
-            checks,
-            "FAIL" if missing else "PASS",
-            field,
-            "required parameters are missing" if missing else "required parameters are present",
-            tool_name=field,
-            missing=missing[:_MAX_ITEMS],
-        )
 
     description_rules = _mapping_rules(
         rules,
@@ -453,28 +461,22 @@ def _apply_rules(
             "forbidden_description_contains",
         ],
     )
-    for field, configured in description_rules.items():
-        if not isinstance(configured, str):
-            raise ValueError(f"rule {field} must map tools to strings")
-        row = next((item for item in latest_rows if item.tool_name == field), None)
-        if row is None:
-            _check(
-                checks,
-                "FAIL" if complete_names else "UNKNOWN",
-                field,
-                "tool is absent",
-                tool_name=field,
-            )
-            continue
-        if not _is_detailed(row) or row.description is None:
-            _check(checks, "UNKNOWN", field, "description was not recorded", tool_name=field)
-            continue
-        present = configured in row.description
-        if field == "required_description_contains":
-            status = "PASS" if present else "FAIL"
-        else:
-            status = "FAIL" if present else "PASS"
-        _check(checks, status, field, "description rule evaluated", tool_name=field)
+    for field, per_tool in description_rules.items():
+        for tool, configured in per_tool.items():
+            if not isinstance(configured, str):
+                raise ValueError(f"rule {field} must map tools to strings")
+            row = tool_row(field, tool)
+            if row is None:
+                continue
+            if not _is_detailed(row) or row.description is None:
+                _check(checks, "UNKNOWN", field, "description was not recorded", tool_name=tool)
+                continue
+            present = configured in row.description
+            if field == "required_description_contains":
+                status = "PASS" if present else "FAIL"
+            else:
+                status = "FAIL" if present else "PASS"
+            _check(checks, status, field, "description rule evaluated", tool_name=tool)
 
     annotation_rules = _mapping_rules(
         rules,
@@ -483,40 +485,45 @@ def _apply_rules(
             "required_hints",
         ],
     )
-    for field, configured in annotation_rules.items():
-        row = next((item for item in latest_rows if item.tool_name == field), None)
-        if row is None:
+    for field, per_tool in annotation_rules.items():
+        for tool, configured in per_tool.items():
+            row = tool_row(field, tool)
+            if row is None:
+                continue
+            if not _is_detailed(row) or row.annotations is None:
+                _check(checks, "UNKNOWN", field, "annotations were not recorded", tool_name=tool)
+                continue
+            annotations = row.annotations if isinstance(row.annotations, Mapping) else {}
+            if isinstance(configured, Mapping):
+                missing = [key for key in configured if annotations.get(key) != configured[key]]
+            else:
+                missing = [] if annotations else ["*"]
             _check(
                 checks,
-                "FAIL" if complete_names else "UNKNOWN",
+                "FAIL" if missing else "PASS",
                 field,
-                "tool is absent",
-                tool_name=field,
+                "required annotations are missing" if missing else "required annotations are present",
+                tool_name=tool,
+                missing=missing[:_MAX_ITEMS],
             )
-            continue
-        if not _is_detailed(row) or row.annotations is None:
-            _check(checks, "UNKNOWN", field, "annotations were not recorded", tool_name=field)
-            continue
-        annotations = row.annotations if isinstance(row.annotations, Mapping) else {}
-        if isinstance(configured, Mapping):
-            missing = [key for key in configured if annotations.get(key) != configured[key]]
-        else:
-            missing = [] if annotations else ["*"]
-        _check(
-            checks,
-            "FAIL" if missing else "PASS",
-            field,
-            "required annotations are missing" if missing else "required annotations are present",
-            tool_name=field,
-            missing=missing[:_MAX_ITEMS],
-        )
 
     statuses = rules.get("allowed_init_statuses", rules.get("required_init_status"))
     if statuses is not None:
         if isinstance(statuses, int):
             statuses = [statuses]
-        statuses = _as_names(statuses, "allowed_init_statuses")
-        expected = {int(item) for item in statuses}
+        if isinstance(statuses, str) or not isinstance(statuses, Iterable):
+            raise ValueError("allowed_init_statuses must be a list")
+        statuses = list(statuses)
+        # A status is an HTTP code: a whole number, or its text form. Not a bool.
+        if not all(
+            isinstance(item, str) or (isinstance(item, int) and not isinstance(item, bool))
+            for item in statuses
+        ):
+            raise ValueError("allowed_init_statuses must contain status codes")
+        try:
+            expected = {int(item) for item in statuses}
+        except ValueError:
+            raise ValueError("allowed_init_statuses must contain status codes") from None
         actual = latest_handshake.init_status if latest_handshake is not None else None
         if actual is None:
             _check(checks, "UNKNOWN", "allowed_init_statuses", "handshake status was not recorded")

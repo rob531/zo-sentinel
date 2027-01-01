@@ -420,7 +420,7 @@ def protection_controls() -> int:
               and info["trusted"] is want_trusted
               and predicate(got_set, info))
         bad += 0 if ok else 1
-        print(f"[{'ok  ' if ok else 'FAIL'}] {info['source']:<18} trusted={str(info['trusted']):<5} {why}")
+        print(f"[{'ok  ' if ok else 'FAIL'}] {info['source']:<18} {why}")
         if not ok:
             print(f"        got set={got_set}")
             print(f"        got info={info}")

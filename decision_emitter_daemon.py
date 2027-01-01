@@ -215,7 +215,7 @@ def run():
     check_single_instance()
     ensure_mcp_decisions_table()
     thresholds = load_thresholds()
-    log(f"Starting {SERVICE_NAME} with thresholds: trusted>={thresholds['trusted']}, review>={thresholds['review']}, block<{thresholds['review']}")
+    log(f"Starting {SERVICE_NAME} with configured decision thresholds")
 
     heartbeat_thread = threading.Thread(target=heartbeat_loop, daemon=True)
     heartbeat_thread.start()

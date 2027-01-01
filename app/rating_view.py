@@ -15,6 +15,9 @@ from trust_gating_override import is_masquerade, judge_decision, reported, trust
 from . import axis_evidence as AE
 
 log = logging.getLogger(__name__)
+# An advisory about another package kept in the same repository is shown on the page, and is
+# not this listing's own record: it neither keeps a rating showing nor counts as its fault.
+SIBLING = "repo_other_package"
 
 # brand().unknown_word ("Unassayed") means never scored. "Unrated" means scored, but on too little.
 LABEL = "Unrated"
@@ -46,6 +49,7 @@ def confirmed_fault(db, server_id: str) -> bool:
             return db.execute(select(VulnLink.id).join(
                 VulnAdvisory, VulnAdvisory.id == VulnLink.advisory_id).where(
                 VulnLink.server_id.in_(ids), VulnLink.match_confidence >= 1.0,
+                VulnLink.match_basis != SIBLING,
                 VulnAdvisory.severity == "CRITICAL").limit(1)).first() is not None
     except Exception:  # noqa: BLE001
         log.warning("fault lookup failed for %s", server_id, exc_info=True)
@@ -73,7 +77,8 @@ def known_record(db, server_id: str, url=None, name=None, description=None) -> b
         return True
     try:
         with db.begin_nested():
-            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids)).limit(1)).first() is not None:
+            if db.execute(select(VulnLink.id).where(VulnLink.server_id.in_(ids),
+                                                    VulnLink.match_basis != SIBLING).limit(1)).first() is not None:
                 return True
             listings = [(url, name, description)] + [tuple(r) for r in db.execute(
                 select(Reg.url, Reg.name, Reg.description).where(Reg.server_id.in_(ids))).all()]
@@ -294,6 +299,41 @@ def pool_safe_canonical(db, server_id: str) -> str:
         log.info("pool_safe_canonical held-back read failed; answering as the listing", exc_info=True)
         return server_id
     return canon
+
+
+def reading_listing(db, server_id: str, *sources, read_date: Optional[str] = None) -> str:
+    """The listing whose recorded readings answer for `server_id`, the same one for every listing of
+    a server. Readings are stored per listing, so they may sit on any of them.
+
+    `sources` are the per-listing models the route reads, most important first; a tuple means "rows
+    in any of these". For each source in turn: the canonical if it has rows there, else the first
+    other listing (sorted) that does. With `read_date`, a listing read on that date comes before
+    one read only on other dates. No rows anywhere: the canonical.
+
+    A listing pool_safe_canonical keeps apart from its canonical answers as itself, and so does a
+    server with one listing (no reading is queried for it)."""
+    from sqlalchemy import select
+
+    from .identity import identity_ids
+
+    ids = identity_ids(db, server_id)
+    if len(ids) == 1 or pool_safe_canonical(db, server_id) != ids[0]:
+        return server_id
+    ids = ids[:1] + sorted(ids[1:])
+    for day in ((read_date, None) if read_date is not None else (None,)):
+        for source in sources:
+            have = set()
+            for model in (source if isinstance(source, tuple) else (source,)):
+                q = select(model.server_id).where(model.server_id.in_(ids)).distinct()
+                if day is not None:
+                    if not hasattr(model, "read_date"):
+                        continue
+                    q = q.where(model.read_date == day)
+                have.update(db.execute(q).scalars())
+            for sid in ids:
+                if sid in have:
+                    return sid
+    return ids[0]
 
 
 def shown_scores(db, rows) -> list:

@@ -28,6 +28,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app import rating_view
 from app.models import (
     McpHandshakeReading,
     McpRegistryEvent,
@@ -43,6 +44,8 @@ REGISTRY_EVENT_SCOPE = (
     "2026-12-23; it is not a publish history, so no earlier version and no "
     "event sequence can be inferred from it."
 )
+
+_MAX_CANDIDATES = 50
 
 _AUTH_SCHEMES = (
     "bearer",
@@ -257,6 +260,7 @@ def get_shared_dependency(
     # ---- resolve posted servers against the real registry ----------------
     registry_by_token: Dict[str, Any] = {}
     unresolved: List[str] = []
+    ambiguous: Dict[str, List[str]] = {}
     if posted_servers:
         lowered = [token.lower() for token in posted_servers]
         rows = session.execute(
@@ -269,26 +273,52 @@ def get_shared_dependency(
             )
         ).scalars().all()
         by_id = {row.server_id: row for row in rows}
-        by_lower_id = {(row.server_id or "").lower(): row for row in rows}
-        by_lower_name = {(row.name or "").lower(): row for row in rows}
+        by_lower_id: Dict[str, Set[str]] = {}
+        by_lower_name: Dict[str, Set[str]] = {}
+        for row in rows:
+            by_lower_id.setdefault((row.server_id or "").lower(), set()).add(row.server_id)
+            by_lower_name.setdefault((row.name or "").lower(), set()).add(row.server_id)
         for token in posted_servers:
-            row = (
-                by_id.get(token)
-                or by_lower_id.get(token.lower())
-                or by_lower_name.get(token.lower())
-            )
-            if row is None:
-                unresolved.append(token)
+            if token in by_id:
+                candidates = {token}
             else:
-                registry_by_token[token] = row
+                candidates = (
+                    by_lower_id.get(token.lower()) or by_lower_name.get(token.lower()) or set()
+                )
+            if 1 < len(candidates) <= _MAX_CANDIDATES:
+                # Listings of one server resolve to its main listing when that one matched too.
+                mains = {rating_view.pool_safe_canonical(session, sid) for sid in candidates}
+                if len(mains) == 1 and mains <= candidates:
+                    candidates = mains
+            if len(candidates) == 1:
+                registry_by_token[token] = by_id[next(iter(candidates))]
+            else:
+                unresolved.append(token)
+                if candidates:
+                    ambiguous[token] = sorted(candidates)
 
-    if unresolved:
+    for token, candidate_ids in ambiguous.items():
+        add_unknown(
+            "AMBIGUOUS_SERVER",
+            token
+            + " matches "
+            + str(len(candidate_ids))
+            + " listings: post a server_id to say which one is meant.",
+            servers=[token],
+            evidence={
+                "candidate_ids": candidate_ids[:_MAX_CANDIDATES],
+                "candidate_count": len(candidate_ids),
+            },
+        )
+
+    not_found = [token for token in unresolved if token not in ambiguous]
+    if not_found:
         add_unknown(
             "UNKNOWN_SERVER",
             "Posted server(s) not present in mcp_server_registry: "
-            + ", ".join(unresolved)
+            + ", ".join(not_found)
             + " -- their shared ground is UNKNOWN.",
-            servers=unresolved,
+            servers=not_found,
         )
 
     resolved_ids: List[str] = sorted({row.server_id for row in registry_by_token.values()})
@@ -410,6 +440,33 @@ def get_shared_dependency(
                     latest_handshake[server_id] = row
                     break
 
+    # A rating shows here only where the server's public page shows one: neither the listing nor
+    # the listing that answers for it may be withheld.
+    withheld_ids: Set[str] = {
+        server_id
+        for server_id in resolved_ids
+        if any(
+            rating_view.tier_hidden(session, answering)
+            for answering in {server_id, rating_view.pool_safe_canonical(session, server_id)}
+        )
+    }
+
+    # A second listing of a server shows its main listing's rating on its page, so it does here
+    # too: the stored rating of a duplicate is its own, and may differ (or read UNRATED while the
+    # main listing carries a warning). rating_view.pool_safe_canonical is the id the page answers for.
+    answering_id: Dict[str, str] = {
+        server_id: rating_view.pool_safe_canonical(session, server_id) for server_id in resolved_ids
+    }
+    other_ids = sorted({a for s, a in answering_id.items() if a and a != s})
+    answering_rows: Dict[str, Any] = {}
+    if other_ids:
+        answering_rows = {
+            r.server_id: r
+            for r in session.execute(
+                select(McpServerRegistry).where(McpServerRegistry.server_id.in_(other_ids))
+            ).scalars()
+        }
+
     # ---- per server view --------------------------------------------------
     server_views: List[Dict[str, Any]] = []
     for token, row in registry_by_token.items():
@@ -432,17 +489,22 @@ def get_shared_dependency(
         snapshot_present = server_id in snapshots
         handshake = latest_handshake.get(server_id)
         tool_count_known = bool(handshake and handshake.tool_count is not None)
+        withheld = server_id in withheld_ids
+        rated = answering_rows.get(answering_id.get(server_id) or "", row)
         server_views.append(
             {
                 "posted_as": token,
                 "server_id": server_id,
                 "name": row.name,
                 "url": row.url,
-                "risk_tier": row.risk_tier or "unknown",
-                "verdict": row.verdict,
-                "verdict_reasoning": row.verdict_reasoning,
-                "trust_score": _float_or_none(row.trust_score),
-                "confidence": _float_or_none(row.confidence),
+                "tier_withheld": withheld,
+                # The listing whose rating this is, when it is not the posted one.
+                "rating_from": rated.server_id if rated is not row else None,
+                "risk_tier": None if withheld else rated.risk_tier or "unknown",
+                "verdict": None if withheld else rated.verdict,
+                "verdict_reasoning": None if withheld else rated.verdict_reasoning,
+                "trust_score": None if withheld else _float_or_none(rated.trust_score),
+                "confidence": None if withheld else _float_or_none(rated.confidence),
                 "hosts": hosts,
                 "addresses": addresses_for_server,
                 "sign_in_providers": providers_for_server,
@@ -678,14 +740,15 @@ def get_shared_dependency(
             )
 
     # ---- tier blast radius ------------------------------------------------
-    tiers = sorted({view["risk_tier"] for view in server_views})
+    rated_views = [view for view in server_views if not view["tier_withheld"]]
+    tiers = sorted({view["risk_tier"] for view in rated_views})
     if len(tiers) > 1:
         add_finding(
             "MIXED_RISK_TIER",
             "medium",
             "Posted servers span risk tiers (" + ", ".join(tiers) + "): one compromise "
             "reaches both ends of the estate.",
-            servers=[view["server_id"] for view in server_views],
+            servers=[view["server_id"] for view in rated_views],
             evidence={"tiers": tiers},
         )
 

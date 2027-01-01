@@ -381,7 +381,7 @@ def print_summary(checks: list):
     failed = 0
     skipped = 0
     
-    for check in checks:
+    for idx, check in enumerate(checks, 1):
         status = check['result']['status']
         name = check['name']
         details = check['result']['details']
@@ -396,9 +396,9 @@ def print_summary(checks: list):
             skipped += 1
             status_str = 'SKIP'
         else:
-            status_str = status.upper()
+            status_str = 'OTHER'
         
-        log.info(f"[{status_str}] {name}: {details}")
+        log.info("[%s] check %d", status_str, idx)
     
     log.info("-" * 60)
     log.info(f"TOTAL: {len(checks)} checks | PASS: {passed} | FAIL: {failed} | SKIP: {skipped}")

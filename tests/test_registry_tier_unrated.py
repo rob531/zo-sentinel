@@ -220,12 +220,20 @@ def test_guard_reads_unrated_from_the_live_site(monkeypatch):
     assert G.live_tier("https://x", "s") == ("UNRATED", True)
 
 
-def test_a_rated_listing_of_the_same_server_is_preferred():
+def test_an_unrated_main_listing_keeps_its_place():
+    """Rating judge, 2026-12-31: a main listing shown as Unrated is not replaced by another listing
+    of the same server that has a rating (this test asserted the opposite until then). A main with
+    no assessment at all still gives way, and a fresh pick still prefers a rated listing."""
     sys.path.insert(0, os.path.join(_ROOT, "tools", "canonical"))
     import identity_rules as I
     mk = lambda sid, t: I.parse_listing(sid, "github", "https://github.com/a/b", "b", None, t)  # noqa: E731
-    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], "a") == "a"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "CRITICAL")], "a") == "a"
     assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "UNRATED")], "b") == "b"
+    assert I._pick_canonical([mk("a", "unassessed"), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", None), mk("b", "LOW")], "a") == "b"
+    assert I._pick_canonical([mk("a", "UNRATED"), mk("b", "LOW")], None) == "b"
+    assert I._pick_canonical([mk("a", "MEDIUM"), mk("b", "LOW")], "a") == "a"
 
 
 def test_search_and_lists_show_and_filter_unrated(db, monkeypatch):

@@ -22,6 +22,9 @@ generally inference correlation between different datapoints)."*
    `score_change_runs` (per run x axis aggregates incl. UNCHANGED counts).
    Storage discipline for the 1GB Fly PG: stability is stored as aggregates,
    never per-row; events volume ~= weekly flips only (est. 2-8% of refreshes).
+   A rescore that gives no label for an axis keeps the previous label and writes
+   one event with new_label `ABSTAINED_KEPT_PREVIOUS` (new index and p_top NULL).
+   It is not a flip: count it apart, never as changed or unchanged.
 2. **Capture at the only honest chokepoint** - inside `weekly_rescore.py`
    flush(), which holds prev and new rows in the same transaction. Fail-open:
    if the tables are missing or the insert fails, the batch is retried without

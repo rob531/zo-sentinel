@@ -316,7 +316,7 @@ def generate_pr_comment(results: List[Dict[str, Any]], pr_url: str = "") -> str:
     header += "| MCP | Verdict | Trust Score | Risk Tier | Source |\n"
     header += "|-----|----------|-------------|-----------|--------|\n"
 
-    trusted = []
+    low_risk = []
     caution = []
     high_risk = []
     unknown = []
@@ -332,7 +332,7 @@ def generate_pr_comment(results: List[Dict[str, Any]], pr_url: str = "") -> str:
         header += f"| {emoji} `{name}` | {verdict} | {score_str} | {tier} | `{source}` |\n"
         
         if tier == "trusted":
-            trusted.append(r)
+            low_risk.append(r)
         elif tier == "caution":
             caution.append(r)
         elif tier == "high_risk":
@@ -367,9 +367,9 @@ def generate_pr_comment(results: List[Dict[str, Any]], pr_url: str = "") -> str:
             body += f"- **`{r['name']}`** (from `{r['source']}`)\n"
             body += f"  - Requires assessment before merge\n\n"
 
-    if trusted:
+    if low_risk:
         body += "### ✅ Trusted MCPS\n\n"
-        for r in trusted:
+        for r in low_risk:
             body += f"- **`{r['name']}`** — {format_verdict_badge(r['verdict'])}\n"
         body += "\n"
 

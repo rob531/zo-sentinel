@@ -1068,6 +1068,8 @@ def versions_download(server_id: str, request: Request, version: Optional[str] =
     if not _version_lookup.enabled():
         # Off: the same answer an unknown path gives, never cached, and no database read.
         return JSONResponse({"detail": "Not Found"}, status_code=404, headers={"Cache-Control": "no-store"})
+    if (r := _page_limited(request)) is not None:
+        return r
     headers = {"X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=600"}
     if not _SAFE_ID.match(server_id):
         return JSONResponse({"detail": "Server not found"}, status_code=404, headers=headers)

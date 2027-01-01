@@ -135,7 +135,24 @@ def get_model_eye_view(
     """
     selected_date = _validate_read_date(read_date)
     # Readings are stored per listing: every listing of a server answers with the same one's.
-    server_id = reading_listing(session, server_id, McpToolListSnapshot, read_date=selected_date)
+    server_id = reading_listing(
+        session, server_id, McpToolListSnapshot, McpHandshakeReading, read_date=selected_date
+    )
+
+    handshake_stmt = (
+        select(McpHandshakeReading)
+        .where(McpHandshakeReading.server_id == server_id)
+        .order_by(
+            McpHandshakeReading.read_date.desc(),
+            McpHandshakeReading.observed_at.desc(),
+        )
+        .limit(201)
+    )
+    if selected_date is not None:
+        handshake_stmt = handshake_stmt.where(
+            McpHandshakeReading.read_date <= selected_date
+        )
+    handshake_rows = session.execute(handshake_stmt).scalars().all()
 
     snapshot_exists = session.execute(
         select(McpToolListSnapshot.id)
@@ -147,7 +164,7 @@ def get_model_eye_view(
         )
         .limit(1)
     ).first()
-    if snapshot_exists is None:
+    if snapshot_exists is None and not handshake_rows:
         return {
             "server_id": server_id,
             "status": "UNKNOWN",
@@ -172,7 +189,9 @@ def get_model_eye_view(
             "truncated": False,
         }
 
-    aggregate_rows = session.execute(
+    # A server can have a handshake reading and no tool-list rows (for example when tools/list
+    # answered 401). Its handshake still answers; only the tool-list side is empty.
+    aggregate_rows = [] if snapshot_exists is None else session.execute(
         select(
             McpToolListSnapshot.read_date,
             McpToolListSnapshot.source,
@@ -225,7 +244,7 @@ def get_model_eye_view(
     )
     baseline_date = prior_dates[0] if prior_dates else None
 
-    current_rows = session.execute(
+    current_rows = [] if snapshot_exists is None else session.execute(
         select(McpToolListSnapshot)
         .where(McpToolListSnapshot.server_id == server_id)
         .where(McpToolListSnapshot.read_date == current_date)
@@ -263,20 +282,6 @@ def get_model_eye_view(
         )
         baseline_complete = baseline_count <= len(baseline_rows)
 
-    handshake_stmt = (
-        select(McpHandshakeReading)
-        .where(McpHandshakeReading.server_id == server_id)
-        .order_by(
-            McpHandshakeReading.read_date.desc(),
-            McpHandshakeReading.observed_at.desc(),
-        )
-        .limit(201)
-    )
-    if selected_date is not None:
-        handshake_stmt = handshake_stmt.where(
-            McpHandshakeReading.read_date <= selected_date
-        )
-    handshake_rows = session.execute(handshake_stmt).scalars().all()
     handshake_cut = len(handshake_rows) > 200
     handshake_history = [
         _handshake_summary(row) for row in handshake_rows[:200]
@@ -289,6 +294,15 @@ def get_model_eye_view(
 
     findings: list[dict[str, Any]] = []
     changed = False
+
+    if snapshot_exists is None:
+        findings.append(
+            {
+                "kind": "UNKNOWN",
+                "field": "tool_list",
+                "statement": "No anonymous tool-list snapshot was recorded for this server.",
+            }
+        )
 
     if latest_handshake is None:
         findings.append(
@@ -519,6 +533,25 @@ def get_model_eye_view(
         tools.append(entry)
         metadata_cut = metadata_cut or entry_cut
 
+    # UNCHANGED means two readings were compared and matched. One reading has nothing to be
+    # compared with, and a comparison that could not be made is not a match either.
+    compared = baseline_date is not None or previous_handshake is not None
+    if changed and current_count > 0:
+        status = "CHANGED"
+    elif current_count == 0 or comparison_unknown:
+        status = "UNKNOWN"
+    elif not compared:
+        status = "UNKNOWN"
+        findings.append(
+            {
+                "kind": "UNKNOWN",
+                "field": "comparison",
+                "statement": "Only one reading was recorded, so nothing was compared.",
+            }
+        )
+    else:
+        status = "UNCHANGED"
+
     tools_cut = current_count > len(tools)
     findings_cut = len(findings) > 200
     if findings_cut:
@@ -528,13 +561,6 @@ def get_model_eye_view(
         tool_count_label = f"at least {detailed_current_count}"
     else:
         tool_count_label = str(current_count)
-
-    if current_count == 0:
-        status = "UNKNOWN"
-    elif changed:
-        status = "CHANGED"
-    else:
-        status = "UNCHANGED"
 
     if not findings:
         findings.append(

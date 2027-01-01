@@ -12,7 +12,7 @@ from .logic import get_listing_lineage
 router = APIRouter(prefix="/api/lineage", tags=["lineage"])
 
 
-@router.get("/{server_id}")
+@router.get("/{server_id:path}")
 def read_listing_lineage(
     server_id: str,
     db: Session = Depends(get_session),

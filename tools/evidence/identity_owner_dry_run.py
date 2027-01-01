@@ -191,15 +191,20 @@ def measure(db, rules, out: Path, links, harvest=None) -> dict:
                "stored_main_differs_before_any_rule": sum(
                    1 for i, a in before.items() if i in stored and stored[i][1] != a.canonical_server_id),
                "listings_without_a_stored_identity": sum(1 for i in before if i not in stored), "rules": {}}
-    reset, repo_counts = {}, None
+    reset, repo_counts, repo_why = {}, None, None
     if harvest and {"repository-id", "all"} & set(rules):
         newest, read = read_harvest(harvest)
         if newest:
             reset, _left, repo_counts = repository_changes(db, newest)
             repo_counts.update(read)
+            if not repo_counts["compared"]:
+                # nothing was compared (no listing holds a stored repository id): that is not a zero
+                repo_why = {"why": "no listing with a stored repository id was in the harvest rows; nothing compared",
+                            "repository_ids": repo_counts}
+                reset, repo_counts = {}, None
     for rule in rules:
         if rule in ("repository-id", "all") and repo_counts is None:
-            summary["rules"][rule] = {"measured": False, "why": "needs --harvest with rows that carry a repository id"}
+            summary["rules"][rule] = {"measured": False, **(repo_why or {"why": "needs --harvest with rows that carry a repository id"})}
             if rule == "repository-id":
                 continue
         started = reset if rule in ("repository-id", "all") else {}

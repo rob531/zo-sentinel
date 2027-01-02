@@ -335,9 +335,12 @@ def build_gates():
             "dockerfile-copy-list",
             "evaluator.yml",
             [PY, "-u", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-             "tests/test_dockerfile_copy_covers_active_services.py"],
+             "tests/test_dockerfile_copy_covers_active_services.py",
+             # v196: also follow each service's root-module imports transitively
+             "tests/test_dockerfile_copy_covers_transitive_root_imports.py"],
             timeout=300,
-            needs=["tests/test_dockerfile_copy_covers_active_services.py"],
+            needs=["tests/test_dockerfile_copy_covers_active_services.py",
+                   "tests/test_dockerfile_copy_covers_transitive_root_imports.py"],
         ),
         Gate(
             "migration-head",

@@ -175,6 +175,24 @@ def link_basis(advisory_keys: Set[str], package: Optional[str], key: str, source
     return "package_exact"
 
 
+def _name_github_path(name: str) -> Optional[str]:
+    """The github.com/owner/repo part of a registry NAME, or None.
+
+    Leading host (github.com/o/r) -> the name itself. A path prefix before an exact
+    github.com segment (mcp/github.com/o/r, some registries namespace names this way) ->
+    from that segment on. A segment that only contains github.com (alice/github.com-mcp)
+    is a repo name, not a host, so it returns None and the caller reads owner/name."""
+    if host_is(name, "github.com"):
+        return name
+    if "://" in name:
+        return None
+    parts = name.strip().split("/")
+    for i in range(1, len(parts) - 2):
+        if parts[i].lower() == "github.com":
+            return "/".join(parts[i:])
+    return None
+
+
 def server_identities(url: Optional[str], name: Optional[str],
                       meta: Optional[dict] = None) -> Set[str]:
     """Every canonical identity a registry server can be matched on. Derived
@@ -189,8 +207,8 @@ def server_identities(url: Optional[str], name: Optional[str],
         ids.add(page)
     # A bare github.com/owner/name in the NAME field (some registries store it).
     if name and (host_is(name, "github.com") or "/" in name):
-        rk2 = repo_key(name if host_is(name, "github.com")
-                       else f"github.com/{name}")
+        gh = _name_github_path(name)
+        rk2 = repo_key(gh if gh else f"github.com/{name}")
         if rk2:
             ids.add(rk2)
     if isinstance(meta, dict):

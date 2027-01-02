@@ -390,6 +390,9 @@ def test_one_advisory_in_two_ecosystem_exports_is_one_row_with_both_identities(t
     monkeypatch.setenv(V.SWITCH, "0")
     fresh = {a["id"]: a for a in D.as_ingested(D.osv_records(zips))}
     assert set(fresh["GHSA-both"]["identities"]) == set(row.identities)
-    # a second run rewrites nothing but the doubled record, and makes no new link
+    # a second run rewrites nothing, not even the doubled record, and makes no new link
     again = A.apply(db, zips, tmp_path / "out2")
-    assert again["relink"]["links_created"] == 0 and again["ingest"]["unchanged"] == 3
+    assert again["relink"]["links_created"] == 0
+    assert again["ingest"]["written"] == 0 and again["ingest"]["unchanged"] == 4, again["ingest"]
+    assert again["ingest"]["merged_duplicates"] == 1
+    assert set(db.get(VulnAdvisory, "GHSA-both").identities) == set(row.identities)

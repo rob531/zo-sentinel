@@ -188,7 +188,7 @@ def _name_github_path(name: str) -> Optional[str]:
         return None
     parts = name.strip().split("/")
     for i in range(1, len(parts) - 2):
-        if parts[i].lower() == "github.com":
+        if host_is(parts[i], "github.com") and "." in parts[i] and ":" not in parts[i]:
             return "/".join(parts[i:])
     return None
 
@@ -206,6 +206,7 @@ def server_identities(url: Optional[str], name: Optional[str],
     if page:
         ids.add(page)
     # A bare github.com/owner/name in the NAME field (some registries store it).
+    name = name.strip() if isinstance(name, str) else name
     if name and (host_is(name, "github.com") or "/" in name):
         gh = _name_github_path(name)
         rk2 = repo_key(gh if gh else f"github.com/{name}")

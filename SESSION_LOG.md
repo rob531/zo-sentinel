@@ -366,3 +366,7 @@ Routes: none (tools/rescore/apply_risk_tier_backfill.py)
 ## 2027-01-02T02:20:00Z
 Advisory links, from the pre-write check on the tower (nothing was written): under the switch only advisory rows ingested under the own-repository rule make a link, so rows the latest ingest did not rewrite (withdrawn or dropped records left in the table) no longer link; relink and tools/evidence/vuln_link_apply.py take a hold list of listings that get no new link in a run; the dry-run tool's older "switch on versus off" mode is retired because it no longer says what a relink does.
 Routes: none
+
+## 2027-01-02T06:40:00Z
+vuln_osv_ingestor.ingest: the first live run failed after three hours and rolled back (nothing written) because 55 advisories are in both the npm and the PyPI export and the second copy was added again. Now a later copy only adds its identities to the stored row; existing rows are read once up front and writes go in committed batches of 2,000, so a run costs a few hundred statements in place of 260,000 lookups. The dry-run tool merges the two copies the same way.
+Routes: POST /api/vuln/ingest (same answer plus merged_duplicates)

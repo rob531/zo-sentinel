@@ -130,12 +130,29 @@ def ingest(db: Session, fetch_batch: Callable[[], List[dict]]) -> dict:
 
     Rows are read once up front and written in batches of BATCH, each committed, so a long run
     costs a few hundred statements and a failure loses one batch, not the run. One advisory can
-    appear in two ecosystem exports (it covers an npm and a PyPI package): the first copy is
-    stored and a later copy only adds its identities to that row."""
+    appear in two ecosystem exports (it covers an npm and a PyPI package): the copies are merged
+    first (first copy's fields, union of identities), then hashed and written once."""
     stats = {"fetched": 0, "written": 0, "skipped_unidentifiable": 0,
              "unchanged": 0, "merged_duplicates": 0}
     existing = dict(db.execute(select(VulnAdvisory.id, VulnAdvisory.content_hash)).all())
-    seen: Dict[str, set] = {}
+    # Group copies by id BEFORE hashing: the first copy's fields, the union of every copy's
+    # identities. The hash is then taken once over the merged record, so a rerun over the same
+    # exports compares equal and writes nothing. It never commits a one-copy (shrunk) identity
+    # set and then the union in a second commit.
+    merged: Dict[str, dict] = {}
+    for record in fetch_batch():
+        stats["fetched"] += 1
+        adv = normalize(record)
+        if adv is None:
+            stats["skipped_unidentifiable"] += 1
+            continue
+        first = merged.get(adv["id"])
+        if first is None:
+            merged[adv["id"]] = adv
+            continue
+        stats["merged_duplicates"] += 1
+        first["_identities"] = sorted(set(first["_identities"]) | set(adv["_identities"]))
+
     inserts: List[dict] = []
     updates: List[dict] = []
 
@@ -150,29 +167,9 @@ def ingest(db: Session, fetch_batch: Callable[[], List[dict]]) -> dict:
         inserts.clear()
         updates.clear()
 
-    for record in fetch_batch():
-        stats["fetched"] += 1
-        adv = normalize(record)
-        if adv is None:
-            stats["skipped_unidentifiable"] += 1
-            continue
-        if adv["id"] in seen:
-            merged = seen[adv["id"]] | set(adv["_identities"])
-            if merged != seen[adv["id"]]:
-                flush()
-                row = db.get(VulnAdvisory, adv["id"])
-                if row is not None:
-                    row.identities = sorted(merged)
-                    row.content_hash = _hash({**{k: getattr(row, k) for k in (
-                        "severity", "package", "ecosystem", "affected_ranges", "summary")},
-                        "_identities": sorted(merged)})
-                    db.commit()
-                seen[adv["id"]] = merged
-            stats["merged_duplicates"] += 1
-            continue
-        seen[adv["id"]] = set(adv["_identities"])
+    for adv in merged.values():
         h = _hash(adv)
-        if existing.get(adv["id"]) == h and adv["id"] in existing:
+        if adv["id"] in existing and existing[adv["id"]] == h:
             stats["unchanged"] += 1
             continue
         (updates if adv["id"] in existing else inserts).append(_row(adv, h))

@@ -370,3 +370,6 @@ Routes: none
 ## 2027-01-02T06:40:00Z
 vuln_osv_ingestor.ingest: the first live run failed after three hours and rolled back (nothing written) because 55 advisories are in both the npm and the PyPI export and the second copy was added again. Now a later copy only adds its identities to the stored row; existing rows are read once up front and writes go in committed batches of 2,000, so a run costs a few hundred statements in place of 260,000 lookups. The dry-run tool merges the two copies the same way.
 Routes: POST /api/vuln/ingest (same answer plus merged_duplicates)
+
+## 2027-01-02T07:21:49.340197Z
+tools/evidence/vuln_link_gate.py: the rating judge's limits for a scheduled advisory-link write (hold a listing that would leave Critical, has a judge decision or has no known effect; pause above 25 shown changes a UTC day; --hold-shown-changes for the scheduled run). Decides from files, writes no link.

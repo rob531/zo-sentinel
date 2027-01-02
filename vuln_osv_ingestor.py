@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -109,38 +110,76 @@ def _hash(adv: dict) -> str:
         sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+_COLUMNS = ("feed", "summary", "severity", "ecosystem", "package", "affected_ranges", "aliases", "source_url")
+BATCH = 2000
+
+
+def _row(adv: dict, h: str) -> dict:
+    row = {"id": adv["id"], **{f: adv[f] for f in _COLUMNS}, "identities": adv["_identities"],
+           "content_hash": h, "fetched_at": _now()}
+    if adv.get("published_at"):
+        try:
+            row["published_at"] = datetime.fromisoformat(str(adv["published_at"]).replace("Z", "+00:00"))
+        except Exception:
+            pass
+    return row
+
+
 def ingest(db: Session, fetch_batch: Callable[[], List[dict]]) -> dict:
-    """Pull one batch of OSV records, normalize, upsert. Idempotent."""
+    """Pull one batch of OSV records, normalize, upsert. Idempotent.
+
+    Rows are read once up front and written in batches of BATCH, each committed, so a long run
+    costs a few hundred statements and a failure loses one batch, not the run. One advisory can
+    appear in two ecosystem exports (it covers an npm and a PyPI package): the first copy is
+    stored and a later copy only adds its identities to that row."""
     stats = {"fetched": 0, "written": 0, "skipped_unidentifiable": 0,
-             "unchanged": 0}
+             "unchanged": 0, "merged_duplicates": 0}
+    existing = dict(db.execute(select(VulnAdvisory.id, VulnAdvisory.content_hash)).all())
+    seen: Dict[str, set] = {}
+    inserts: List[dict] = []
+    updates: List[dict] = []
+
+    def flush() -> None:
+        # Rows differ in whether they carry published_at; a bulk statement wants one shape.
+        for rows, stmt in ((inserts, insert(VulnAdvisory)), (updates, update(VulnAdvisory))):
+            for dated in (True, False):
+                part = [r for r in rows if ("published_at" in r) is dated]
+                if part:
+                    db.execute(stmt, part)
+        db.commit()
+        inserts.clear()
+        updates.clear()
+
     for record in fetch_batch():
         stats["fetched"] += 1
         adv = normalize(record)
         if adv is None:
             stats["skipped_unidentifiable"] += 1
             continue
+        if adv["id"] in seen:
+            merged = seen[adv["id"]] | set(adv["_identities"])
+            if merged != seen[adv["id"]]:
+                flush()
+                row = db.get(VulnAdvisory, adv["id"])
+                if row is not None:
+                    row.identities = sorted(merged)
+                    row.content_hash = _hash({**{k: getattr(row, k) for k in (
+                        "severity", "package", "ecosystem", "affected_ranges", "summary")},
+                        "_identities": sorted(merged)})
+                    db.commit()
+                seen[adv["id"]] = merged
+            stats["merged_duplicates"] += 1
+            continue
+        seen[adv["id"]] = set(adv["_identities"])
         h = _hash(adv)
-        row = db.get(VulnAdvisory, adv["id"])
-        if row is not None and row.content_hash == h:
+        if existing.get(adv["id"]) == h and adv["id"] in existing:
             stats["unchanged"] += 1
             continue
-        if row is None:
-            row = VulnAdvisory(id=adv["id"])
-            db.add(row)
-        for f in ("feed", "summary", "severity", "ecosystem", "package",
-                  "affected_ranges", "aliases", "source_url"):
-            setattr(row, f, adv[f])
-        row.identities = adv["_identities"]
-        if adv.get("published_at"):
-            try:
-                row.published_at = datetime.fromisoformat(
-                    str(adv["published_at"]).replace("Z", "+00:00"))
-            except Exception:
-                pass
-        row.content_hash = h
-        row.fetched_at = _now()
+        (updates if adv["id"] in existing else inserts).append(_row(adv, h))
         stats["written"] += 1
-    db.commit()
+        if len(inserts) + len(updates) >= BATCH:
+            flush()
+    flush()
     return stats
 
 

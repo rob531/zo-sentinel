@@ -69,13 +69,17 @@ def as_ingested(records) -> list:
     before = os.environ.get(V.SWITCH)
     os.environ[V.SWITCH] = "1"
     try:
-        out = []
+        out: dict = {}
         for rec in records:
             adv = normalize(rec) if isinstance(rec, dict) else None
-            if adv:
-                out.append({"id": adv["id"], "severity": adv["severity"], "ecosystem": adv["ecosystem"],
-                            "package": adv["package"], "identities": adv["_identities"]})
-        return out
+            if not adv:
+                continue
+            if adv["id"] in out:      # the same advisory in a second ecosystem's export: its identities are added
+                out[adv["id"]]["identities"] = sorted(set(out[adv["id"]]["identities"]) | set(adv["_identities"]))
+                continue
+            out[adv["id"]] = {"id": adv["id"], "severity": adv["severity"], "ecosystem": adv["ecosystem"],
+                              "package": adv["package"], "identities": adv["_identities"]}
+        return list(out.values())
     finally:
         os.environ.pop(V.SWITCH, None) if before is None else os.environ.__setitem__(V.SWITCH, before)
 

@@ -343,3 +343,53 @@ def test_apply_holds_named_listings_and_skips_rows_the_ingest_did_not_rewrite(tm
     links = {(l.advisory_id, l.server_id) for l in db.execute(select(VulnLink)).scalars()}
     assert links == {("GHSA-gjv4", "kube")}
     assert man["relink"]["links_held"] == 1 and man["held_servers"] == ["page"]
+
+
+def test_one_advisory_in_two_ecosystem_exports_is_one_row_with_both_identities(tmp_path, monkeypatch):
+    # The live run of 2027-01-02 failed on this: 55 ids are in both the npm and the PyPI export.
+    import json, sys, zipfile, importlib
+    from pathlib import Path
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+    from app.models import McpServerRegistry, VulnAdvisory, VulnLink
+    import vuln_identity as V
+    import vuln_osv_ingestor as ING
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    monkeypatch.setattr(ING, "BATCH", 2)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "evidence"))
+    A = importlib.import_module("vuln_link_apply")
+    D = importlib.import_module("vuln_link_dry_run")
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    db.add_all([McpServerRegistry(server_id="n", name="both-pkg", url="https://www.npmjs.com/package/both-pkg"),
+                McpServerRegistry(server_id="p", name="both_pkg", url="https://pypi.org/project/both-pkg"),
+                VulnAdvisory(id="GHSA-old", feed="osv", severity="LOW", source_url="https://osv.dev/old",
+                             identities=["pkg:npm/zzz"], content_hash="x")])
+    db.commit()
+
+    def rec(eco, i="GHSA-both", name="both-pkg"):
+        return {"id": i, "published": "2026-01-01T00:00:00Z", "affected": [{"package": {"ecosystem": eco, "name": name}}],
+                "references": [{"type": "PACKAGE", "url": "https://github.com/o/both"}]}
+    zips = []
+    for eco, extra in (("npm", [rec("npm", "GHSA-a", "a"), rec("npm", "GHSA-b", "b"), {"id": "GHSA-nodate", "affected": [{"package": {"ecosystem": "npm", "name": "c"}}]}]), ("PyPI", [])):
+        z = tmp_path / (eco + ".zip")
+        with zipfile.ZipFile(z, "w") as zf:
+            for k, r in enumerate([rec(eco)] + extra):
+                zf.writestr(f"{k}.json", json.dumps(r))
+        zips.append(z)
+    man = A.apply(db, zips, tmp_path / "out")
+    assert man["ingest"]["merged_duplicates"] == 1 and man["ingest"]["written"] == 4
+    row = db.get(VulnAdvisory, "GHSA-both")
+    assert {"pkg:npm/both-pkg", "pkg:pypi/both-pkg", "repo:github.com/o/both", V.OWN_REPO_RULE} == set(row.identities)
+    assert db.get(VulnAdvisory, "GHSA-nodate") is not None and db.get(VulnAdvisory, "GHSA-old").identities == ["pkg:npm/zzz"]
+    links = {(l.advisory_id, l.server_id) for l in db.execute(select(VulnLink)).scalars()}
+    assert links == {("GHSA-both", "n"), ("GHSA-both", "p")}
+    # the dry run reads the two exports the same way
+    monkeypatch.setenv(V.SWITCH, "0")
+    fresh = {a["id"]: a for a in D.as_ingested(D.osv_records(zips))}
+    assert set(fresh["GHSA-both"]["identities"]) == set(row.identities)
+    # a second run rewrites nothing but the doubled record, and makes no new link
+    again = A.apply(db, zips, tmp_path / "out2")
+    assert again["relink"]["links_created"] == 0 and again["ingest"]["unchanged"] == 3

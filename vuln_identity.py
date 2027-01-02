@@ -21,7 +21,7 @@ Both are still exact matches: no name is guessed, only spelled the registry's wa
 Under the same switch an advisory is attached to a repository only when that repository is the
 advisory's OWN (own_repositories), never because the advisory merely mentions it (a fix commit in
 another project, a researcher's write-up, an issue elsewhere). Records ingested under that rule
-carry OWN_REPO_RULE among their identities; the linker trusts repository keys only on those.
+carry OWN_REPO_RULE among their identities; under the switch the linker links only those.
 
 Two more limits under the switch, both about WHICH LISTING an advisory lands on (link_basis):
   * a listing that is a folder inside a repository is not that repository, so it takes no
@@ -266,11 +266,12 @@ def advisory_identities(ecosystem: Optional[str], package: Optional[str],
 
 def linkable(identities) -> Set[str]:
     """The stored identities of one advisory that may make a link under today's rules. With the
-    switch set, repository keys count only on records ingested under OWN_REPO_RULE; older records
-    keep their package keys and wait for the next ingest."""
+    switch set, only records ingested under OWN_REPO_RULE link at all: a row the latest ingest
+    did not rewrite is one its publisher withdrew or the feed dropped, or one not refreshed yet,
+    and it makes no new link."""
     keys = {canonical(k) for k in identities or [] if isinstance(k, str)}
     if wide() and OWN_REPO_RULE not in keys:
-        keys = {k for k in keys if not k.startswith("repo:")}
+        return set()
     keys.discard(OWN_REPO_RULE)
     return keys
 

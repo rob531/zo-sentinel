@@ -406,17 +406,55 @@ def _naive_utc(d):
     return d.astimezone(_dt.timezone.utc).replace(tzinfo=None) if d.tzinfo else d
 
 
+def _is_lock_skip(row, now=None) -> bool:
+    """PURE. A runs.jsonl row the hourly sync wrote when it found the tier lock busy and did NOT run
+    (report.mode == 'skipped', rc exactly int 0, a parseable tz-designated `at`, no error, nothing
+    written). It offered no row to the cure, so it is not a cure run. Anything short of that is
+    kept as the last run, so page_decision judges it (Argon R1 QA-20270101T134050Z-21116 C2/C3)."""
+    if not isinstance(row, dict):
+        return False
+    rep, rc, at = row.get("report"), row.get("rc"), _parse_utc(row.get("at"))
+    now = _naive_utc(now or _dt.datetime.now(_dt.timezone.utc))
+    return (isinstance(rep, dict) and rep.get("mode") == "skipped"
+            and isinstance(rc, int) and not isinstance(rc, bool) and rc == 0
+            and at is not None and at <= now + _dt.timedelta(minutes=5)      # not in the future
+            and not row.get("error") and not rep.get("error")
+            and not rep.get("written") and not rep.get("changed"))
+
+
+def last_cure_run(lines, now=None):
+    """PURE (self-tested). The newest row of the hourly sync's runs.jsonl lines that is a real cure
+    run, passing over lock-skip rows (r12-173: on 2027-01-01 the 11:17Z and 12:17Z cures were
+    skipped while ZoTierSyncFollowMain held tier lock 7270019, and the 11:50Z guard read the 11:17Z
+    skip row as 'hourly cure alive (rc=0)' and as the post_last_sync cutoff, so 746 drifted rows read
+    LAG/0 with the last real cure 93 min old). Any other row, a failed run included, is returned as
+    is so page_decision still pages on it. None (UNKNOWN, which pages) when no real run is in view.
+    An unparsable newest line is UNKNOWN too: it is never passed over to an older, healthier row."""
+    for ln in reversed([ln for ln in lines if ln.strip()]):
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            return None
+        if _is_lock_skip(row, now):
+            continue
+        return row
+    return None
+
+
 def read_last_sync_run(path, tail_bytes=16384):
-    """Last JSON row of the hourly sync's runs.jsonl (#17356), or None if absent/unreadable.
-    Reads only the file's tail (the log is append-only). None is UNKNOWN, and page_decision
-    treats UNKNOWN as 'page' (never as a healthy cure)."""
+    """Last real cure run of the hourly sync's runs.jsonl (#17356; lock-skip rows passed over,
+    see last_cure_run), or None if absent/unreadable/no real run in the tail. Reads only the file's
+    tail (the log is append-only). None is UNKNOWN, and page_decision treats UNKNOWN as 'page'
+    (never as a healthy cure)."""
     try:
         with open(path, "rb") as fh:
             fh.seek(0, 2)
             size = fh.tell()
             fh.seek(max(0, size - tail_bytes))
-            lines = [ln for ln in fh.read().decode("utf-8", "replace").splitlines() if ln.strip()]
-        return json.loads(lines[-1]) if lines else None
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+        if size > tail_bytes and lines:
+            lines = lines[1:]                  # the first line of a mid-file tail is a fragment
+        return last_cure_run(lines)
     except (OSError, ValueError, IndexError):
         return None
 
@@ -606,6 +644,59 @@ def _self_test_page() -> None:
     assert pages(run={"at": "2026-12-23T12:17:02Z", "rc": 0}) is True        # in the future
     assert pages(run={"at": "2026-12-23T11:17:11", "rc": 0}) is True         # offset-less
     assert pages(run={"at": "garbage", "rc": 0}) is True
+    _self_test_skip_rows()
+
+
+def _self_test_skip_rows() -> None:
+    """TWO-POLE for last_cure_run (r12-173), on the 2027-01-01 runs.jsonl tail: the newest row is a
+    lock-skip, so the OLD read (newest row) says 'cure alive' and stays silent; the real last cure
+    is 93 min old at the 11:50Z guard and must PAGE."""
+    skip = ('{"at": "%s", "since_hours": 3.0, "rc": 0, "report": {"mode": "skipped", "since_hours": 3.0,'
+            ' "reason": "tier lock 7270019 is held by another tier sync, backfill or guard"}}')
+    apply_ = ('{"at": "%s", "since_hours": 3.0, "rc": 0, "report": {"mode": "apply", "since_hours": 3.0,'
+              ' "rows_seen": 1005, "changed": 0, "held_back_untouched": 0}}')
+    tail = [apply_ % "2027-01-01T10:17:03Z", skip % "2027-01-01T11:17:02Z", ""]
+    now = _dt.datetime(2027, 1, 1, 11, 50, 1)
+    s = {"full": {"drift_rows": 746,
+                  "age_split": {"transient": 746, "stranded": 0, "post_last_sync": 746}},
+         "live_sample": {"checked": 220, "mismatch": 0, "planner_vs_live_mismatch": 0}}
+    old_read = json.loads([ln for ln in tail if ln.strip()][-1])               # pre-r12-173 reader
+    assert page_decision(s, "stranded", old_read, now)[0] is False              # RED pole: false calm
+    got = last_cure_run(tail)
+    assert got["at"] == "2027-01-01T10:17:03Z", got                             # skip passed over
+    assert page_decision(s, "stranded", got, now)[0] is True                    # GREEN pole: pages
+    assert last_cure_run([skip % "2027-01-01T11:17:02Z"] * 3) is None           # only skips: UNKNOWN
+    assert last_cure_run([]) is None
+    assert last_cure_run([apply_ % "2027-01-01T10:17:03Z", "{not json"]) is None  # never reach past junk
+    failed = '{"at": "2027-01-01T11:17:02Z", "rc": 1, "report": {"mode": "skipped"}}'
+    assert last_cure_run([apply_ % "2027-01-01T10:17:03Z", failed])["rc"] == 1   # rc!=0 is kept (pages)
+    boolrc = '{"at": "2027-01-01T11:17:02Z", "rc": false, "report": {"mode": "skipped"}}'
+    assert last_cure_run([apply_ % "2027-01-01T10:17:03Z", boolrc])["rc"] is False  # bool rc kept
+    fresh = [skip % "2027-01-01T10:17:03Z", apply_ % "2027-01-01T11:17:02Z"]
+    assert last_cure_run(fresh)["at"] == "2027-01-01T11:17:02Z"                 # apply newest: unchanged
+    assert page_decision(s, "stranded", last_cure_run(fresh), now)[0] is False  # proven case still silent
+    fresh_apply = apply_ % "2027-01-01T11:17:03Z"                                # C2/C3: not a clean skip
+    for bad, pages_too in [('{"at": "2027-01-01T11:30:00Z", "rc": 0.0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "garbage", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2027-01-01T11:30:00", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2099-01-01T00:00:00Z", "rc": 0, "report": {"mode": "skipped"}}', True),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "error": "x", "report": {"mode": "skipped"}}', None),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "report": {"mode": "skipped", "written": 5}}', None),
+                           ('{"at": "2027-01-01T11:30:00Z", "rc": 0, "report": {"mode": "skipped", "changed": 5}}', None)]:
+        kept = last_cure_run([fresh_apply, bad], now)
+        assert kept == json.loads(bad), bad                                     # kept, judged as last run
+        if pages_too:                                                           # (the last three are as
+            assert page_decision(s, "stranded", kept, now)[0] is True, bad      #  page_decision always read)
+    import tempfile, os                                                         # the file-tail path
+    fd, p = tempfile.mkstemp(suffix=".jsonl")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join([apply_ % "2026-12-31T00:17:03Z"] * 200 + tail) + "\n")
+        assert os.path.getsize(p) > 16384
+        assert read_last_sync_run(p)["at"] == "2027-01-01T10:17:03Z"           # skip passed over in file
+        assert read_last_sync_run(p, tail_bytes=len(skip % "x") + 40) is None   # tail = fragment + skip only
+    finally:
+        os.remove(p)
 
 
 def _self_test() -> int:

@@ -49,3 +49,6 @@ npm:n8n=GHSA-38c7-23hj-2wgq
 npm:@antv/mcp-server-antv=MAL-2026-4068
 pypi:mcp-pinot-server=GHSA-73cv-556c-w3g6
 pypi:arize-phoenix=GHSA-gfv3-m769-5xm3
+# 2027-01-02, from the fake-skills watch. The record names three releases exactly (1.82.7, 1.82.8
+# and 1.107.0), all removed from PyPI; the current release is not named.
+pypi:litellm=MAL-2026-2144

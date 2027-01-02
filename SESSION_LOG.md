@@ -373,3 +373,6 @@ Routes: POST /api/vuln/ingest (same answer plus merged_duplicates)
 
 ## 2027-01-02T07:21:49.340197Z
 tools/evidence/vuln_link_gate.py: the rating judge's limits for a scheduled advisory-link write (hold a listing that would leave Critical, has a judge decision or has no known effect; pause above 25 shown changes a UTC day; --hold-shown-changes for the scheduled run). Decides from files, writes no link.
+
+## 2027-01-02T12:50:16Z
+Versions table: pypi:litellm added (MAL-2026-2144 names 1.82.7, 1.82.8 and 1.107.0, all removed; current release not named, no floor). Data rebuilt, 37 packages.

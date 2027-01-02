@@ -1,8 +1,8 @@
 {
- "checked": "2026-12-31",
+ "checked": "2027-01-02",
  "packages": {
   "npm:@agent-infra/mcp-server-commands": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.2.30",
    "registry_removed": false,
    "versions": [
@@ -1018,7 +1018,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@agent-infra/mcp-server-filesystem": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.2.30",
    "registry_removed": false,
    "versions": [
@@ -2034,7 +2034,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@antv/mcp-server-antv": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.1.8",
    "registry_removed": false,
    "versions": [
@@ -2158,7 +2158,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@antv/mcp-server-chart": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.9.10",
    "registry_removed": false,
    "versions": [
@@ -2418,7 +2418,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@bestcoolman/dev-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": null,
    "registry_removed": true,
    "versions": [
@@ -2524,7 +2524,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@browserbasehq/mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "3.0.0",
    "registry_removed": false,
    "versions": [
@@ -2618,7 +2618,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@lemili9804/mcp-weather-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.0.8",
    "registry_removed": false,
    "versions": [
@@ -2702,7 +2702,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@mastra/mcp-docs-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.4.3",
    "registry_removed": false,
    "versions": [
@@ -3384,7 +3384,7 @@
    "vulnerable_not_listed": 644
   },
   "npm:@mcp-use/cli": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "5.7.1",
    "registry_removed": false,
    "versions": [
@@ -3660,7 +3660,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@mcp-use/inspector": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "20.6.0",
    "registry_removed": false,
    "versions": [
@@ -3936,7 +3936,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@modelcontextprotocol/hono": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "2.0.2",
    "registry_removed": false,
    "versions": [
@@ -4046,7 +4046,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@modelcontextprotocol/node": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "2.1.3",
    "registry_removed": false,
    "versions": [
@@ -4172,7 +4172,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@modelcontextprotocol/sdk": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.32.3",
    "registry_removed": false,
    "versions": [
@@ -6811,7 +6811,7 @@
    "vulnerable_not_listed": 25
   },
   "npm:@modelcontextprotocol/server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "2.6.0",
    "registry_removed": false,
    "versions": [
@@ -7008,7 +7008,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@postman/postman-mcp-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "2.15.0",
    "registry_removed": false,
    "versions": [
@@ -7298,7 +7298,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@redhat-cloud-services/hcc-feo-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.3.0",
    "registry_removed": false,
    "versions": [
@@ -7436,7 +7436,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@redhat-cloud-services/hcc-kessel-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.3.0",
    "registry_removed": false,
    "versions": [
@@ -7542,7 +7542,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@redhat-cloud-services/hcc-pf-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.6.0",
    "registry_removed": false,
    "versions": [
@@ -7792,7 +7792,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@squawk/mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.16.2",
    "registry_removed": false,
    "versions": [
@@ -8078,7 +8078,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:@zapier/mcp-integration": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "3.0.0",
    "registry_removed": false,
    "versions": [
@@ -8288,7 +8288,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:autotel-mcp-instrumentation": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "63.2.0",
    "registry_removed": false,
    "versions": [
@@ -8620,7 +8620,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:cmux-agent-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.1.2",
    "registry_removed": false,
    "versions": [
@@ -8736,7 +8736,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:create-ai-agent-setup": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.6.1",
    "registry_removed": false,
    "versions": [
@@ -8938,7 +8938,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:create-mcp-use-app": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "2.2.0",
    "registry_removed": false,
    "versions": [
@@ -9214,7 +9214,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:ids-enterprise-mcp-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.0.8",
    "registry_removed": false,
    "versions": [
@@ -9292,7 +9292,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:mcp-http-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.2.5",
    "registry_removed": false,
    "versions": [
@@ -9538,7 +9538,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:mcp-knowledge-base": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.0.1",
    "registry_removed": false,
    "versions": [
@@ -9574,7 +9574,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:mcp-knowledge-graph": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "1.3.2",
    "registry_removed": false,
    "versions": [
@@ -9676,7 +9676,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:mem0-mcp-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": null,
    "registry_removed": true,
    "versions": [
@@ -9796,10 +9796,18 @@
    "vulnerable_not_listed": 0
   },
   "npm:n8n": {
-   "checked": "2026-12-31",
-   "current": "2.50.23",
+   "checked": "2027-01-02",
+   "current": "2.50.24",
    "registry_removed": false,
    "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2027-01-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "2.50.24"
+    },
     {
      "advisories": [],
      "installable": true,
@@ -10031,14 +10039,6 @@
      "reason": null,
      "standing": "no_report",
      "version": "2.49.5"
-    },
-    {
-     "advisories": [],
-     "installable": true,
-     "published": "2026-11-23",
-     "reason": null,
-     "standing": "no_report",
-     "version": "2.49.4"
     },
     {
      "advisories": [
@@ -12859,7 +12859,7 @@
    "vulnerable_not_listed": 1151
   },
   "npm:postmark-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": null,
    "registry_removed": false,
    "versions": [
@@ -13013,7 +13013,7 @@
    "vulnerable_not_listed": 0
   },
   "npm:proxy-seller-mcp": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": null,
    "registry_removed": true,
    "versions": [
@@ -13273,7 +13273,7 @@
    "vulnerable_not_listed": 0
   },
   "pypi:arize-phoenix": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "23.5.0",
    "registry_removed": false,
    "versions": [
@@ -13940,11 +13940,1220 @@
    ],
    "vulnerable_not_listed": 29
   },
-  "pypi:mcp-memory-service": {
-   "checked": "2026-12-31",
-   "current": "14.2.0",
+  "pypi:litellm": {
+   "checked": "2027-01-02",
+   "current": "1.116.0",
    "registry_removed": false,
    "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-30",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.117.0rc1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-29",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.116.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-23",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.116.0rc1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.116.0.dev1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-22",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.0rc2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.0rc1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.0.dev2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.115.0.dev1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-25",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-19",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-16",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0rc3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0rc2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-10",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0rc1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0.dev2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-04",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.114.0.dev1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.7"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-17",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.6"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-15",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.5"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-13",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.4"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-12",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.3"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-11",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-09",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-08",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-05",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.0rc2"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-02",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.113.0rc1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2026-12-18",
+     "reason": null,
+     "standing": "no_report",
+     "version": "1.112.9"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-2144",
+       "kind": "malicious",
+       "published": "2026-03-24"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.107.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.104.0rc1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-27",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.103.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.102.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-20",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.102.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-24",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.101.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.101.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-14",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.101.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      }
+     ],
+     "installable": true,
+     "published": "2026-10-07",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.5"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-29",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-25",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-10",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-06",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.0rc1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.0.dev2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.100.0.dev1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-25",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.4"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.3"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-23",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-01",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.0rc2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.0rc1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.0.dev2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.99.0.dev1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-09-25",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.98.1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-08-22",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.98.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.98.0rc1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.98.0.dev2"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.98.0.dev1"
+    },
+    {
+     "advisories": [
+      {
+       "id": "GHSA-237m-2qxv-ww7c",
+       "kind": "vulnerability",
+       "published": "2026-09-25"
+      },
+      {
+       "id": "GHSA-7hp6-4w63-5g45",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      }
+     ],
+     "installable": true,
+     "published": "2026-08-16",
+     "reason": null,
+     "standing": "reported_vulnerable",
+     "version": "1.97.0"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-2144",
+       "kind": "malicious",
+       "published": "2026-03-24"
+      },
+      {
+       "id": "PYSEC-2026-2",
+       "kind": "malicious",
+       "published": "2026-03-24"
+      },
+      {
+       "id": "GHSA-3cv6-jpf6-8222",
+       "kind": "vulnerability",
+       "published": "2026-09-30"
+      },
+      {
+       "id": "GHSA-4g5m-c9r5-49xf",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-4jcj-7x88-m979",
+       "kind": "vulnerability",
+       "published": "2026-06-21"
+      },
+      {
+       "id": "GHSA-4xpc-pv4p-pm3w",
+       "kind": "vulnerability",
+       "published": "2026-06-16"
+      },
+      {
+       "id": "GHSA-53mr-6c8q-9789",
+       "kind": "vulnerability",
+       "published": "2026-04-03"
+      },
+      {
+       "id": "GHSA-5jmr-gcrj-2c9q",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-5mg7-485q-xm76",
+       "kind": "vulnerability",
+       "published": "2026-03-25"
+      },
+      {
+       "id": "GHSA-69x8-hrgq-fjj8",
+       "kind": "vulnerability",
+       "published": "2026-04-08"
+      },
+      {
+       "id": "GHSA-6wvf-77m9-58rm",
+       "kind": "vulnerability",
+       "published": "2026-08-27"
+      },
+      {
+       "id": "GHSA-7488-6r32-c95q",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-g5ff-637f-6q2m",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      },
+      {
+       "id": "GHSA-hhww-mrg2-969h",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      },
+      {
+       "id": "GHSA-hx8v-g79f-8w5f",
+       "kind": "vulnerability",
+       "published": "2026-09-17"
+      },
+      {
+       "id": "GHSA-jjhc-v7c2-5hh6",
+       "kind": "vulnerability",
+       "published": "2026-04-03"
+      },
+      {
+       "id": "GHSA-qrc4-49gv-mv9m",
+       "kind": "vulnerability",
+       "published": "2026-05-21"
+      },
+      {
+       "id": "GHSA-r75f-5x8p-qvmc",
+       "kind": "vulnerability",
+       "published": "2026-04-24"
+      },
+      {
+       "id": "GHSA-v4p8-mg3p-g94g",
+       "kind": "vulnerability",
+       "published": "2026-04-25"
+      },
+      {
+       "id": "GHSA-wpfp-gwwc-vwq6",
+       "kind": "vulnerability",
+       "published": "2026-05-21"
+      },
+      {
+       "id": "GHSA-wxxx-gvqv-xp7p",
+       "kind": "vulnerability",
+       "published": "2026-05-11"
+      },
+      {
+       "id": "GHSA-xqmj-j6mv-4862",
+       "kind": "vulnerability",
+       "published": "2026-04-24"
+      },
+      {
+       "id": "PYSEC-2026-2597",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2598",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2599",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2600",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2601",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2602",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-3476",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3477",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3479",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3861",
+       "kind": "vulnerability",
+       "published": "2026-09-10"
+      },
+      {
+       "id": "PYSEC-2026-388",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-390",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-391",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-4066",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      },
+      {
+       "id": "PYSEC-2026-4067",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      },
+      {
+       "id": "PYSEC-2026-4070",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.82.8"
+    },
+    {
+     "advisories": [
+      {
+       "id": "MAL-2026-2144",
+       "kind": "malicious",
+       "published": "2026-03-24"
+      },
+      {
+       "id": "PYSEC-2026-2",
+       "kind": "malicious",
+       "published": "2026-03-24"
+      },
+      {
+       "id": "GHSA-3cv6-jpf6-8222",
+       "kind": "vulnerability",
+       "published": "2026-09-30"
+      },
+      {
+       "id": "GHSA-4g5m-c9r5-49xf",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-4jcj-7x88-m979",
+       "kind": "vulnerability",
+       "published": "2026-06-21"
+      },
+      {
+       "id": "GHSA-4xpc-pv4p-pm3w",
+       "kind": "vulnerability",
+       "published": "2026-06-16"
+      },
+      {
+       "id": "GHSA-53mr-6c8q-9789",
+       "kind": "vulnerability",
+       "published": "2026-04-03"
+      },
+      {
+       "id": "GHSA-5jmr-gcrj-2c9q",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-5mg7-485q-xm76",
+       "kind": "vulnerability",
+       "published": "2026-03-25"
+      },
+      {
+       "id": "GHSA-69x8-hrgq-fjj8",
+       "kind": "vulnerability",
+       "published": "2026-04-08"
+      },
+      {
+       "id": "GHSA-6wvf-77m9-58rm",
+       "kind": "vulnerability",
+       "published": "2026-08-27"
+      },
+      {
+       "id": "GHSA-7488-6r32-c95q",
+       "kind": "vulnerability",
+       "published": "2026-07-22"
+      },
+      {
+       "id": "GHSA-g5ff-637f-6q2m",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      },
+      {
+       "id": "GHSA-hhww-mrg2-969h",
+       "kind": "vulnerability",
+       "published": "2026-10-27"
+      },
+      {
+       "id": "GHSA-hx8v-g79f-8w5f",
+       "kind": "vulnerability",
+       "published": "2026-09-17"
+      },
+      {
+       "id": "GHSA-jjhc-v7c2-5hh6",
+       "kind": "vulnerability",
+       "published": "2026-04-03"
+      },
+      {
+       "id": "GHSA-qrc4-49gv-mv9m",
+       "kind": "vulnerability",
+       "published": "2026-05-21"
+      },
+      {
+       "id": "GHSA-r75f-5x8p-qvmc",
+       "kind": "vulnerability",
+       "published": "2026-04-24"
+      },
+      {
+       "id": "GHSA-v4p8-mg3p-g94g",
+       "kind": "vulnerability",
+       "published": "2026-04-25"
+      },
+      {
+       "id": "GHSA-wpfp-gwwc-vwq6",
+       "kind": "vulnerability",
+       "published": "2026-05-21"
+      },
+      {
+       "id": "GHSA-wxxx-gvqv-xp7p",
+       "kind": "vulnerability",
+       "published": "2026-05-11"
+      },
+      {
+       "id": "GHSA-xqmj-j6mv-4862",
+       "kind": "vulnerability",
+       "published": "2026-04-24"
+      },
+      {
+       "id": "PYSEC-2026-2597",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2598",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2599",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2600",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2601",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-2602",
+       "kind": "vulnerability",
+       "published": "2026-07-13"
+      },
+      {
+       "id": "PYSEC-2026-3476",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3477",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3479",
+       "kind": "vulnerability",
+       "published": "2026-07-23"
+      },
+      {
+       "id": "PYSEC-2026-3861",
+       "kind": "vulnerability",
+       "published": "2026-09-10"
+      },
+      {
+       "id": "PYSEC-2026-388",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-390",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-391",
+       "kind": "vulnerability",
+       "published": "2026-06-29"
+      },
+      {
+       "id": "PYSEC-2026-4066",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      },
+      {
+       "id": "PYSEC-2026-4067",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      },
+      {
+       "id": "PYSEC-2026-4070",
+       "kind": "vulnerability",
+       "published": "2026-10-01"
+      }
+     ],
+     "installable": false,
+     "published": null,
+     "reason": null,
+     "standing": "reported_compromised",
+     "version": "1.82.7"
+    }
+   ],
+   "vulnerable_not_listed": 1234
+  },
+  "pypi:mcp-memory-service": {
+   "checked": "2027-01-02",
+   "current": "15.0.1",
+   "registry_removed": false,
+   "versions": [
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2027-01-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "15.0.1"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2027-01-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "15.0.0"
+    },
+    {
+     "advisories": [],
+     "installable": true,
+     "published": "2027-01-01",
+     "reason": null,
+     "standing": "no_report",
+     "version": "14.3.0"
+    },
     {
      "advisories": [],
      "installable": true,
@@ -14160,30 +15369,6 @@
      "reason": null,
      "standing": "no_report",
      "version": "12.0.1"
-    },
-    {
-     "advisories": [],
-     "installable": true,
-     "published": "2026-10-13",
-     "reason": null,
-     "standing": "no_report",
-     "version": "12.0.0"
-    },
-    {
-     "advisories": [],
-     "installable": true,
-     "published": "2026-10-03",
-     "reason": null,
-     "standing": "no_report",
-     "version": "11.15.0"
-    },
-    {
-     "advisories": [],
-     "installable": true,
-     "published": "2026-09-25",
-     "reason": null,
-     "standing": "no_report",
-     "version": "11.14.0"
     },
     {
      "advisories": [
@@ -15019,7 +16204,7 @@
    "vulnerable_not_listed": 263
   },
   "pypi:mcp-pinot-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "6.6.0",
    "registry_removed": false,
    "versions": [
@@ -15318,7 +16503,7 @@
    "vulnerable_not_listed": 0
   },
   "pypi:zotero-mcp-server": {
-   "checked": "2026-12-31",
+   "checked": "2027-01-02",
    "current": "0.18.0",
    "registry_removed": false,
    "versions": [

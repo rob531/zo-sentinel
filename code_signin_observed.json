@@ -1,0 +1,5 @@
+{
+  "schema": "code_signin_observed/1",
+  "note": "Repositories whose shipped code was read and found to open a network listener, with what that code does about sign-in. A reviewed list: an entry is added only after a reader has confirmed it from the pinned line, never by matching words at run time. Key: owner/repo, lower case. Fields: signin (none | token | oauth), listens (e.g. 0.0.0.0), pinned (commit), url (the line), decision_id, reviewed (YYYY-MM-DD).",
+  "repositories": {}
+}

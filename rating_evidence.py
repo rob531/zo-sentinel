@@ -95,8 +95,10 @@ _OUTCOME_KIND = {"open": OPEN, "oauth": GATED, "static": GATED}
 
 def _is_code_url(url: Any) -> bool:
     from urllib.parse import urlsplit
+    raw = str(url or "").strip()
     try:
-        host = (urlsplit(str(url or "").strip()).hostname or "").lower()
+        # "mcp.example.com/sse" has no scheme: read it as an address, not as a path
+        host = (urlsplit(raw if "://" in raw else "//" + raw).hostname or "").lower()
     except ValueError:
         return True
     return not host or host in _DIRECTORY_HOSTS or any(host == h or host.endswith("." + h) for h in _CODE_HOSTS)
@@ -105,9 +107,12 @@ def _is_code_url(url: Any) -> bool:
 def kind_of(endpoints: Iterable[str], outcome: Optional[str] = None,
             exposure: Optional[str] = None) -> str:
     """endpoints: the listing's own URLs. outcome: our handshake result (open | oauth | static |
-    unclear). exposure: the older probe's result (OPEN* | GATED | UNREACHABLE). Handshake wins."""
+    unclear). exposure: the older probe's result (OPEN* | GATED | UNREACHABLE). Handshake wins: when
+    the newest handshake gave no clear answer, an older probe does not speak for the server today."""
     if outcome in _OUTCOME_KIND:
         return _OUTCOME_KIND[outcome]
+    if outcome == "unclear":
+        return UNCONFIRMED
     e = (exposure or "").upper()
     if e.startswith("OPEN"):
         return OPEN
@@ -143,9 +148,14 @@ def is_warning(label: Any) -> bool:
 _SELF_DECLARED = re.compile(
     r"\b(?:damn[\s_-]*vulnerable|(?:deliberately|intentionally|purposely|purposefully)[\s_-]+"
     r"(?:vulnerable|insecure|malicious|exploitable)|vulnerable[\s_-]+by[\s_-]+design|"
-    r"(?:vulnerable|malicious|insecure|poisoned|rogue|evil)[\s_-]+mcp|mcp[\s_-]+(?:malware|exploit|attack)|"
     r"(?:attack|exploit|tool[\s_-]*poisoning|prompt[\s_-]*injection|rug[\s_-]*pull)[\s_-]+(?:demo|poc|lab|playground)|"
     r"proof[\s_-]+of[\s_-]+concept[\s_-]+(?:attack|exploit|malware))\b", re.I)
+# Looser phrases ("malicious MCP", "MCP attack"). A scanner or guard uses the same words about what
+# it protects against, so these count only when nothing in the text reads as defence.
+_SELF_DECLARED_LOOSE = re.compile(
+    r"\b(?:(?:vulnerable|malicious|insecure|poisoned|rogue|evil)[\s_-]+mcp|mcp[\s_-]+(?:malware|exploit|attack))", re.I)
+_DEFENCE = re.compile(
+    r"\b(?:detect|scan|protect|defen[cs]|prevent|block|guard|mitigat|harden|firewall|against)", re.I)
 
 
 # Listings the rating judge holds at their rating: its readers confirmed that "Unrated" would be
@@ -161,25 +171,39 @@ def held_at_rating(server_ids: Iterable[str]) -> bool:
 
 
 def self_declared_risk(name: Optional[str], description: Optional[str] = None) -> bool:
-    return bool(_SELF_DECLARED.search(f"{name or ''}\n{description or ''}"))
+    text = f"{name or ''}\n{description or ''}"
+    if _SELF_DECLARED.search(text):
+        return True
+    return bool(_SELF_DECLARED_LOOSE.search(text)) and not _DEFENCE.search(text)
 
 
 def has_description(description: Optional[str], name: Optional[str] = None) -> bool:
     """A description that says anything beyond repeating the name."""
-    d = " ".join((description or "").split()).lower()
-    return bool(d) and d != " ".join((name or "").split()).lower()
+    d = _bare(description)
+    n = str(name or "")
+    return bool(d) and d not in {_bare(n), _bare(n.rsplit("/", 1)[-1])}
+
+
+def _bare(text: Any) -> str:
+    """Letters and digits only, in any script, case folded: "Acme Notes." and "acme-notes" say the
+    same thing, and a description written in Chinese or Russian is still a description."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKC", str(text or "")).casefold() if c.isalnum())
 
 
 def assess(labels: Mapping[str, Any], description: Optional[str], name: Optional[str] = None,
-           kind: str = UNCONFIRMED, own_checks: Iterable[str] = (), no_reply: Iterable[str] = ()) -> dict:
+           kind: str = UNCONFIRMED, own_checks: Iterable[str] = (), no_reply: Iterable[str] = (),
+           applies: Iterable[str] = ()) -> dict:
     """The evidence behind one rating.
 
     own_checks: axes answered by our own check (sign-in handshake, verified publisher).
     no_reply:   axes we tried to check ourselves without a clear answer.
+    applies:    axes that do apply to this listing although its kind leaves them out (a package
+                whose own code opens a network listener has an access-control answer).
     """
     own, silent = set(own_checks), set(no_reply)
     readable = has_description(description, name)
-    skip = NOT_APPLICABLE.get(kind, ())
+    skip = tuple(a for a in NOT_APPLICABLE.get(kind, ()) if a not in set(applies))
     checked, missing = [], {}
     for axis in RATED_AXES:
         if axis in skip:

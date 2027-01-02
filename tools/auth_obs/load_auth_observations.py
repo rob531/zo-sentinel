@@ -46,6 +46,10 @@ def main(argv=None):
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=15432)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--replaced-file", help="where the rows this load overwrites are saved (default: "
+                    "<results>.replaced.<sweep>.jsonl); --undo reads it")
+    ap.add_argument("--undo", action="store_true", help="remove this sweep's rows and put back the rows "
+                    "it overwrote, from the replaced file; with --apply")
     a = ap.parse_args(argv)
     rows, bad = rows_from(a.results, a.observed_at, a.sweep)
     c = collections.Counter((r[2], r[3]) for r in rows)
@@ -66,13 +70,51 @@ def main(argv=None):
     conn = psycopg2.connect(host=a.host, port=a.port, dbname=m.group(3), user=m.group(1),
                             password=m.group(2), connect_timeout=15)
     cur = conn.cursor()
+    replaced_path = a.replaced_file or f"{a.results}.replaced.{a.sweep}.jsonl"
+    if a.undo:
+        return undo(conn, cur, a.sweep, replaced_path)
+    # What this load is about to overwrite, saved BEFORE the write: deleting a sweep by its name
+    # cannot bring back a row the upsert replaced, so the undo needs them.
+    cur.execute("SELECT endpoint, server_id, outcome, pkce_s256, observed_at, sweep FROM mcp_auth_observations "
+                "WHERE endpoint = ANY(%s) AND sweep <> %s", ([r[0] for r in rows], a.sweep))
+    with open(replaced_path, "a", encoding="utf-8") as f:
+        for ep, sid, outcome, pkce, at, sweep in cur.fetchall():
+            f.write(json.dumps({"endpoint": ep, "server_id": sid, "outcome": outcome, "pkce_s256": pkce,
+                                "observed_at": at.isoformat() if hasattr(at, "isoformat") else at,
+                                "sweep": sweep}) + "\n")
+    print("saved rows that may be overwritten to", replaced_path)
     execute_values(cur, "INSERT INTO mcp_auth_observations (endpoint, server_id, outcome, pkce_s256, "
                    "observed_at, sweep) VALUES %s ON CONFLICT (endpoint) DO UPDATE SET "
                    "server_id=EXCLUDED.server_id, outcome=EXCLUDED.outcome, pkce_s256=EXCLUDED.pkce_s256, "
                    "observed_at=EXCLUDED.observed_at, sweep=EXCLUDED.sweep "
-                   "WHERE mcp_auth_observations.observed_at <= EXCLUDED.observed_at", rows, page_size=1000)
+                   "WHERE mcp_auth_observations.observed_at <= EXCLUDED.observed_at "
+                   # a later probe that got no clear answer does not erase what was observed before it
+                   "AND NOT (EXCLUDED.outcome = 'unclear' AND mcp_auth_observations.outcome <> 'unclear')",
+                   rows, page_size=1000)
     conn.commit()
     print("upserted", len(rows))
+    return 0
+
+
+def undo(conn, cur, sweep, replaced_path):
+    """Delete the sweep's rows, then put back every row it overwrote (newest saved copy per endpoint
+    wins, and only where the endpoint is now empty)."""
+    from psycopg2.extras import execute_values
+    back = {}
+    if os.path.exists(replaced_path):
+        for line in open(replaced_path, encoding="utf-8"):
+            if line.strip():
+                r = json.loads(line)
+                back[r["endpoint"]] = (r["endpoint"], r["server_id"], r["outcome"], r["pkce_s256"],
+                                       r["observed_at"], r["sweep"])
+    cur.execute("DELETE FROM mcp_auth_observations WHERE sweep = %s", (sweep,))
+    removed = cur.rowcount
+    if back:
+        execute_values(cur, "INSERT INTO mcp_auth_observations (endpoint, server_id, outcome, pkce_s256, "
+                       "observed_at, sweep) VALUES %s ON CONFLICT (endpoint) DO NOTHING", list(back.values()),
+                       page_size=1000)
+    conn.commit()
+    print(json.dumps({"removed": removed, "put_back_from_file": len(back)}))
     return 0
 
 

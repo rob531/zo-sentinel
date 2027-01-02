@@ -40,7 +40,7 @@ import served_tier as ST  # noqa: E402
 import decided_rating_changes as DRC  # noqa: E402
 from trust_gating_override import _repo_key, is_masquerade, reported, trust_gate  # noqa: E402
 
-RULE_ID = "unrated-0.60-low-medium-4"
+RULE_ID = "unrated-0.60-low-medium-5"
 RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of the axes that apply to its kind of server "
         "(open, refuses strangers, code or package only, not reached) could be checked. A listing named in a "
         "report, version floor or judge decision, flagged as a possible impersonation, or with an advisory or "
@@ -48,7 +48,13 @@ RULE = ("A listing rated Low or Medium shows as Unrated when fewer than 60% of t
         "Medium. A listing that says of itself that it is built to be vulnerable or to attack keeps its rating, and so does a listing the judge holds by id. "
         "A public advisory about the listing's own package or its own repository keeps its rating, fixed or not, and "
         "so does a listing with the name of a package its registry removed until someone has looked at whether it is that "
-        "package (if the public record cannot tie them, it is a name clash); an advisory about another package from the same repository, or a name clash, does not.")
+        "package (if the public record cannot tie them, it is a name clash); an advisory about another package from the same repository, or a name clash, does not. "
+        "Version 5: a description that only repeats the name (whatever the punctuation, with or without the owner) is no description; "
+        "words such as 'malicious MCP' or 'MCP attack' count as self-declared only when nothing in the text reads as defence (detect, scan, protect, block, guard, against); "
+        "a listing whose address is a websocket or has no scheme is a running endpoint we have not reached, not a package; "
+        "when our newest handshake got no clear answer, an older probe no longer makes the server 'open to anyone'; "
+        "a package whose version record names an advisory or compromise report on any release keeps its rating; "
+        "access control applies to a package on the reviewed list of repositories whose own code opens a network listener.")
 UNDO = ("Unset UNRATED_DISPLAY on Fly, set tools/rescore/unrated_display.txt to 0 on main, then one full "
         "apply_risk_tier_backfill.py --apply.")
 _REPORT_KINDS = {"version_floor": "version_floor", "decided_tier": "judge_decision", "own_review": "judge_decision"}

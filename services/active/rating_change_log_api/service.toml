@@ -1,0 +1,10 @@
+[service]
+name = "rating_change_log_api"
+import_path = "services.active.rating_change_log_api.router"
+prefix = "/api"
+tag = "rating_change_log"
+origin = "service"
+auth = "public"
+needs_data_layer = true
+
+# Read-only. Reads score_change_events (migration 0009) and never writes it.

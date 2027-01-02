@@ -37,7 +37,9 @@ def _advisory_ids(adv: VulnAdvisory) -> Set[str]:
     # OSV references); fall back to package identity for older rows.
     if adv.identities:
         return linkable(adv.identities)
-    refs = [adv.source_url] if adv.source_url and not wide() else []
+    if wide():
+        return set()          # never ingested under the rule: no link
+    refs = [adv.source_url] if adv.source_url else []
     return advisory_identities(adv.ecosystem, adv.package, None, refs)
 
 
@@ -59,13 +61,15 @@ def build_server_index(db: Session) -> Dict[str, List[tuple]]:
     return index
 
 
-def relink(db: Session, limit_advisories: int = 0) -> dict:
+def relink(db: Session, limit_advisories: int = 0, hold=()) -> dict:
     """Rebuild links for all advisories against the current registry index.
     Idempotent: existing (advisory,server) pairs are skipped. Every link one call writes carries
     the same linked_at, returned as run_at: that instant names the run, and deleting the links
     with that linked_at undoes it."""
     run_at = _now().replace(tzinfo=None, microsecond=0)   # UTC, stored as written: the run's id
-    stats = {"advisories": 0, "links_created": 0, "links_existing": 0, "run_at": run_at.isoformat()}
+    hold = frozenset(hold)   # listings that take no new link in this run (a ruling is pending on them)
+    stats = {"advisories": 0, "links_created": 0, "links_existing": 0, "links_held": 0,
+             "run_at": run_at.isoformat()}
     index = build_server_index(db)
     shared = shared_roots((key, e[4], e[3]) for key, rows in index.items()
                           if key.startswith("repo:") for e in rows if e[1] == "repo")
@@ -85,6 +89,9 @@ def relink(db: Session, limit_advisories: int = 0) -> dict:
                 basis = link_basis(keys, adv.package, key, source, listing_repo, listing_url,
                                    listing_name, key in shared)
                 if basis is None:
+                    continue
+                if sid in hold:
+                    stats["links_held"] += 1
                     continue
                 db.add(VulnLink(advisory_id=adv.id, server_id=sid,
                                 match_basis=basis, match_value=key,

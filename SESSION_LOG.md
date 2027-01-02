@@ -362,3 +362,7 @@ Routes: /s/{id} (listing page text)
 ## 2027-01-02T00:40:00Z
 Hourly registry tier sync: report carries first_scores (listings rated for the first time, by tier) and writes FIRST_CRITICAL_BURST.json when one hourly pass stores more than 100 first Criticals (alarm only, asked by the rating judge).
 Routes: none (tools/rescore/apply_risk_tier_backfill.py)
+
+## 2027-01-02T02:20:00Z
+Advisory links, from the pre-write check on the tower (nothing was written): under the switch only advisory rows ingested under the own-repository rule make a link, so rows the latest ingest did not rewrite (withdrawn or dropped records left in the table) no longer link; relink and tools/evidence/vuln_link_apply.py take a hold list of listings that get no new link in a run; the dry-run tool's older "switch on versus off" mode is retired because it no longer says what a relink does.
+Routes: none

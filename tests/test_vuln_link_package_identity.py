@@ -63,9 +63,9 @@ def test_the_linker_links_both_cases_and_only_them(on):
                           meta='{"ecosystem": "PyPI", "package": "p11_pkg.mcp"}'),
         McpServerRegistry(server_id="other", name="p8-mcp-extra", url="https://www.npmjs.com/package/p8-mcp-extra"),
         VulnAdvisory(id="GHSA-8888-8888-888a", feed="osv", severity="CRITICAL", ecosystem="npm", package="p8-mcp",
-                     source_url="https://osv.dev/GHSA-8888-8888-888a", identities=["pkg:npm/p8-mcp"]),
+                     source_url="https://osv.dev/GHSA-8888-8888-888a", identities=["pkg:npm/p8-mcp", "rule:own-repo/1"]),
         VulnAdvisory(id="GHSA-8888-8888-888b", feed="osv", severity="CRITICAL", ecosystem="PyPI", package="p8py-mcp",
-                     source_url="https://osv.dev/GHSA-8888-8888-888b", identities=["pkg:pypi/p8py-mcp"]),
+                     source_url="https://osv.dev/GHSA-8888-8888-888b", identities=["pkg:pypi/p8py-mcp", "rule:own-repo/1"]),
         VulnAdvisory(id="GHSA-bbbb-1111-1111", feed="osv", severity="CRITICAL", ecosystem="PyPI", package="p11-pkg-mcp",
                      source_url="https://osv.dev/GHSA-bbbb-1111-1111",
                      # a declared package links only where the advisory names the listing's repository as its own
@@ -78,32 +78,6 @@ def test_the_linker_links_both_cases_and_only_them(on):
                    ("GHSA-8888-8888-888b", "s8b", "package_exact", "pkg:pypi/p8py-mcp"),
                    ("GHSA-bbbb-1111-1111", "s11", "package_exact", "pkg:pypi/p11-pkg-mcp")]
     assert L.relink(s)["links_created"] == 0
-
-
-def test_the_dry_run_lists_only_what_the_switch_adds_and_leaves_the_switch_as_it_was(monkeypatch, tmp_path):
-    import json, sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "evidence"))
-    import vuln_link_dry_run as D
-    monkeypatch.delenv(V.SWITCH, raising=False)
-    servers = [{"server_id": "s8a", "url": "https://www.npmjs.com/package/p8-mcp", "name": "p8-mcp", "meta": None},
-               {"server_id": "s11", "url": "https://github.com/o/s11", "name": "s11", "meta": '{"ecosystem": "PyPI", "package": "p11_pkg.mcp"}'},
-               {"server_id": "old", "url": "https://github.com/o/old", "name": "old", "meta": '{"ecosystem": "npm", "package": "old-pkg"}'}]
-    advisories = [{"id": "GHSA-A", "severity": "CRITICAL", "ecosystem": "npm", "package": "p8-mcp", "identities": ["pkg:npm/p8-mcp"], "source_url": "x"},
-                  {"id": "GHSA-B", "severity": "high", "ecosystem": "PyPI", "package": "p11-pkg-mcp", "identities": None, "source_url": "x"},
-                  {"id": "GHSA-C", "severity": None, "ecosystem": "npm", "package": "old-pkg", "identities": ["pkg:npm/old-pkg"], "source_url": "x"}]
-    gained, summary = D.dry_run(servers, advisories, [{"advisory_id": "GHSA-C", "server_id": "old"}])
-    assert [(g["advisory_id"], g["server_id"], g["why"], g["severity"]) for g in gained] == [
-        ("GHSA-A", "s8a", "package_page", "CRITICAL"), ("GHSA-B", "s11", "pypi_spelling", "HIGH")]
-    assert summary["links_gained"] == 2 and summary["links_lost"] == 0 and summary["servers_gaining_their_first_link"] == 2
-    assert summary["by_reason"] == {"package_page": 1, "pypi_spelling": 1}
-    assert V.SWITCH not in __import__("os").environ
-    for name, rows in (("s", servers), ("a", advisories), ("l", [])):
-        (tmp_path / name).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    assert D.main(["--servers", str(tmp_path / "s"), "--advisories", str(tmp_path / "a"), "--links", str(tmp_path / "l"),
-                   "--out", str(tmp_path / "out")]) == 0
-    # a link today's rules already make is not counted as gained, even where it has not been made yet
-    assert len((tmp_path / "out" / "gained.jsonl").read_text().splitlines()) == 2
 
 
 # --- an advisory is attached to its OWN repository only (same switch) ---------------------------
@@ -139,13 +113,14 @@ def test_own_repository_rules_in_order():
     assert V.own_repositories("p", None) == set() and V.own_repositories("p", ["x", {"url": 3}]) == set()
 
 
-def test_records_stored_before_the_rule_link_by_package_only(monkeypatch):
+def test_records_not_ingested_under_the_rule_make_no_link(monkeypatch):
+    # A row the latest ingest did not rewrite was withdrawn, dropped by the feed, or not refreshed.
     import vuln_identity as V
     old = ["pkg:npm/foo", "repo:github.com/a/b"]
     monkeypatch.delenv(V.SWITCH, raising=False)
     assert V.linkable(old) == set(old)
     monkeypatch.setenv(V.SWITCH, "1")
-    assert V.linkable(old) == {"pkg:npm/foo"}
+    assert V.linkable(old) == set()
     assert V.linkable(old + [V.OWN_REPO_RULE]) == set(old)
 
 
@@ -289,8 +264,8 @@ def test_one_relink_writes_one_run_instant(on):
     s = sessionmaker(bind=eng)()
     s.add_all([McpServerRegistry(server_id="a", name="pa", url="https://www.npmjs.com/package/pa"),
                McpServerRegistry(server_id="b", name="pb", url="https://www.npmjs.com/package/pb"),
-               VulnAdvisory(id="GHSA-a", feed="osv", severity="LOW", source_url="https://osv.dev/a", identities=["pkg:npm/pa"]),
-               VulnAdvisory(id="GHSA-b", feed="osv", severity="LOW", source_url="https://osv.dev/b", identities=["pkg:npm/pb"])])
+               VulnAdvisory(id="GHSA-a", feed="osv", severity="LOW", source_url="https://osv.dev/a", identities=["pkg:npm/pa", "rule:own-repo/1"]),
+               VulnAdvisory(id="GHSA-b", feed="osv", severity="LOW", source_url="https://osv.dev/b", identities=["pkg:npm/pb", "rule:own-repo/1"])])
     s.commit()
     st = L.relink(s)
     stamps = {l.linked_at for l in s.execute(select(VulnLink)).scalars()}
@@ -337,3 +312,34 @@ def test_apply_writes_one_run_and_undoes_it(tmp_path, monkeypatch):
     assert A.undo_links(db, man["relink"]["run_at"]) == 1
     assert [(l.advisory_id) for l in db.execute(select(VulnLink)).scalars()] == ["GHSA-old"]   # older links untouched
     assert A.undo_links(db, man["relink"]["run_at"]) == 0
+
+
+def test_apply_holds_named_listings_and_skips_rows_the_ingest_did_not_rewrite(tmp_path, monkeypatch):
+    import json, sys, zipfile, importlib
+    from pathlib import Path
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+    from app.models import McpServerRegistry, VulnAdvisory, VulnLink
+    import vuln_identity as V
+    monkeypatch.delenv(V.SWITCH, raising=False)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "evidence"))
+    A = importlib.import_module("vuln_link_apply")
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    db.add_all([McpServerRegistry(server_id="kube", name="k", url="https://github.com/Flux159/mcp-server-kubernetes"),
+                McpServerRegistry(server_id="page", name="mcp-server-kubernetes",
+                                  url="https://www.npmjs.com/package/mcp-server-kubernetes"),
+                McpServerRegistry(server_id="gone", name="gone-pkg", url="https://www.npmjs.com/package/gone-pkg"),
+                # withdrawn since: the zip no longer carries it, so the ingest leaves this row as it was
+                VulnAdvisory(id="MAL-gone", feed="osv", severity="UNKNOWN", source_url="https://osv.dev/MAL-gone",
+                             identities=["pkg:npm/gone-pkg"])])
+    db.commit()
+    z = tmp_path / "all.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("a.json", json.dumps(_kube()))
+    man = A.apply(db, [z], tmp_path / "out", hold=["page"])
+    links = {(l.advisory_id, l.server_id) for l in db.execute(select(VulnLink)).scalars()}
+    assert links == {("GHSA-gjv4", "kube")}
+    assert man["relink"]["links_held"] == 1 and man["held_servers"] == ["page"]

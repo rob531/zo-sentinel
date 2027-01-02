@@ -4,6 +4,7 @@
   --osv FILE         an OSV ecosystem all.zip already on disk (repeatable); this tool downloads nothing
   --dsn-file FILE    a file holding the database URL (read, never printed); else DATABASE_URL is used
   --out DIR          where the run's files go (outside the checkout)
+  --hold-servers F   a file of server ids, one a line, that take no new link in this run
   --apply            write; without it the tool only says what it would read
   --undo-links T     delete the links one run wrote, T being that run's run_at from manifest.json
 
@@ -52,7 +53,7 @@ def dump_advisories(db, path: Path) -> int:
     return n
 
 
-def apply(db, zips: list, out: Path) -> dict:
+def apply(db, zips: list, out: Path, hold=()) -> dict:
     import vuln_identity as V
     from vuln_link_dry_run import osv_records
     from vuln_osv_ingestor import ingest
@@ -63,11 +64,11 @@ def apply(db, zips: list, out: Path) -> dict:
     os.environ[V.SWITCH] = "1"
     try:
         ingested = ingest(db, lambda: osv_records(zips))
-        linked = relink(db)
+        linked = relink(db, hold=hold)
     finally:
         os.environ.pop(V.SWITCH, None) if was is None else os.environ.__setitem__(V.SWITCH, was)
     manifest = {"schema": "vuln-link-apply/1", "zips": [Path(z).name for z in zips], "advisories_before": before,
-                "ingest": ingested, "relink": linked,
+                "ingest": ingested, "relink": linked, "held_servers": sorted(hold),
                 "undo": "vuln_link_apply.py --undo-links " + linked["run_at"]}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
@@ -88,6 +89,7 @@ def main(argv=None) -> int:
     ap.add_argument("--osv", type=Path, action="append", default=[])
     ap.add_argument("--dsn-file", type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--hold-servers", type=Path)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--undo-links")
     a = ap.parse_args(argv)
@@ -110,7 +112,10 @@ def main(argv=None) -> int:
     if not a.apply:
         print(json.dumps({"would_read": [str(z) for z in a.osv], "writes": "nothing without --apply"}))
         return 0
-    manifest = apply(SessionLocal(), a.osv, out)
+    hold = ()
+    if a.hold_servers:
+        hold = [l.strip() for l in a.hold_servers.read_text(encoding="utf-8-sig").splitlines() if l.strip()]
+    manifest = apply(SessionLocal(), a.osv, out, hold)
     print(json.dumps({k: manifest[k] for k in ("advisories_before", "ingest", "relink", "undo")}, sort_keys=True))
     return 0
 

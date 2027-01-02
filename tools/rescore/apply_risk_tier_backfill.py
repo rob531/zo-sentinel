@@ -623,6 +623,7 @@ def _run(a, conn) -> dict:
               "changed": stats["changed"], "unchanged": stats["unchanged"],
               "held_back_untouched": stats["held_back_untouched"],
               "transitions": {k[2:]: v for k, v in sorted(stats.items()) if k.startswith("t:")}}
+    report["first_scores"] = first_scores(report["transitions"])
     if a.apply and changes:
         out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
         stamp = _dt.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
@@ -735,7 +736,43 @@ def parse_args(argv=None):
 
 RUN_LOG = "runs.jsonl"
 _REPORT_KEYS = ("mode", "since_hours", "rows_seen", "changed", "written", "change_rows",
-                "change_rows_error", "held_back_untouched", "rollback_sql", "reason", "holder")
+                "change_rows_error", "held_back_untouched", "rollback_sql", "reason", "holder", "first_scores")
+# More first Criticals than this in one hourly pass raises FIRST_CRITICAL_BURST.json in --out
+# (rating judge, 2027-01-01: 53 on an ordinary day showed 50 was too low). The pass still stores them: this is an alarm, not a cap.
+FIRST_CRITICAL_ALARM = 100
+
+
+def first_scores(transitions: dict) -> dict:
+    """{new tier: count} of the listings that had no rating before this pass ("unassessed->X").
+    Also counts an unassessed listing moved by a record rather than a score."""
+    out = Counter()
+    for key, n in (transitions or {}).items():
+        old, _, new = str(key).partition("->")
+        if old.strip().lower() == "unassessed" and new:
+            out[new.strip().upper()] += n
+    return dict(sorted(out.items()))
+
+
+def first_critical_alarm(a, report: dict) -> Optional[str]:
+    """Write the alarm file when an hourly apply stored more first Criticals than the threshold.
+    Never raises: a failed alarm must not fail the sync."""
+    try:
+        n = (report.get("first_scores") or {}).get("CRITICAL", 0)
+        if not (a.apply and a.since_hours is not None and n > FIRST_CRITICAL_ALARM):
+            return None
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        path, tmp = out / "FIRST_CRITICAL_BURST.json", out / "FIRST_CRITICAL_BURST.json.tmp"
+        tmp.write_text(json.dumps({"at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                   "first_criticals": n, "threshold": FIRST_CRITICAL_ALARM,
+                                   "first_scores": report.get("first_scores"),
+                                   "change_rows": report.get("change_rows")}, default=str), encoding="utf-8")
+        os.replace(tmp, path)
+        return str(path)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 _SECRET_RES = (
     (re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.I), "postgres://<redacted>"),
     (re.compile(r"(password\s*=\s*)\S+", re.I), r"\1<redacted>"),
@@ -809,6 +846,7 @@ def main(argv=None) -> int:
         _record_run(a, rc, error=head[:1200] + " | " + tb[-750:])    # keep the cause, trim the frames
         raise
     _record_run(a, 0, report=r)              # before print: a dead stdout must not lose the record
+    first_critical_alarm(a, r)
     print(json.dumps(r, indent=None if a.json else 1, default=str))
     return 0
 
